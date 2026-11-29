@@ -18,19 +18,11 @@
 ## 現在在做
 第 0 步：spike（內容見 specs/00-spike.md）
 
-### 進度暫存（2026-11-26 停在這裡，下次從這裡接）
-- 正在做：實驗 A 的「拖動預覽」，試 ExoPlayer 的 scrubbing mode（第三版 `spike/lib/main.dart`）。
-- 程式已改好，`flutter analyze` 無錯誤，release APK 已打包成功（131.8MB）；**還沒裝到手機、還沒測**。安裝時手機斷線（Windows 的 `usbipd list` 也看不到手機，可能是線鬆了或 USB 模式跳回僅充電）。
-- 下次開始的步驟：
-  1. 手機重插 USB（選「檔案傳輸」、允許 USB 偵錯）→ PowerShell 跑 `usbipd attach --wsl --busid <編號>`（編號用 `usbipd list` 查，之前是 5-1）
-  2. 在 `spike/` 跑 `flutter install --release`（或重跑 `flutter build apk --release` 再裝）
-  3. 用兩支測試影片測：拖動時畫面會不會跟著手指換、順不順、**拖到最尾端會不會卡住**、放手後播放和聲音有沒有恢復
-  4. 結果寫進下面的「spike 結果」，再決定實驗 A 算達成／部分達成
-- 這版的做法：
-  - 把官方 `video_player_android` 2.13.0 複製到 `spike/packages/video_player_android/`（刪掉用不到的 example、test、pigeons），只在 `VideoPlayerPlugin.kt` 加一個 `cutlog/scrubbing` 頻道（標 `[cutlog spike 加的]`），用 `spike/pubspec.yaml` 的 `dependency_overrides` 換掉官方版。
-  - Dart 端：開始拖動 → 暫停、開 scrubbing mode；拖動中每次移動都 `seekTo`；放手 → 最後一次 `seekTo`、關 scrubbing mode、原本在播就繼續播；畫面關掉時也關 scrubbing mode。
-  - 縮圖做法已從程式拿掉（結果記在下面）。
-- 還沒做、待同意：把這次踩的坑記到 `ai-incidents.md`（usbipd 斷線、INSTALL_FAILED_USER_RESTRICTED、seekTo 耗時量錯東西、`flutter run` 放背景會卡住要改用 build + install）；處理專案根目錄的範本資料夾 `cutlog/cutlog/`。
+### 進度暫存（2026-11-30 更新，下次從這裡接）
+- 實驗 A 的 scrubbing mode 版已在實體手機（POCO F7 Pro）實測，結果寫在下面「spike 結果」，判斷為**部分達成**。
+- 下一步：試備案「FFmpeg 加 `-c:v h264_mediacodec` 硬體解碼抽縮圖」（也可考慮先關鍵格、背景再抽完整的兩段式），看拖動能不能比 scrubbing 版更順。scrubbing 版程式留在 git（commit 322ea0d）可回頭比較。
+- 裝機小提醒：WSL 的 usbipd 傳大檔（APK）會卡住，`adb install` / `adb push` 都試過失敗。目前做法：把 APK 複製到 `C:\Users\ninaw\Downloads`，用 USB 檔案傳輸放進手機，再在手機上點開安裝。
+- 還沒做、待同意：把踩的坑記到 `ai-incidents.md`（usbipd 斷線、usbipd 傳大檔卡住、INSTALL_FAILED_USER_RESTRICTED、seekTo 耗時量錯東西、`flutter run` 放背景會卡住要改用 build + install、`pkill -f` 會殺掉自己的 shell）；處理專案根目錄的範本資料夾 `cutlog/cutlog/`。
 
 ## 已完成
 （做完一項就從「下一步」搬到這裡，並標上日期）
@@ -66,3 +58,12 @@
 - 加了 FFmpeg 後 APK 從 17.9MB 變 101.5MB（release）。
 - 已知限制（scrubbing 版）：`VideoPlayerController.playerId` 官方標成只給測試用，spike 用 ignore 註解先用；Media3 1.9.2 有「拖到最尾端可能卡住」的已知 bug（1.11.0 修正）；scrubbing mode 是 `@UnstableApi`。
 - 備案（還沒試）：FFmpeg 加 `-c:v h264_mediacodec` 硬體解碼抽縮圖；先關鍵格、背景再抽完整的兩段式縮圖。
+
+### 實驗 A 第三版結果：scrubbing mode（2026-11-30，實體手機 POCO F7 Pro、Android 16、release 模式）
+做法：官方 `video_player_android` 2.13.0 複製到 `spike/packages/`，加 `cutlog/scrubbing` 頻道開關 ExoPlayer 的 scrubbing mode；拖動中每次移動都 `seekTo`。
+- 拖動時畫面會跟著手指換，但**有點卡**（比第一版好很多，第一版是手指停下才換）。
+- 拖到最尾端：正常停在最後一格，可再拖回來、再播放（沒踩到 Media3 1.9.2 的卡住 bug）。
+- 放手後播放和聲音：有恢復。
+- 判斷：**部分達成**（能用，但拖動不夠順）。
+- 已知限制：用了官方標成「只給測試用」的 `playerId`；scrubbing mode 是 `@UnstableApi`；要維護一份複製出來的 `video_player_android`。
+- 下一步：試備案（硬體解碼縮圖），見上面「進度暫存」。
