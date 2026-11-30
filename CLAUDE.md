@@ -81,7 +81,9 @@
 - 分支：每開始一個 `specs/NN` 步驟（或其中一個實驗／小項），AI 先從 `master` 開新分支再改檔，分支名用 `類型/NN-簡短英文`（例如 `spike/00-a2-transition`、`feat/01-skeleton`）。開分支前先確認工作區是乾淨的；不乾淨就先停下來問我。merge 由我確認後自己做，AI 不 merge、不 push。
 - commit 由我自己執行，AI 只提供 commit 訊息；訊息用 conventional commit 格式（例如 `feat: 加入錄影頁面`）。
 - 改完檔案後不要執行 `git add`，讓我自己用 VS Code 的「原始檔控制」或 `git diff` 看前後差別；回覆裡也要列出改了哪些檔案。
-- 踩到的坑記到 `ai-incidents.md`（現象、原因、怎麼解、之後要遵守的規則）。
+- 踩到的坑記到 `ai-incidents.md`，只寫「問題 → 解法」一兩行；每次開發都會用到的才升級成這裡的規則。
+- 手機裝機與測試：手機接 Windows，從 WSL 呼叫 `/mnt/c/Users/ninaw/platform-tools/adb.exe -P 5038`（一定要加 `-P 5038`），不要用 usbipd 傳檔；指令範本見 `docs/spike-results.md`。測試影片放手機 `/sdcard/Movies/`，不要放 `Android/data/`。
+- 不要用 `pkill -f` 比對自己指令裡的字串（會殺掉自己的 shell）；用 `pgrep` 查 PID 再 `kill`。
 - context 超過約 100k token 前，提醒我 `/clear`，並先把進度寫進 `PLAN.md`。
 
 ## 相關檔案
