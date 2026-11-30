@@ -14,7 +14,7 @@
 
 ## 現在在做
 第 0 步 spike（`specs/00-spike.md`）。
-- 實驗 B 已達成（分支 `spike/00-b-export` 待使用者 commit 與 merge）；下一步：回答 specs/00-spike.md 最後三個問題，再做「整理」。
+- 第 0 步的實驗都完成，三個問題已回答（見 specs/00-spike.md）；下一步：「整理」，處理下面三件等使用者決定的事。
 - 待使用者決定：
   - A 做完後的整理：`spike/packages/video_player_android/` 和 `pubspec.yaml` 的 `dependency_overrides` 已不用，可刪。
   - commit 12b1d81 誤收了 `spike/packages/video_player_android/android/.gradle/` 快取檔。
@@ -27,10 +27,12 @@
 - [x] 實驗 A：匯入與拖動預覽 — 達成，採用兩段式縮圖（2026-11-30）
 - [x] 實驗 A2：轉場預覽 — 達成，採用方法 5（FFmpeg 轉場小檔）（2026-11-30）
 - [x] 實驗 B：FFmpeg 匯出 — 達成，採用硬體編碼 h264_mediacodec，x264 當備案（2026-11-30）
+- [x] 回答 spike 三個問題：技術不用改（2026-11-30）
 - [x] 裝機改用 Windows 版 adb（`-P 5038`），可自動安裝與讀日誌（2026-11-30）
 
 ## 待做
-- [ ] 回答 specs/00-spike.md 最後的三個問題
+- [ ] 第 0 步的「整理」
+- [ ] 第 1 步骨架：先寫 `specs/01-skeleton.md`
 
 ## 決定
 - 預覽用 `video_player`（ExoPlayer），剪輯匯出用 FFmpeg（2026-11-25）
