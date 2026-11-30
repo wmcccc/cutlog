@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- spike 測速模式要讀 /sdcard/Movies/bench.mp4；只給 spike 用 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <application
         android:label="spike"
         android:name="${applicationName}"
