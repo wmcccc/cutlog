@@ -16,6 +16,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
 
 import 'a2_transition.dart';
+import 'b_export.dart';
 
 /// 每秒抽幾張縮圖、縮圖高度（px）。
 const int _thumbFps = 5;
@@ -37,9 +38,11 @@ class SpikeApp extends StatelessWidget {
       title: 'cutlog spike A',
       theme: ThemeData(colorSchemeSeed: Colors.deepPurple),
       // 用 `am start ... --es route /a2auto` 啟動時，直接進 A2 並自動跑測試
-      home: PlatformDispatcher.instance.defaultRouteName == '/a2auto'
-          ? const A2Page(autoRun: true)
-          : const HomePage(),
+      home: switch (PlatformDispatcher.instance.defaultRouteName) {
+        '/a2auto' => const A2Page(autoRun: true),
+        '/bauto' => const BExportPage(autoRun: true),
+        _ => const HomePage(),
+      },
     );
   }
 }
@@ -69,6 +72,13 @@ class HomePage extends StatelessWidget {
                 context,
               ).push(MaterialPageRoute<void>(builder: (_) => const A2Page())),
               child: const Text('實驗 A2：轉場預覽'),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const BExportPage()),
+              ),
+              child: const Text('實驗 B：FFmpeg 匯出'),
             ),
           ],
         ),
