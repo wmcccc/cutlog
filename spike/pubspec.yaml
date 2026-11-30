@@ -39,10 +39,6 @@ dependencies:
   ffmpeg_kit_flutter_new_min_gpl: ^3.0.0
 
 # 實驗 A（scrubbing mode）：改用 packages/ 裡複製並修改過的 video_player_android 2.13.0
-dependency_overrides:
-  video_player_android:
-    path: packages/video_player_android
-
 dev_dependencies:
   flutter_test:
     sdk: flutter
