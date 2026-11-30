@@ -78,6 +78,7 @@
 - 每項做完，用白話解釋「這次改了什麼、為什麼這樣寫」，讓我學得會。
 - 效能相關（預覽、拖動、匯出速度）以實體手機的 release 模式為準，模擬器或 debug 模式的結果不算數。
 - 遇到錯誤：先說明診斷（根本原因是什麼、證據是什麼），再修；同一個修法試兩次沒用就停下來跟我討論。
+- 分支：每開始一個 `specs/NN` 步驟（或其中一個實驗／小項），AI 先從 `master` 開新分支再改檔，分支名用 `類型/NN-簡短英文`（例如 `spike/00-a2-transition`、`feat/01-skeleton`）。開分支前先確認工作區是乾淨的；不乾淨就先停下來問我。merge 由我確認後自己做，AI 不 merge、不 push。
 - commit 由我自己執行，AI 只提供 commit 訊息；訊息用 conventional commit 格式（例如 `feat: 加入錄影頁面`）。
 - 改完檔案後不要執行 `git add`，讓我自己用 VS Code 的「原始檔控制」或 `git diff` 看前後差別；回覆裡也要列出改了哪些檔案。
 - 踩到的坑記到 `ai-incidents.md`（現象、原因、怎麼解、之後要遵守的規則）。
@@ -86,6 +87,8 @@
 ## 相關檔案
 - `specs/product.md`：整個產品做什麼、為什麼（不寫技術）；需求改了先改這份再改程式
 - `specs/NN-功能名稱.md`：開始做某功能時才建立，寫驗收條件與技術做法
+- `specs/roadmap.md`：整體步驟順序（00～10）、依賴與風險
 - `PLAN.md`：目前進度與下一步
 - `ai-incidents.md`：踩坑紀錄
 - `docs/spike-prep-research.md`：spike 前的研究（安裝位置、FFmpeg 套件、預覽做法）
+- `docs/spike-results.md`：spike 的實驗結果、裝機與自動測試指令（要查才讀）
