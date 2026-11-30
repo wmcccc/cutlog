@@ -14,7 +14,7 @@
 
 ## 現在在做
 第 0 步 spike（`specs/00-spike.md`）。
-- 下一步：實驗 A2，照 specs 的方法清單 1→7 依序跑完再比較（7 需同意）。
+- 下一步：使用者 commit 並 merge 分支 `spike/00-a2-transition` 後，開新分支做實驗 B，照 specs 方法清單 1→6 全部跑完再比較。
 - 待使用者決定：
   - A 做完後的整理：`spike/packages/video_player_android/` 和 `pubspec.yaml` 的 `dependency_overrides` 已不用，可刪。
   - commit 12b1d81 誤收了 `spike/packages/video_player_android/android/.gradle/` 快取檔。
@@ -25,10 +25,10 @@
 - [x] git repo 與文件（2026-11-26）
 - [x] 準備測試影片（2026-11-26；清單見 `docs/spike-results.md`）
 - [x] 實驗 A：匯入與拖動預覽 — 達成，採用兩段式縮圖（2026-11-30）
+- [x] 實驗 A2：轉場預覽 — 達成，採用方法 5（FFmpeg 轉場小檔）（2026-11-30）
 - [x] 裝機改用 Windows 版 adb（`-P 5038`），可自動安裝與讀日誌（2026-11-30）
 
 ## 待做
-- [ ] 實驗 A2：轉場預覽
 - [ ] 實驗 B：FFmpeg 匯出
 - [ ] 回答 specs/00-spike.md 最後的三個問題
 
@@ -38,3 +38,4 @@
 - 開發環境在 WSL；手機接 Windows，用 Windows 版 adb（2026-11-30）
 - 拖動預覽用 FFmpeg 兩段式縮圖，不用 scrubbing mode；縮圖用 CPU 解碼（這支手機硬體解碼較慢）（2026-11-30）
 - 實驗先把所有方法列進 specs，再照順序全部跑完比較（2026-11-30）
+- 轉場預覽用 FFmpeg 事先做轉場小檔，播放時「A → 小檔 → B」接著播（2026-11-30）

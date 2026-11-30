@@ -7,12 +7,15 @@
 // （第三版 scrubbing mode 在 git commit 322ea0d，可回頭比較。）
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:video_player/video_player.dart';
+
+import 'a2_transition.dart';
 
 /// 每秒抽幾張縮圖、縮圖高度（px）。
 const int _thumbFps = 5;
@@ -33,7 +36,43 @@ class SpikeApp extends StatelessWidget {
     return MaterialApp(
       title: 'cutlog spike A',
       theme: ThemeData(colorSchemeSeed: Colors.deepPurple),
-      home: const PreviewPage(),
+      // 用 `am start ... --es route /a2auto` 啟動時，直接進 A2 並自動跑測試
+      home: PlatformDispatcher.instance.defaultRouteName == '/a2auto'
+          ? const A2Page(autoRun: true)
+          : const HomePage(),
+    );
+  }
+}
+
+/// 首頁：選要進哪個實驗。
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('cutlog spike')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const PreviewPage()),
+              ),
+              child: const Text('實驗 A：匯入與拖動預覽'),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute<void>(builder: (_) => const A2Page())),
+              child: const Text('實驗 A2：轉場預覽'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
