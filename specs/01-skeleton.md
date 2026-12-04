@@ -39,7 +39,7 @@
 - [ ] 時間軸以 `{file, start, end}` JSON 存進 drift；關掉 app 再開，剪點還在
 - [ ] 預覽能播放（有畫面、有聲音），拖動時畫面跟著換（spike A 的兩段式縮圖）
 - [ ] 能設頭尾剪點；預覽只播剪點範圍內
-- [ ] 匯出用 `h264_mediacodec`，加 `-pix_fmt yuv420p`；`ffprobe` 驗證長度（等於 end − start，誤差 0.1 秒內）、解析度與原片相同、方向正確
+- [ ] 匯出用 `h264_mediacodec`，加 `-pix_fmt yuv420p`；`ffprobe` 驗證長度（等於 (end − start) ÷ 60 秒，誤差 0.1 秒內）、解析度與原片相同、方向正確
 - [ ] 匯出的影片存進相簿，手機相簿 app 看得到
 - [ ] 失敗時畫面顯示完整錯誤訊息
 - [ ] 每一層都有自動測試，`flutter test` 全部通過
@@ -61,7 +61,7 @@
 
 ### 小項（由內往外）
 1. 建立 `app/` 空專案和四層資料夾，`flutter analyze` 通過
-2. 邏輯層：時間軸片段 `{file, start, end}`、剪點檢查（start < end、不超過影片長度）、JSON 轉換
+2. 邏輯層：時間軸片段 `{file, start, end}`（格數，單位見 `docs/tech-decisions.md`）、秒數與格數換算、剪點檢查（0 ≤ start < end ≤ 影片格數）、JSON 轉換
 3. 邏輯層：從時間軸組出 FFmpeg 匯出指令（只產生文字，不執行）
 4. 資料層：drift 存讀時間軸
 5. 媒體引擎層：執行 FFmpeg 匯出與抽縮圖，手機上用 `ffprobe` 驗證
