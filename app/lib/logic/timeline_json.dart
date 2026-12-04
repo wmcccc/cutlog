@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'clip.dart';
@@ -12,24 +14,62 @@ class TimelineFormatException implements Exception {
   String toString() => message;
 }
 
-String encodeTimeline(List<Clip> clips) => throw UnimplementedError();
+/// 時間軸轉成 JSON 文字。
+String encodeTimeline(List<Clip> clips) =>
+    jsonEncode([for (final clip in clips) encodeClip(clip)]);
 
-List<Clip> decodeTimeline(String text) => throw UnimplementedError();
+/// JSON 文字轉回時間軸；只要有一段讀不懂就丟出 [TimelineFormatException]。
+/// 這裡只檢查格式，剪點合不合理由 [validateClip] 檢查。
+List<Clip> decodeTimeline(String text) {
+  final Object? data;
+  try {
+    data = jsonDecode(text);
+  } on FormatException catch (e) {
+    throw TimelineFormatException('時間軸不是正確的 JSON：$e');
+  }
+  if (data is! List<Object?>) {
+    throw TimelineFormatException('時間軸應該是陣列，讀到的是：$data');
+  }
+  return [for (var i = 0; i < data.length; i++) decodeClip(data[i], i + 1)];
+}
 
 /// 一個片段轉成 JSON 裡的一格資料。
 @visibleForTesting
-Map<String, Object> encodeClip(Clip clip) => throw UnimplementedError();
+Map<String, Object> encodeClip(Clip clip) => {
+  'file': clip.file,
+  'start': clip.start,
+  'end': clip.end,
+};
 
 /// JSON 裡的一格資料轉成片段；[number] 是第幾段（從 1 開始），寫在錯誤訊息裡。
 @visibleForTesting
-Clip decodeClip(Object? data, int number) => throw UnimplementedError();
+Clip decodeClip(Object? data, int number) {
+  if (data is! Map<String, Object?>) {
+    throw TimelineFormatException('第 $number 段不是片段資料：$data');
+  }
+  return Clip(
+    file: readFile(data, number),
+    start: readFrame(data, 'start', number),
+    end: readFrame(data, 'end', number),
+  );
+}
 
 /// 讀出並檢查 `file` 欄位。
 @visibleForTesting
-String readFile(Map<String, Object?> data, int number) =>
-    throw UnimplementedError();
+String readFile(Map<String, Object?> data, int number) {
+  final value = data['file'];
+  if (value is! String) {
+    throw TimelineFormatException('第 $number 段的 file 應該是文字，讀到的是：$value');
+  }
+  return value;
+}
 
 /// 讀出並檢查格數欄位（`start` 或 `end`）。
 @visibleForTesting
-int readFrame(Map<String, Object?> data, String key, int number) =>
-    throw UnimplementedError();
+int readFrame(Map<String, Object?> data, String key, int number) {
+  final value = data[key];
+  if (value is! int) {
+    throw TimelineFormatException('第 $number 段的 $key 應該是整數，讀到的是：$value');
+  }
+  return value;
+}
