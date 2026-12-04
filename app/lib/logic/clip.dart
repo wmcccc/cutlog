@@ -18,5 +18,20 @@ class ClipException implements Exception {
 }
 
 /// 剪點不合理時丟出 [ClipException]。
-void validateClip(Clip clip, {required int videoLength}) =>
-    throw UnimplementedError();
+void validateClip(Clip clip, {required int videoLength}) {
+  if (clip.file.isEmpty) {
+    throw const ClipException('影片檔案路徑是空的');
+  }
+  if (videoLength <= 0) {
+    throw ClipException('影片長度不正確：$videoLength 格');
+  }
+  if (clip.start < 0) {
+    throw ClipException('剪點開始是負數：${clip.start}');
+  }
+  if (clip.end <= clip.start) {
+    throw ClipException('剪點結尾必須大於開始：開始 ${clip.start}，結尾 ${clip.end}');
+  }
+  if (clip.end > videoLength) {
+    throw ClipException('剪點超過影片長度：結尾 ${clip.end}，影片只有 $videoLength 格');
+  }
+}

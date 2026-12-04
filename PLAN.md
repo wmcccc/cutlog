@@ -6,8 +6,8 @@
 第 1 步骨架（`specs/01-skeleton.md`），小項 2：邏輯層（時間軸片段、剪點檢查、JSON 轉換）。
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
-- 進度：`frame_time.dart` 完成（測試第 1～10、37～41 項綠燈）；全部測試 17 通過、32 失敗（`clip.dart`、`timeline_json.dart` 還是空外殼）
-- 下一步：寫 `clip.dart` 的 `validateClip`（先問使用者）；測試若有錯，先講再改
+- 進度：`frame_time.dart`、`clip.dart` 完成（測試第 1～23、37～42 項綠燈）；全部測試 31 通過、18 失敗（`timeline_json.dart` 還是空外殼）
+- 下一步：寫 `timeline_json.dart`（先問使用者）；測試若有錯，先講再改
 
 ## 待做
 - [ ] 第 1 步骨架：小項 2～7
