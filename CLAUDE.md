@@ -20,7 +20,7 @@
 - 相機：`camera`（官方套件）
 - 本機資料庫：`drift`
 - 狀態管理：`riverpod`
-- 影片處理（剪輯、匯出）：只用 FFmpeg，不再搭配第二套影片引擎（原 `ffmpeg_kit_flutter` 已停止維護，要用社群維護的分支，用之前先查 pub.dev 現況）
+- 影片處理（剪輯、匯出）：只用 FFmpeg（套件 `ffmpeg_kit_flutter_new_min_gpl`），不再搭配第二套影片引擎
 - 預覽播放：用官方 `video_player`（Android 底層是 ExoPlayer）。FFmpeg 不負責在畫面上播放。預覽和匯出由不同工具產生，可能有細微差異，比對時要留意
 - 節拍分析：伺服器端 madmom，伺服器用 FastAPI
 - 架構四層：UI／邏輯／資料／媒體引擎，不改
@@ -40,7 +40,6 @@
 
 ## 資料夾
 - `spike/`：可丟掉的實驗程式，不要把裡面的程式碼直接搬進正式程式
-- 正式程式等骨架階段再建立
 
 ## 工作流程
 每個 `PLAN.md` 的步驟分兩圈。
@@ -55,10 +54,10 @@
 1. 開始：讀 `PLAN.md`，用白話說現在要做哪一項
 2. 探索：先讀相關檔案，說明現況，先不改
 3. 計劃：Plan Mode；有不清楚的地方，一次問一題
-4. 先寫測試：確認測試會失敗（spike 階段跳過，從骨架開始做）
+4. 先寫測試：確認測試會失敗
 5. 執行：一次一小步
 6. 驗證並附證據：貼出 `flutter analyze`、`flutter test`、`ffprobe` 的輸出
-7. 審查：只看不改（spike 階段跳過，從骨架開始做）
+7. 審查：只看不改
 8. 理解：用白話解釋改了什麼、為什麼
 9. 結束：更新 `PLAN.md`，提供 commit 訊息
 
@@ -82,7 +81,7 @@
 - commit 由我自己執行，AI 只提供 commit 訊息；訊息用 conventional commit 格式（例如 `feat: 加入錄影頁面`）。
 - 改完檔案後不要執行 `git add`，讓我自己用 VS Code 的「原始檔控制」或 `git diff` 看前後差別；回覆裡也要列出改了哪些檔案。
 - 踩到的坑記到 `ai-incidents.md`，只寫「問題 → 解法」一兩行；每次開發都會用到的才升級成這裡的規則。
-- 手機裝機與測試：手機接 Windows，從 WSL 呼叫 `/mnt/c/Users/ninaw/platform-tools/adb.exe -P 5038`（一定要加 `-P 5038`），不要用 usbipd 傳檔；指令範本見 `docs/spike-results.md`。測試影片放手機 `/sdcard/Movies/`，不要放 `Android/data/`。
+- 手機裝機、測試前，先讀 `docs/device-testing.md`。
 - 不要用 `pkill -f` 比對自己指令裡的字串（會殺掉自己的 shell）；用 `pgrep` 查 PID 再 `kill`。
 - context 超過約 100k token 前，提醒我 `/clear`，並先把進度寫進 `PLAN.md`。
 
@@ -93,4 +92,6 @@
 - `PLAN.md`：目前進度與下一步
 - `ai-incidents.md`：踩坑紀錄
 - `docs/spike-prep-research.md`：spike 前的研究（安裝位置、FFmpeg 套件、預覽做法）
-- `docs/spike-results.md`：spike 的實驗結果、裝機與自動測試指令（要查才讀）
+- `docs/spike-results.md`：spike 的實驗結果（要查才讀）
+- `docs/device-testing.md`：裝機指令、測試影片清單（裝機前才讀）
+- `docs/product-decisions.md`：已確認的產品決定紀錄（要查由來才讀）
