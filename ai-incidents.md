@@ -7,3 +7,4 @@
 - `pkill -f` 把自己的 shell 一起殺掉 → 用 `pgrep` 查 PID 再 `kill`，或用 `TaskStop`。
 - Windows adb 看不到手機（WSL 的 adb 佔住 5037 埠）→ 呼叫時加 `-P 5038`。
 - app 讀不到 `Android/data/<app>/` 的檔案 → 影片放 `/sdcard/Movies/`，Manifest 加 `READ_MEDIA_VIDEO`，裝好後 `adb shell pm grant` 授權。
+- AI 用 shell 在背景改了 IDE 開著的檔案 → 存檔衝突、舊版蓋掉新版；AI 改檔用 Edit 工具，或請使用者先關掉分頁；被蓋掉就 `git restore`。
