@@ -23,7 +23,7 @@ String encodeTimeline(List<Clip> clips) =>
 List<Clip> decodeTimeline(String text) {
   final Object? data;
   try {
-    data = jsonDecode(text);
+    data = jsonDecode(text, reviver: _duplicateFieldChecker());
   } on FormatException catch (e) {
     throw TimelineFormatException('時間軸不是正確的 JSON：$e');
   }
@@ -32,6 +32,31 @@ List<Clip> decodeTimeline(String text) {
   }
   return [for (var i = 0; i < data.length; i++) decodeClip(data[i], i + 1)];
 }
+
+/// 檢查同一段有沒有重複的欄位（內建的 jsonDecode 會靜靜地用後面那個值）。
+///
+/// jsonDecode 會依序把讀到的每個欄位交給這個函式：先給一段裡的每個欄位，
+/// 再給整段（這時 key 是第幾段，從 0 開始）。
+Object? Function(Object?, Object?) _duplicateFieldChecker() {
+  var seen = <String>{};
+  String? duplicate;
+  return (key, value) {
+    if (key is String && !seen.add(key)) {
+      duplicate ??= key;
+    }
+    if (value is Map || value is List) {
+      if (duplicate != null && key is int) {
+        throw TimelineFormatException('第 ${key + 1} 段的 $duplicate 重複出現');
+      }
+      seen = {};
+      duplicate = null;
+    }
+    return value;
+  };
+}
+
+/// 片段的欄位；其他欄位都算不認識。
+const _fields = {'file', 'start', 'end'};
 
 /// 一個片段轉成 JSON 裡的一格資料。
 @visibleForTesting
@@ -46,6 +71,10 @@ Map<String, Object> encodeClip(Clip clip) => {
 Clip decodeClip(Object? data, int number) {
   if (data is! Map<String, Object?>) {
     throw TimelineFormatException('第 $number 段不是片段資料：$data');
+  }
+  final unknown = data.keys.where((key) => !_fields.contains(key));
+  if (unknown.isNotEmpty) {
+    throw TimelineFormatException('第 $number 段有不認識的欄位：${unknown.join('、')}');
   }
   return Clip(
     file: readFile(data, number),

@@ -155,15 +155,19 @@ void main() {
       });
     });
 
-    test('44. decodeClip 讀出片段，多的欄位忽略', () {
-      final clip = decodeClip({
-        'file': 'a.mp4',
-        'start': 120,
-        'end': 300,
-        'volume': 0.5,
-      }, 1);
-
+    test('44. decodeClip 讀出片段；有不認識的欄位就報錯', () {
+      final clip = decodeClip({'file': 'a.mp4', 'start': 120, 'end': 300}, 1);
       expect(values([clip]), [('a.mp4', 120, 300)]);
+
+      expect(
+        () => decodeClip({
+          'file': 'a.mp4',
+          'start': 120,
+          'end': 300,
+          'volume': 0.5,
+        }, 6),
+        formatError(['第 6 段', '不認識的欄位', 'volume']),
+      );
     });
 
     test('45. decodeClip 拿到的不是片段', () {
@@ -220,6 +224,110 @@ void main() {
     test('48. 錯誤轉成文字就是訊息本身', () {
       expect(const ClipException('剪點錯了').toString(), '剪點錯了');
       expect(const TimelineFormatException('資料錯了').toString(), '資料錯了');
+    });
+  });
+
+  group('F. 使用者手動改壞的時間軸', () {
+    test('61. 同一段的欄位寫兩次：報錯', () {
+      expectFormatError(
+        '[{"file":"a.mp4","file":"b.mp4","start":0,"end":60}]',
+        ['第 1 段', 'file', '重複'],
+      );
+      expectFormatError('[{"file":"a.mp4","start":0,"start":30,"end":60}]', [
+        '第 1 段',
+        'start',
+        '重複',
+      ]);
+      expectFormatError('[{"file":"a.mp4","start":0,"end":60,"end":90}]', [
+        '第 1 段',
+        'end',
+        '重複',
+      ]);
+    });
+
+    test('62. 欄位寫兩次、值一樣也報錯', () {
+      expectFormatError('[{"file":"a.mp4","start":0,"start":0,"end":60}]', [
+        '第 1 段',
+        'start',
+        '重複',
+      ]);
+    });
+
+    test('63. 第 2 段的欄位寫兩次：指出第 2 段', () {
+      expectFormatError(
+        '[$good,{"file":"b.mp4","file":"b.mp4","start":0,"end":60}]',
+        ['第 2 段', 'file', '重複'],
+      );
+    });
+
+    test('64. 不認識的欄位：報錯，並寫出欄位名稱', () {
+      expectFormatError('[{"file":"a.mp4","start":0,"end":60,"Start":30}]', [
+        '第 1 段',
+        '不認識的欄位',
+        'Start',
+      ]);
+      expectFormatError('[{"file":"a.mp4","start":0,"end":60,"volume":0.5}]', [
+        '第 1 段',
+        '不認識的欄位',
+        'volume',
+      ]);
+    });
+
+    test('65. 打錯大小寫：報不認識的欄位，而不是缺欄位', () {
+      expectFormatError('[{"file":"a.mp4","Start":0,"end":60}]', [
+        '第 1 段',
+        '不認識的欄位',
+        'Start',
+      ]);
+    });
+
+    test('66. 格數寫成小數、科學記號、大到存不下：報應該是整數', () {
+      for (final value in ['120.0', '1e2', '9223372036854775808']) {
+        expectFormatError('[{"file":"a.mp4","start":$value,"end":300}]', [
+          '第 1 段',
+          'start',
+          '整數',
+        ]);
+      }
+    });
+
+    test('67. 常見的手誤：報不是正確的 JSON', () {
+      for (final text in [
+        '﻿[]', // 檔案開頭有看不見的 BOM
+        '[$good,]', // 最後多一個逗號
+        '[{"file":"a.mp4","start":0,"end":60,}]',
+        '// 備註\n[]', // 註解
+        "[{'file':'a.mp4','start':0,'end':60}]", // 單引號
+        '[{file:"a.mp4","start":0,"end":60}]', // 欄位名稱沒加引號
+        '[{"file":"a.mp4","start":+5,"end":60}]', // 數字前加 +
+        '[{"file":"a.mp4","start":05,"end":60}]', // 數字前補 0
+      ]) {
+        expectFormatError(text, ['不是正確的 JSON']);
+      }
+    });
+
+    test('68. 結尾多空行：照常讀', () {
+      expect(values(decodeTimeline('[$good]\n\n')), [('a.mp4', 0, 60)]);
+    });
+
+    test('69. 第 2 段整個不是片段：指出第 2 段', () {
+      expectFormatError('[$good,5]', ['第 2 段', '不是片段']);
+    });
+
+    test('70. 格式對但剪點不合理：讀取放行，再由 validateClip 報錯', () {
+      for (final text in [
+        '[{"file":"a.mp4","start":-5,"end":60}]', // 開始是負數
+        '[{"file":"a.mp4","start":300,"end":120}]', // 頭尾顛倒
+        '[{"file":"","start":0,"end":60}]', // 路徑空
+      ]) {
+        final clips = decodeTimeline(text);
+        expect(clips, hasLength(1), reason: text);
+        expect(
+          () => validateClip(clips.single, videoLength: 600),
+          throwsA(isA<ClipException>()),
+          reason: text,
+        );
+      }
     });
   });
 }

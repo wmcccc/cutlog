@@ -17,9 +17,9 @@ class ClipException implements Exception {
   String toString() => message;
 }
 
-/// 剪點不合理時丟出 [ClipException]。
+/// 剪點不合理時丟出 [ClipException]；好幾個錯誤同時發生時，只報下面順序的第一個。
 void validateClip(Clip clip, {required int videoLength}) {
-  if (clip.file.isEmpty) {
+  if (clip.file.trim().isEmpty) {
     throw const ClipException('影片檔案路徑是空的');
   }
   if (videoLength <= 0) {

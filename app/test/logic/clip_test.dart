@@ -14,6 +14,20 @@ void check(int start, int end, {int videoLength = oneHour, String? file}) {
 
 final throwsClipException = throwsA(isA<ClipException>());
 
+/// 必須丟出 [ClipException]，而且訊息包含每一個 [keywords]。
+void expectMessage(void Function() action, List<String> keywords) {
+  expect(
+    action,
+    throwsA(
+      isA<ClipException>().having(
+        (e) => e.message,
+        'message',
+        allOf([for (final keyword in keywords) contains(keyword)]),
+      ),
+    ),
+  );
+}
+
 void main() {
   group('B. 剪點檢查（影片長 1 小時）', () {
     test('11. 大數字的一般情況：通過', () {
@@ -90,23 +104,54 @@ void main() {
   });
 
   test('42. 錯誤訊息講清楚是哪裡錯，並附上實際數字', () {
-    void expectMessage(void Function() action, List<String> keywords) {
-      expect(
-        action,
-        throwsA(
-          isA<ClipException>().having(
-            (e) => e.message,
-            'message',
-            allOf([for (final keyword in keywords) contains(keyword)]),
-          ),
-        ),
-      );
-    }
-
     expectMessage(() => check(0, 60, file: ''), ['路徑是空的']);
     expectMessage(() => check(-7, 500), ['開始是負數', '-7']);
     expectMessage(() => check(900, 800), ['結尾必須大於開始', '900', '800']);
     expectMessage(() => check(0, 216001), ['超過影片長度', '216001', '216000']);
     expectMessage(() => check(0, 1, videoLength: -60), ['影片長度不正確', '-60']);
+    expectMessage(() => check(0, 1, videoLength: 0), ['影片長度不正確', '0 格']);
+    expectMessage(() => check(6000, 6000), ['結尾必須大於開始', '6000']);
+  });
+
+  group('B2. 路徑', () {
+    test('54. 路徑只有空白：錯誤，當作空的', () {
+      for (final file in [' ', '   ', '\t', '\n', ' \t\n ']) {
+        expectMessage(() => check(0, 60, file: file), ['路徑是空的']);
+      }
+    });
+
+    test('55. 路徑前後或中間有空白：通過（交給開檔時處理）', () {
+      for (final file in [
+        ' /sdcard/a.mp4',
+        '/sdcard/a.mp4 ',
+        '/sdcard/旅行 1.mp4',
+      ]) {
+        expect(() => check(0, 60, file: file), returnsNormally, reason: file);
+      }
+    });
+  });
+
+  group('B3. 好幾個錯誤同時發生，只報順序上的第一個', () {
+    // 順序：路徑 → 影片長度 → 開始負數 → 結尾 ≤ 開始 → 結尾超過影片長度
+
+    test('56. 路徑空 + 影片長度 0 + 開始負數：報路徑', () {
+      expectMessage(() => check(-1, 999, videoLength: 0, file: ''), ['路徑是空的']);
+    });
+
+    test('57. 影片長度 0 + 開始負數 + 結尾超過：報影片長度', () {
+      expectMessage(() => check(-1, 999, videoLength: 0), ['影片長度不正確']);
+    });
+
+    test('58. 開始負數 + 結尾 ≤ 開始：報開始負數', () {
+      expectMessage(() => check(-5, -10), ['開始是負數']);
+    });
+
+    test('59. 開始負數 + 結尾超過：報開始負數', () {
+      expectMessage(() => check(-1, 999, videoLength: 600), ['開始是負數']);
+    });
+
+    test('60. 結尾 ≤ 開始 + 結尾超過：報結尾 ≤ 開始', () {
+      expectMessage(() => check(800, 700, videoLength: 600), ['結尾必須大於開始']);
+    });
   });
 }

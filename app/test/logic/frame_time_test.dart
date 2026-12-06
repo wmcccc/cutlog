@@ -91,4 +91,69 @@ void main() {
       expect(videoLengthInFrames(const Duration(hours: 2)), 432000);
     });
   });
+
+  group('A3. 太大或是負的', () {
+    Matcher argumentError(String keyword) => throwsA(
+      isA<ArgumentError>().having(
+        (e) => e.message,
+        'message',
+        contains(keyword),
+      ),
+    );
+
+    test('49. 秒數大到換算後存不下：報錯', () {
+      for (final seconds in [
+        1e20,
+        -1e20,
+        double.maxFinite,
+        -double.maxFinite,
+        // 2^58 秒 = 約 1.7 × 10^19 格，剛好超過能存的上限（約 9.2 × 10^18）
+        288230376151711744.0,
+      ]) {
+        expect(
+          () => secondsToFrame(seconds),
+          argumentError('太大'),
+          reason: '$seconds',
+        );
+      }
+    });
+
+    test('50. 很大但存得下的秒數照常換算', () {
+      expect(secondsToFrame(1e15), 60000000000000000);
+      // 2^57 秒 = 8646911284551352320 格，還在上限內
+      expect(secondsToFrame(144115188075855872.0), 8646911284551352320);
+    });
+
+    test('51. 負數剛好在兩格中間：取離 0 比較遠的那一格', () {
+      expect(secondsToFrame(-120.5 / 60), -121);
+    });
+
+    test('52. 影片長度是負的：報錯', () {
+      for (final duration in const [
+        Duration(microseconds: -1),
+        Duration(microseconds: -10000),
+        Duration(seconds: -1),
+      ]) {
+        expect(
+          () => videoLengthInFrames(duration),
+          argumentError('負的'),
+          reason: '$duration',
+        );
+      }
+    });
+
+    test('53. 影片長到換算時存不下：報錯', () {
+      // 153722867280912930 微秒 × 60 剛好還存得下；再多 1 微秒就超過
+      expect(
+        videoLengthInFrames(const Duration(microseconds: 153722867280912930)),
+        9223372036854,
+      );
+      expect(
+        () => videoLengthInFrames(
+          const Duration(microseconds: 153722867280912931),
+        ),
+        argumentError('太長'),
+      );
+    });
+  });
 }
