@@ -91,6 +91,9 @@ class _MediaStoreFailure implements Exception {
 
   final String detail;
   final bool leftoverPossible;
+
+  @override
+  String toString() => detail;
 }
 
 class GallerySaveResult {
@@ -171,6 +174,8 @@ class GallerySaver {
   static String? _nameProblem(String name) {
     if (!name.endsWith('.mp4')) return '只能存小寫副檔名 .mp4 的影片';
     if (name == '.mp4') return '檔名是空的';
+    // 系統把點開頭的檔案當隱藏檔：存得進去，但相簿不認它是影片
+    if (name.startsWith('.')) return '點開頭的檔名在相簿裡看不到';
     if (name.endsWith(tempSuffix)) return '這是還沒驗證完的暫存檔';
     return null;
   }

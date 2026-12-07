@@ -157,6 +157,24 @@ void main() {
       expect(File(e.path).existsSync(), isFalse);
     });
 
+    test('M13. 直接呼叫存檔器（繞過 GallerySaver）：錯誤印出來也要完整', () async {
+      android(
+        (_) async => throw nativeError(
+          'NOT_ENOUGH_SPACE',
+          cleanupFailure: 'delete boom',
+        ),
+      );
+      final e = exported();
+      try {
+        await MediaStoreGalleryWriter().putVideo(e.path, album: 'cutlog');
+        fail('應該要失敗');
+      } on Exception catch (error) {
+        expect('$error', contains('native message NOT_ENOUGH_SPACE'));
+        expect('$error', contains('MediaStoreSaver.kt:1'));
+        expect('$error', contains('delete boom'));
+      }
+    });
+
     test('M12. 錯誤沒附清除結果：不知道有沒有清掉，要提醒', () async {
       android(
         (_) async => throw PlatformException(code: 'ODD', message: 'odd'),

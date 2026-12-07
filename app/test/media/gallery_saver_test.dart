@@ -190,6 +190,15 @@ void main() {
       await expectRejected(h, path, ['檔名', path]);
     });
 
+    test('8b. 點開頭的檔名（相簿會當隱藏檔）：拒絕，檔案不動', () async {
+      final h = Harness();
+      for (final name in ['.abc.mp4', '..abc.mp4', '.影片.mp4']) {
+        final path = h.exported(name);
+        await expectRejected(h, path, ['點開頭', path]);
+        expect(File(path).existsSync(), isTrue);
+      }
+    });
+
     test('9. 還沒驗證完的暫存檔：拒絕，暫存檔不動', () async {
       final h = Harness();
       final path = h.exported('a.cutlog-tmp.mp4');
@@ -407,6 +416,7 @@ void main() {
         h.exported('c.cutlog-tmp.mp4'),
         h.exported('D.MP4'),
         h.exported('notes.txt'),
+        h.exported('.hidden.mp4'),
       ];
       Directory('${h.exportDir}/sub').createSync();
       File('${h.exportDir}/sub/e.mp4').writeAsStringSync('video');
