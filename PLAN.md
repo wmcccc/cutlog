@@ -2,10 +2,17 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）做完（程式 `lib/media/gallery_saver.dart`，結果見 spec 的 R1），下一個是方法 2（原生 MediaStore，先給計劃）。
+第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）、方法 2（原生 MediaStore）程式和手機實測做完（結果見 spec 的 R1）。
+
+接下來照順序（每步先問使用者）：
+1. 試方法 3（FFmpeg 直接輸出到 `/sdcard/Movies/`）
+2. 三種比較、決定留哪個，移除沒用的程式或套件
+3. 要問使用者：`Exporter._checkFileName` 還允許點開頭檔名（匯出得了但存不進相簿），要不要擋
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
-- 手機只重跑相簿測試：打包時加 `--dart-define=GALLERY_ONLY=true`（P1～P6）或 `--dart-define=P6_ONLY=true`
+- 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`；方法 2 再加 `--dart-define=GALLERY_METHOD=mediastore`
+- 手機現況（2026-12-07）：裝的是 `GALLERY_ONLY` + `gal` 測試版（打開會再存幾十支影片進相簿，重測前不要點開）；`Movies/cutlog/`、`Pictures/cutlog/` 各有 14 支測試影片
+- 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
 - 正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`）還沒決定
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
 - `Directory.systemTemp` 在這支手機是 `/data/user/0/com.cutlog.app/code_cache`（不是 cache，系統可能清掉），小項 6／7 決定正式輸出位置時要注意
@@ -17,7 +24,7 @@
 - [ ] 第 1 步骨架：小項 6～7
   - 小項 7 要補：app 啟動時 `AppDatabase()`（正式資料庫檔 `cutlog`）只能在手機上驗證；載入影片後要用 `validateClip` 檢查讀出的剪點（資料層不檢查，決定見下方已完成）
   - 小項 6（存相簿）：輸出到公開 Movies 資料夾時，相簿可能看到還沒寫完的暫存檔，要確認
-  - 小項 7（UI）：匯出中按鈕要停用（避免連點）；抽縮圖（從小項 5 移過來）；app 啟動時呼叫「清殘留暫存檔」；改用 x264 時畫面要顯示硬體失敗原因
+  - 小項 7（UI）：若採用方法 2，app 啟動時呼叫 `removeLeftovers()`；匯出中按鈕要停用（避免連點）；抽縮圖（從小項 5 移過來）；app 啟動時呼叫「清殘留暫存檔」；改用 x264 時畫面要顯示硬體失敗原因
   - 匯出時原片的 GPS 位置會跟著複製到輸出檔，之後決定要不要清掉
   - 還沒排進哪一項：輸出檔名產生函式（`cutlog_年月日_時分秒`，時間當參數傳入，測試不用等真實時間）；之後想讓使用者選輸出格式（要先改 `specs/product.md`、`specs/roadmap.md`，每種格式要各自實驗畫質）
 
