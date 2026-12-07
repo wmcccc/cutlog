@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 讀相簿裡的影片（匯入、匯出都要用原片路徑） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <application
         android:label="cutlog"
         android:name="${applicationName}"

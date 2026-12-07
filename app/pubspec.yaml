@@ -9,6 +9,7 @@ environment:
 dependencies:
   drift: ^2.35.4
   drift_flutter: ^0.3.1
+  ffmpeg_kit_flutter_new_min_gpl: ^3.0.0
   flutter:
     sdk: flutter
 

@@ -1,16 +1,21 @@
 import 'clip.dart';
 import 'frame_time.dart';
 
+/// 用哪種編碼器：硬體（h264_mediacodec）或軟體（x264）。
+enum Encoder { hardware, software }
+
 /// 把一個片段變成 FFmpeg 匯出指令的參數（只產生參數，不執行）。
 ///
 /// 每個選項都是獨立的一項，路徑有空格或引號也不會出錯。
 /// 剪點不合理時丟出 [ClipException]；路徑或位元率有問題時丟出 [ArgumentError]。
+/// [encoder] 預設是硬體編碼；x264 不用位元率，但位元率仍要大於 0（兩條路規則一致）。
 /// 好幾個錯誤同時發生時，只報第一個，順序：片段 → 輸入路徑 → 輸出路徑 → 位元率。
 List<String> buildExportArguments(
   Clip clip, {
   required int videoLength,
   required int bitrate,
   required String outputPath,
+  Encoder encoder = Encoder.hardware,
 }) {
   validateClip(clip, videoLength: videoLength);
   _checkInputPath(clip.file);
@@ -24,13 +29,31 @@ List<String> buildExportArguments(
     '-ss', _seconds(clip.start),
     '-t', _seconds(clip.end - clip.start), // 用格數相減再換算，避免四捨五入的誤差
     '-i', clip.file,
-    '-c:v', 'h264_mediacodec',
-    '-b:v', '$bitrate',
-    '-pix_fmt', 'yuv420p',
+    ..._videoOptions(encoder, bitrate),
     '-c:a', 'aac',
     '-b:a', '192k',
     outputPath,
   ];
+}
+
+/// 影像編碼的參數。x264 用 crf 控制畫質，不用位元率。
+List<String> _videoOptions(Encoder encoder, int bitrate) {
+  switch (encoder) {
+    case Encoder.hardware:
+      return [
+        '-c:v',
+        'h264_mediacodec',
+        '-b:v',
+        '$bitrate',
+        '-pix_fmt',
+        'yuv420p',
+      ];
+    case Encoder.software:
+      return [
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', //
+        '-pix_fmt', 'yuv420p',
+      ];
+  }
 }
 
 /// 格數換成秒數文字，固定 6 位小數（不會出現 1e10 這種寫法）。

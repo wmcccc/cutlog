@@ -17,12 +17,24 @@ List<String> build(
   String file = input,
   int bitrate = bitrate,
   String outputPath = output,
+  Encoder? encoder,
 }) {
+  final clip = Clip(file: file, start: start, end: end);
+  // 沒指定編碼器時，不傳參數，測試「預設是硬體編碼」。
+  if (encoder == null) {
+    return buildExportArguments(
+      clip,
+      videoLength: videoLength,
+      bitrate: bitrate,
+      outputPath: outputPath,
+    );
+  }
   return buildExportArguments(
-    Clip(file: file, start: start, end: end),
+    clip,
     videoLength: videoLength,
     bitrate: bitrate,
     outputPath: outputPath,
+    encoder: encoder,
   );
 }
 
@@ -355,6 +367,158 @@ void main() {
         '輸出不能跟原片是同一個檔案：$input',
       );
       expect(messageOf(() => build(0, 60, bitrate: 0)), '位元率必須大於 0：0');
+    });
+  });
+
+  group('E. 選編碼器（硬體失敗時改用 x264）', () {
+    test('30. 沒指定編碼器：跟明確指定硬體編碼完全相同', () {
+      expect(build(120, 300), build(120, 300, encoder: Encoder.hardware));
+    });
+
+    test('31. 指定硬體編碼：整串指令完全相同', () {
+      expect(build(120, 300, encoder: Encoder.hardware), [
+        '-n',
+        '-ss',
+        '2.000000',
+        '-t',
+        '3.000000',
+        '-i',
+        input,
+        '-c:v',
+        'h264_mediacodec',
+        '-b:v',
+        '$bitrate',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        output,
+      ]);
+    });
+
+    test('32. x264：整串指令完全相同（-preset medium -crf 18）', () {
+      expect(build(120, 300, encoder: Encoder.software), [
+        '-n',
+        '-ss',
+        '2.000000',
+        '-t',
+        '3.000000',
+        '-i',
+        input,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'medium',
+        '-crf',
+        '18',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        output,
+      ]);
+    });
+
+    test('33. x264 不用位元率，也沒有硬體編碼器的名字', () {
+      final args = build(120, 300, encoder: Encoder.software);
+      expect(args, isNot(contains('-b:v')));
+      expect(args, isNot(contains('$bitrate')));
+      expect(args, isNot(contains('h264_mediacodec')));
+    });
+
+    test('34. 畫質底線：x264 也有 yuv420p 和 -n，沒有 copy、HEVC、-y', () {
+      for (final args in [
+        build(0, 1, encoder: Encoder.software),
+        build(120, 300, encoder: Encoder.software),
+        build(0, oneHour, encoder: Encoder.software),
+      ]) {
+        expect(valueOf(args, '-c:v'), 'libx264');
+        expect(valueOf(args, '-pix_fmt'), 'yuv420p');
+        expect(args, contains('-n'));
+        for (final banned in ['copy', 'libx265', 'hevc', '-y']) {
+          expect(args, isNot(contains(banned)));
+        }
+      }
+    });
+
+    test('35. 兩種編碼器的剪點、輸入、輸出參數完全一樣', () {
+      for (final range in [(0, 1), (120, 300), (1, 122), (0, oneHour)]) {
+        final hardware = build(range.$1, range.$2, encoder: Encoder.hardware);
+        final software = build(range.$1, range.$2, encoder: Encoder.software);
+        for (final option in ['-ss', '-t', '-i', '-c:a', '-b:a']) {
+          expect(valueOf(software, option), valueOf(hardware, option));
+        }
+        expect(software.last, hardware.last);
+      }
+    });
+
+    test('36. x264 也先檢查片段、路徑，報同樣的錯誤', () {
+      expect(
+        () => build(60, 60, encoder: Encoder.software),
+        throwsA(isA<ClipException>()),
+      );
+      expectArgError(
+        () => build(0, 60, file: 'a.mp4', encoder: Encoder.software),
+        ['輸入路徑'],
+      );
+      expectArgError(
+        () => build(0, 60, outputPath: 'out.mp4', encoder: Encoder.software),
+        ['輸出路徑'],
+      );
+      expectArgError(
+        () => build(
+          0,
+          60,
+          outputPath: '/data/out.txt',
+          encoder: Encoder.software,
+        ),
+        ['.mp4'],
+      );
+    });
+
+    test('37. x264 雖然不用位元率，傳 0 或負數仍然報錯（兩條路規則一致）', () {
+      expectArgError(
+        () => build(0, 60, bitrate: 0, encoder: Encoder.software),
+        ['位元率'],
+      );
+      expectArgError(
+        () => build(0, 60, bitrate: -1, encoder: Encoder.software),
+        ['位元率'],
+      );
+    });
+
+    test('38. x264 的選項順序：-ss、-t 在 -i 前面，輸出路徑最後', () {
+      final args = build(120, 300, encoder: Encoder.software);
+      expect(args.indexOf('-ss'), lessThan(args.indexOf('-i')));
+      expect(args.indexOf('-t'), lessThan(args.indexOf('-i')));
+      expect(args.last, output);
+      expect(args.where((a) => a.startsWith('-')).toList(), [
+        '-n',
+        '-ss',
+        '-t',
+        '-i',
+        '-c:v',
+        '-preset',
+        '-crf',
+        '-pix_fmt',
+        '-c:a',
+        '-b:a',
+      ]);
+    });
+
+    test('39. 同一個片段，硬體和 x264 各呼叫兩次，結果都一樣', () {
+      expect(
+        build(120, 300, encoder: Encoder.software),
+        build(120, 300, encoder: Encoder.software),
+      );
+      expect(
+        build(120, 300, encoder: Encoder.hardware),
+        build(120, 300, encoder: Encoder.hardware),
+      );
     });
   });
 }

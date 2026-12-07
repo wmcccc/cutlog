@@ -1,0 +1,387 @@
+import 'dart:io';
+
+import '../logic/clip.dart';
+import '../logic/export_command.dart';
+import '../logic/frame_time.dart';
+import 'media_runner.dart';
+import 'video_info.dart';
+
+class ExportResult {
+  const ExportResult({
+    required this.outputPath,
+    required this.encoderUsed,
+    this.hardwareFailure,
+  });
+
+  final String outputPath;
+  final Encoder encoderUsed;
+
+  /// 改用 x264 時才有：硬體失敗的完整錯誤。
+  final String? hardwareFailure;
+}
+
+class ExportException implements Exception {
+  const ExportException(this.message);
+
+  /// 兩次都失敗時，兩份完整錯誤都在裡面。
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class ExportCancelledException implements Exception {
+  const ExportCancelledException();
+
+  @override
+  String toString() => '匯出已取消';
+}
+
+class CleanupReport {
+  const CleanupReport({required this.deleted, required this.failures});
+
+  final List<String> deleted;
+  final List<String> failures;
+}
+
+const _tempSuffix = '.cutlog-tmp.mp4';
+
+/// 匯出：先寫暫存檔，驗證通過才改成正式檔名。
+///
+/// 硬體編碼失敗（不是使用者取消）就改用 x264 重跑。
+class Exporter {
+  Exporter(this.runner);
+
+  final MediaRunner runner;
+
+  bool _busy = false;
+  bool _cancelRequested = false;
+  FfmpegJob? _job;
+
+  /// 把 [clip] 匯出到 `<baseDirectory>/cutlog/<fileName>`。
+  ///
+  /// 檔名或上層路徑不合法丟 [ArgumentError]；剪點不合理丟 [ClipException]；
+  /// 讀不到影片資訊丟 [MediaProbeException]；使用者取消丟 [ExportCancelledException]；
+  /// 其他失敗丟 [ExportException]（訊息有完整錯誤）。
+  Future<ExportResult> export(
+    Clip clip, {
+    required String baseDirectory,
+    required String fileName,
+  }) async {
+    _checkFileName(fileName);
+    final base = _checkBaseDirectory(baseDirectory);
+
+    if (_busy) {
+      throw const ExportException('已經有匯出正在進行，請等它結束或先取消');
+    }
+    _busy = true;
+    _cancelRequested = false;
+    try {
+      return await _run(clip, base: base, fileName: fileName);
+    } finally {
+      _busy = false;
+      _job = null;
+    }
+  }
+
+  /// 取消目前的匯出。沒有匯出時、重複呼叫、匯出剛好結束時，都不會出錯。
+  Future<void> cancel() async {
+    if (!_busy) return;
+    _cancelRequested = true;
+    await _job?.cancel();
+  }
+
+  /// /a/b.mp4 → /a/b.cutlog-tmp.mp4
+  static String tempPathFor(String outputPath) {
+    if (!outputPath.toLowerCase().endsWith('.mp4')) {
+      throw ArgumentError('輸出檔必須是 .mp4：$outputPath');
+    }
+    if (outputPath.endsWith(_tempSuffix)) {
+      throw ArgumentError('這已經是暫存檔名：$outputPath');
+    }
+    return '${outputPath.substring(0, outputPath.length - 4)}$_tempSuffix';
+  }
+
+  /// 開 app 時清殘留：只刪 [directory] 裡（不進子資料夾）結尾是 .cutlog-tmp.mp4 的檔案。
+  /// 刪不掉的不丟例外，記在 [CleanupReport.failures]。
+  static Future<CleanupReport> deleteLeftoverTempFiles(
+    Directory directory,
+  ) async {
+    final deleted = <String>[];
+    final failures = <String>[];
+    if (!directory.existsSync()) {
+      return CleanupReport(deleted: deleted, failures: failures);
+    }
+    try {
+      await for (final entity in directory.list(followLinks: false)) {
+        if (entity is! File || !entity.path.endsWith(_tempSuffix)) continue;
+        try {
+          await entity.delete();
+          deleted.add(entity.path);
+        } on FileSystemException catch (e) {
+          failures.add('刪不掉 ${entity.path}：${_describe(e)}');
+        }
+      }
+    } on FileSystemException catch (e) {
+      failures.add('讀不了資料夾 ${directory.path}：${_describe(e)}');
+    }
+    return CleanupReport(deleted: deleted, failures: failures);
+  }
+
+  // ---------------------------------------------------------------------------
+
+  Future<ExportResult> _run(
+    Clip clip, {
+    required String base,
+    required String fileName,
+  }) async {
+    _checkSource(clip.file);
+    final cutlogDir = '$base/cutlog';
+    _prepareDirectories(base, cutlogDir);
+    final finalPath = '$cutlogDir/$fileName';
+    _checkFinalPathFree(finalPath);
+
+    final info = await readVideoInfo(runner, clip.file);
+    validateClip(clip, videoLength: info.lengthInFrames);
+
+    final tmpPath = tempPathFor(finalPath);
+    final staleError = await _deleteIfExists(tmpPath);
+    if (staleError != null) throw ExportException(staleError);
+
+    String? hardwareFailure;
+    for (final encoder in Encoder.values) {
+      if (_cancelRequested) throw const ExportCancelledException();
+
+      final args = buildExportArguments(
+        clip,
+        videoLength: info.lengthInFrames,
+        bitrate: info.bitrate,
+        outputPath: tmpPath,
+        encoder: encoder,
+      );
+      final failure = await _attempt(clip, info, args, tmpPath, encoder);
+      if (failure == null) {
+        await _publish(tmpPath, finalPath);
+        return ExportResult(
+          outputPath: finalPath,
+          encoderUsed: encoder,
+          hardwareFailure: hardwareFailure,
+        );
+      }
+
+      // 這一輪失敗：先清掉半成品，再決定要不要換 x264
+      final deleteError = await _deleteIfExists(tmpPath);
+      if (deleteError != null) {
+        throw ExportException('$failure\n\n另外，$deleteError');
+      }
+      if (encoder == Encoder.hardware) {
+        hardwareFailure = failure;
+      } else {
+        throw ExportException(
+          '硬體編碼與 x264 都失敗了。\n\n'
+          '【硬體編碼】\n$hardwareFailure\n\n【x264】\n$failure',
+        );
+      }
+    }
+    throw StateError('不會走到這裡');
+  }
+
+  /// 跑一次 FFmpeg 並驗證輸出。成功回傳 null，失敗回傳完整的失敗說明。
+  /// 使用者取消時清掉暫存檔並丟 [ExportCancelledException]。
+  Future<String?> _attempt(
+    Clip clip,
+    VideoInfo source,
+    List<String> args,
+    String tmpPath,
+    Encoder encoder,
+  ) async {
+    final name = _encoderName(encoder);
+    final command = 'ffmpeg ${args.join(' ')}';
+
+    final job = runner.startFfmpeg(args);
+    _job = job;
+    final MediaResult result;
+    try {
+      result = await job.result;
+    } catch (e) {
+      final deleteError = await _deleteIfExists(tmpPath);
+      throw ExportException(
+        '用 $name 匯出時 FFmpeg 發生例外：$e\n指令：$command'
+        '${deleteError == null ? '' : '\n\n另外，$deleteError'}',
+      );
+    } finally {
+      _job = null;
+    }
+
+    if (result.cancelled || (_cancelRequested && !result.success)) {
+      final deleteError = await _deleteIfExists(tmpPath);
+      if (deleteError != null) {
+        throw ExportException('匯出已取消，但$deleteError');
+      }
+      throw const ExportCancelledException();
+    }
+    if (!result.success) {
+      return '用 $name 匯出失敗：FFmpeg 回傳碼 ${result.returnCode}\n'
+          '指令：$command\n輸出：\n${result.output}';
+    }
+
+    final problem = await _verifyOutput(clip, source, tmpPath);
+    if (problem != null) {
+      return '用 $name 匯出失敗：FFmpeg 回報成功，但輸出檔不能用：$problem\n'
+          '指令：$command\n輸出：\n${result.output}';
+    }
+    return null;
+  }
+
+  /// 輸出檔沒問題回傳 null，否則回傳原因。
+  Future<String?> _verifyOutput(
+    Clip clip,
+    VideoInfo source,
+    String tmpPath,
+  ) async {
+    final file = File(tmpPath);
+    if (!file.existsSync()) return '沒有產生輸出檔 $tmpPath';
+    if (file.lengthSync() == 0) return '輸出檔是空的（0 位元組）：$tmpPath';
+
+    final VideoInfo output;
+    try {
+      output = await readVideoInfo(runner, tmpPath);
+    } on MediaProbeException catch (e) {
+      return e.message;
+    }
+
+    final expected = frameToSeconds(clip.end - clip.start);
+    // 允許差 2 格：原片實際幀率常略高於 60（例如 60.024），8 秒會多出 1 格；
+    // 再加 0.00001 秒，因為 ffprobe 的長度只印到小數點後 6 位。
+    final tolerance = 2 / source.fps + 0.00001;
+    if ((output.videoSeconds - expected).abs() > tolerance) {
+      return '長度不對：應該是 $expected 秒，實際 ${output.videoSeconds} 秒'
+          '（誤差上限 $tolerance 秒）';
+    }
+    if (output.displayWidth != source.displayWidth ||
+        output.displayHeight != source.displayHeight) {
+      return '解析度（轉正後）不對：原片 ${source.displayWidth}×${source.displayHeight}，'
+          '輸出 ${output.displayWidth}×${output.displayHeight}';
+    }
+    if ((output.fps - source.fps).abs() > 0.5) {
+      return '幀率不對：原片 ${source.fps}，輸出 ${output.fps}';
+    }
+    if (source.hasAudio && !output.hasAudio) {
+      return '原片有聲音，輸出的音軌不見了';
+    }
+    return null;
+  }
+
+  /// 暫存檔改成正式檔名。改名前再確認一次正式檔名沒被佔走（改名會直接覆蓋）。
+  Future<void> _publish(String tmpPath, String finalPath) async {
+    if (FileSystemEntity.typeSync(finalPath) != FileSystemEntityType.notFound) {
+      final deleteError = await _deleteIfExists(tmpPath);
+      throw ExportException(
+        '輸出檔已存在，不覆蓋：$finalPath'
+        '${deleteError == null ? '' : '\n\n另外，$deleteError'}',
+      );
+    }
+    try {
+      await File(tmpPath).rename(finalPath);
+    } on FileSystemException catch (e) {
+      final deleteError = await _deleteIfExists(tmpPath);
+      throw ExportException(
+        '暫存檔改名失敗：$tmpPath → $finalPath\n${_describe(e)}'
+        '${deleteError == null ? '' : '\n\n另外，$deleteError'}',
+      );
+    }
+  }
+
+  void _checkSource(String path) {
+    switch (FileSystemEntity.typeSync(path)) {
+      case FileSystemEntityType.notFound:
+        throw ExportException('原片不存在：$path');
+      case FileSystemEntityType.directory:
+        throw ExportException('原片是資料夾，不是影片檔：$path');
+      default:
+        return;
+    }
+  }
+
+  void _prepareDirectories(String base, String cutlogDir) {
+    switch (FileSystemEntity.typeSync(base)) {
+      case FileSystemEntityType.notFound:
+        throw ExportException('上層資料夾不存在：$base');
+      case FileSystemEntityType.directory:
+        break;
+      default:
+        throw ExportException('上層資料夾不是資料夾：$base');
+    }
+    switch (FileSystemEntity.typeSync(cutlogDir)) {
+      case FileSystemEntityType.directory:
+        return;
+      case FileSystemEntityType.notFound:
+        try {
+          Directory(cutlogDir).createSync();
+        } on FileSystemException catch (e) {
+          throw ExportException('建不了資料夾 $cutlogDir：${_describe(e)}');
+        }
+      default:
+        throw ExportException('$cutlogDir 已經有一個檔案，不能建立同名資料夾');
+    }
+  }
+
+  void _checkFinalPathFree(String finalPath) {
+    switch (FileSystemEntity.typeSync(finalPath)) {
+      case FileSystemEntityType.notFound:
+        return;
+      case FileSystemEntityType.directory:
+        throw ExportException('輸出位置是一個資料夾：$finalPath');
+      default:
+        throw ExportException('輸出檔已存在，不覆蓋：$finalPath');
+    }
+  }
+
+  /// 檔案存在才刪。刪不掉回傳說明，成功或本來就沒有回傳 null。
+  Future<String?> _deleteIfExists(String path) async {
+    try {
+      final type = FileSystemEntity.typeSync(path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return null;
+      if (type == FileSystemEntityType.directory) {
+        return '暫存檔的位置是資料夾，不刪：$path';
+      }
+      await File(path).delete();
+      return null;
+    } on FileSystemException catch (e) {
+      return '刪不掉暫存檔 $path：${_describe(e)}';
+    }
+  }
+
+  static void _checkFileName(String name) {
+    if (name.trim().isEmpty) throw ArgumentError('檔名是空的');
+    if (name.contains('/') || name.contains(r'\')) {
+      throw ArgumentError('檔名不能含斜線：$name');
+    }
+    if (name.contains('\u0000')) throw ArgumentError('檔名含有空字元，不能使用');
+    if (name == '.' || name == '..') throw ArgumentError('檔名不合法：$name');
+    final lower = name.toLowerCase();
+    if (!lower.endsWith('.mp4') || lower == '.mp4') {
+      throw ArgumentError('檔名必須是「名稱.mp4」：$name');
+    }
+    if (name.endsWith(_tempSuffix)) {
+      throw ArgumentError('$_tempSuffix 結尾的檔名是暫存檔專用：$name');
+    }
+  }
+
+  static String _checkBaseDirectory(String path) {
+    if (!path.startsWith('/')) {
+      throw ArgumentError('上層資料夾必須是絕對路徑（以 / 開頭）：$path');
+    }
+    if (path.contains('\u0000')) {
+      throw ArgumentError('上層資料夾含有空字元，不能使用');
+    }
+    final trimmed = path.replaceFirst(RegExp(r'/+$'), '');
+    return trimmed.isEmpty ? '' : trimmed;
+  }
+
+  static String _encoderName(Encoder encoder) =>
+      encoder == Encoder.hardware ? 'h264_mediacodec（硬體）' : 'libx264';
+
+  static String _describe(FileSystemException e) =>
+      '${e.message}${e.osError == null ? '' : '（${e.osError}）'}';
+}

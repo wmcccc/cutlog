@@ -2,20 +2,25 @@
 
 只放進度。
 
-## 現在在做
-第 1 步骨架（`specs/01-skeleton.md`），下一個是小項 5：媒體引擎層，執行 FFmpeg 匯出與抽縮圖。
+第 1 步骨架（`specs/01-skeleton.md`），小項 5 已完成，下一個是小項 6：存相簿（R1）。
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
-- 下一步：探索並計劃小項 5，先列測試案例給使用者看
+- 小項 5 的結果見下方「已完成」；開始小項 6 前，先決定正式輸出資料夾（見「待做」）
+- 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
+- `Directory.systemTemp` 在這支手機是 `/data/user/0/com.cutlog.app/code_cache`（不是 cache，系統可能清掉），小項 6／7 決定正式輸出位置時要注意
 
 ## 待做
-- [ ] 第 1 步骨架：小項 5～7
+- [ ] 要決定：硬體編碼輸出的位元率只有原片的 72～95%（我們要求跟原片一樣，編碼器沒做到），SSIM 也比 x264 低一點（橫拍 0.977 對 0.987）；關係到「畫質不能變差」，之後看得出差別就改用 x264 crf18（但 60fps 橫拍 x264 慢約 6 倍）
+- [ ] 要決定：輸出檔的拍攝時間、機型等中繼資料全部沒跟著（只剩 encoder）；GPS 這幾支原片本來就沒有，沒驗到
+- [ ] 第 1 步骨架：小項 6～7
   - 小項 7 要補：app 啟動時 `AppDatabase()`（正式資料庫檔 `cutlog`）只能在手機上驗證；載入影片後要用 `validateClip` 檢查讀出的剪點（資料層不檢查，決定見下方已完成）
-  - 小項 5（媒體引擎）：ffprobe 讀位元率可能回傳 `N/A`，要顯示完整錯誤，不能用預設值；匯出失敗要刪掉留下的半成品；輸出資料夾或原片不存在要報錯；沒音軌、非 60fps 的影片要用 ffprobe 驗證
-  - 小項 7（UI）：匯出中按鈕要停用（避免連點）
+  - 小項 6（存相簿）：輸出到公開 Movies 資料夾時，相簿可能看到還沒寫完的暫存檔，要確認
+  - 小項 7（UI）：匯出中按鈕要停用（避免連點）；抽縮圖（從小項 5 移過來）；app 啟動時呼叫「清殘留暫存檔」；改用 x264 時畫面要顯示硬體失敗原因
+  - 匯出時原片的 GPS 位置會跟著複製到輸出檔，之後決定要不要清掉
   - 還沒排進哪一項：輸出檔名產生函式（`cutlog_年月日_時分秒`，時間當參數傳入，測試不用等真實時間）；之後想讓使用者選輸出格式（要先改 `specs/product.md`、`specs/roadmap.md`，每種格式要各自實驗畫質）
 
 ## 已完成
+- [x] 第 1 步小項 5：媒體引擎層（FFmpeg 匯出 + ffprobe 驗證）。新增套件 `ffmpeg_kit_flutter_new_min_gpl`；`lib/media/`（`media_runner`、`video_info`、`exporter`、`ffmpeg_kit_runner`）；`export_command` 加編碼器參數。流程：寫暫存檔 → ffprobe 驗證 → 改名成正式檔、不覆蓋；硬體失敗自動改 x264 並保留硬體錯誤；取消不重跑。長度誤差允許 2 格（手機影片實際幀率如 60.024，會多收 1 格）。電腦 225 個測試通過；手機（POCO F7 Pro）測 7 種剪法 × 硬體／x264，另含取消、連續匯出 10 次、強制關掉後清暫存檔：通過 39、失敗 0（2026-12-07）
 - [x] 安裝 Flutter、Android 工具（WSL）（2026-11-26）
 - [x] git repo 與文件（2026-11-26）
 - [x] 準備測試影片（2026-11-26；清單見 `docs/device-testing.md`）
