@@ -2,16 +2,21 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）、方法 2（原生 MediaStore）程式和手機實測做完（結果見 spec 的 R1）。
+第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）、2（原生 MediaStore）、3（FFmpeg 直接寫 `Movies/`）的手機實測做完（結果見 spec 的 R1）。
 
 接下來照順序（每步先問使用者）：
-1. 試方法 3（FFmpeg 直接輸出到 `/sdcard/Movies/`）
+1. 重做方法 2 的強制關掉測試（關掉後等 5 分鐘，查含 pending 的資料庫、使用者看相簿）：之前只查當下，無法跟方法 3 公平比較
 2. 三種比較、決定留哪個，移除沒用的程式或套件
 3. 要問使用者：`Exporter._checkFileName` 還允許點開頭檔名（匯出得了但存不進相簿），要不要擋
+4. 清手機測試檔（見下方「手機現況」）
+5. 要問使用者：要不要把兩個坑記進 `ai-incidents.md`（解除安裝後 `adb install` 被 MIUI 自動取消 → 改 `adb push` 後手動安裝；半成品要等幾分鐘再查才能下結論）
+
+- 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`；方法 2 再加 `--dart-define=GALLERY_METHOD=mediastore`
-- 手機現況（2026-12-07）：裝的是 `GALLERY_ONLY` + `gal` 測試版（打開會再存幾十支影片進相簿，重測前不要點開）；`Movies/cutlog/`、`Pictures/cutlog/` 各有 14 支測試影片
+- 方法 3 打包再加 `--dart-define=METHOD3_ONLY=true --dart-define=M3_PHASE=kill|foreign|manual|main|reinstall`
+- 手機現況（2026-12-07）：裝的是方法 3 `reinstall` 測試版（打開會重跑，不要點開）；測試檔：`Movies/cutlog-m3/cutlog/` 24 個、`Movies/cutlog-m3-speed/` 3 支、`Download/cutlog-m3-reinstall.apk`；之前的 `Movies/cutlog/`、`Pictures/cutlog/` 各 14 支（之後沒再查）；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
 - 正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`）還沒決定
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
