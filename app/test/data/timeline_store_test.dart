@@ -1,0 +1,161 @@
+import 'dart:io';
+
+import 'package:app/data/app_database.dart';
+import 'package:app/data/timeline_store.dart';
+import 'package:app/logic/clip.dart';
+import 'package:app/logic/timeline_json.dart';
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const clipA = Clip(file: '/sdcard/Movies/a.mp4', start: 0, end: 120);
+const clipB = Clip(file: '/sdcard/Movies/b.mp4', start: 60, end: 300);
+
+void expectSame(List<Clip>? actual, List<Clip> expected) {
+  expect(actual, isNotNull);
+  expect(actual!.length, expected.length);
+  for (var i = 0; i < expected.length; i++) {
+    expect(actual[i].file, expected[i].file);
+    expect(actual[i].start, expected[i].start);
+    expect(actual[i].end, expected[i].end);
+  }
+}
+
+void main() {
+  group('用記憶體資料庫', () {
+    late AppDatabase db;
+    late TimelineStore store;
+
+    setUp(() {
+      db = AppDatabase(NativeDatabase.memory());
+      store = TimelineStore(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+    });
+
+    test('存一份時間軸再讀出來，內容一樣', () async {
+      await store.save([clipA, clipB]);
+      expectSame(await store.load(), [clipA, clipB]);
+    });
+
+    test('從來沒存過時，讀出來是 null（不是空的時間軸）', () async {
+      expect(await store.load(), isNull);
+    });
+
+    test('存兩次，第二次覆蓋第一次', () async {
+      await store.save([clipA, clipB]);
+      await store.save([clipB]);
+      expectSame(await store.load(), [clipB]);
+    });
+
+    test('存空時間軸，讀出來是空的時間軸（跟沒存過不同）', () async {
+      await store.save([clipA]);
+      await store.save([]);
+      final loaded = await store.load();
+      expect(loaded, isNotNull);
+      expect(loaded, isEmpty);
+    });
+
+    test('檔名有中文、空格、引號、換行時，存讀後不變', () async {
+      const weird = Clip(
+        file: "/sdcard/Movies/我的 影片 'x' \"y\"\n(1).mp4",
+        start: 3,
+        end: 9,
+      );
+      await store.save([weird]);
+      expectSame(await store.load(), [weird]);
+    });
+
+    test('存檔中途失敗時，丟出錯誤，舊資料還在', () async {
+      await store.save([clipA]);
+
+      // 讓資料庫在寫入時一定失敗，模擬存到一半出事。
+      await db.customStatement('''
+        CREATE TRIGGER fail_insert BEFORE INSERT ON timelines
+        BEGIN SELECT RAISE(ABORT, '故意失敗：寫入'); END
+      ''');
+      await db.customStatement('''
+        CREATE TRIGGER fail_update BEFORE UPDATE ON timelines
+        BEGIN SELECT RAISE(ABORT, '故意失敗：更新'); END
+      ''');
+
+      await expectLater(store.save([clipB]), throwsA(anything));
+
+      await db.customStatement('DROP TRIGGER fail_insert');
+      await db.customStatement('DROP TRIGGER fail_update');
+      expectSame(await store.load(), [clipA]);
+    });
+
+    test('資料庫裡的 JSON 被改壞，讀取時丟完整錯誤，不回傳空時間軸', () async {
+      await store.save([clipA]);
+      await db.customStatement("UPDATE timelines SET json = '[{\"file\":'");
+      await expectLater(
+        store.load(),
+        throwsA(
+          isA<TimelineFormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('不是正確的 JSON'),
+          ),
+        ),
+      );
+    });
+
+    test('資料庫裡的 JSON 是物件不是陣列，讀取時丟錯', () async {
+      await store.save([clipA]);
+      await db.customStatement("UPDATE timelines SET json = '{\"a\":1}'");
+      await expectLater(
+        store.load(),
+        throwsA(
+          isA<TimelineFormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('應該是陣列'),
+          ),
+        ),
+      );
+    });
+
+    test('資料庫裡的欄位型別不對，讀取時丟錯並指出第幾段', () async {
+      await store.save([clipA]);
+      await db.customStatement(
+        '''UPDATE timelines SET json = '[{"file":"a.mp4","start":"0","end":5}]' ''',
+      );
+      await expectLater(
+        store.load(),
+        throwsA(
+          isA<TimelineFormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('第 1 段'),
+          ),
+        ),
+      );
+    });
+  });
+
+  group('用實際的檔案', () {
+    late Directory dir;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('cutlog_db_test_');
+    });
+
+    tearDown(() {
+      dir.deleteSync(recursive: true);
+    });
+
+    test('存好、關閉、重新打開，剪點還在', () async {
+      final file = File('${dir.path}/cutlog.sqlite');
+
+      final first = AppDatabase(NativeDatabase(file));
+      await TimelineStore(first).save([clipA, clipB]);
+      await first.close();
+
+      final second = AppDatabase(NativeDatabase(file));
+      addTearDown(second.close);
+      expectSame(await TimelineStore(second).load(), [clipA, clipB]);
+    });
+  });
+}
