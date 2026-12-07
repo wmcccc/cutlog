@@ -2,10 +2,11 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`），小項 5 已完成，下一個是小項 6：存相簿（R1）。
+第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）做完（程式 `lib/media/gallery_saver.dart`，結果見 spec 的 R1），下一個是方法 2（原生 MediaStore，先給計劃）。
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
-- 小項 5 的結果見下方「已完成」；開始小項 6 前，先決定正式輸出資料夾（見「待做」）
+- 手機只重跑相簿測試：打包時加 `--dart-define=GALLERY_ONLY=true`（P1～P6）或 `--dart-define=P6_ONLY=true`
+- 正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`）還沒決定
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
 - `Directory.systemTemp` 在這支手機是 `/data/user/0/com.cutlog.app/code_cache`（不是 cache，系統可能清掉），小項 6／7 決定正式輸出位置時要注意
 

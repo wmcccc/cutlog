@@ -9,3 +9,4 @@
 - app 讀不到 `Android/data/<app>/` 的檔案 → 影片放 `/sdcard/Movies/`，Manifest 加 `READ_MEDIA_VIDEO`，裝好後 `adb shell pm grant` 授權。
 - AI 用 shell 在背景改了 IDE 開著的檔案 → 存檔衝突、舊版蓋掉新版；AI 改檔用 Edit 工具，或請使用者先關掉分頁；被蓋掉就 `git restore`。
 - 電腦測試用整數幀率（剛好 60），手機影片實際是 60.024，長度檢查被誤判失敗 → 假資料要貼近手機實測數字；手機實測影片的長度／幀率不要假設整數。
+- `adb logcat | tr` 邊收邊過濾，文字被囤住，強制關 app 晚了 1 分半 → 反覆查 `adb logcat -d`；時機類測試要用手機時間戳確認。

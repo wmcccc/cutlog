@@ -44,7 +44,8 @@ class CleanupReport {
   final List<String> failures;
 }
 
-const _tempSuffix = '.cutlog-tmp.mp4';
+/// 暫存檔（還沒驗證完的匯出）的結尾。
+const tempSuffix = '.cutlog-tmp.mp4';
 
 /// 匯出：先寫暫存檔，驗證通過才改成正式檔名。
 ///
@@ -96,10 +97,10 @@ class Exporter {
     if (!outputPath.toLowerCase().endsWith('.mp4')) {
       throw ArgumentError('輸出檔必須是 .mp4：$outputPath');
     }
-    if (outputPath.endsWith(_tempSuffix)) {
+    if (outputPath.endsWith(tempSuffix)) {
       throw ArgumentError('這已經是暫存檔名：$outputPath');
     }
-    return '${outputPath.substring(0, outputPath.length - 4)}$_tempSuffix';
+    return '${outputPath.substring(0, outputPath.length - 4)}$tempSuffix';
   }
 
   /// 開 app 時清殘留：只刪 [directory] 裡（不進子資料夾）結尾是 .cutlog-tmp.mp4 的檔案。
@@ -114,7 +115,7 @@ class Exporter {
     }
     try {
       await for (final entity in directory.list(followLinks: false)) {
-        if (entity is! File || !entity.path.endsWith(_tempSuffix)) continue;
+        if (entity is! File || !entity.path.endsWith(tempSuffix)) continue;
         try {
           await entity.delete();
           deleted.add(entity.path);
@@ -363,8 +364,8 @@ class Exporter {
     if (!lower.endsWith('.mp4') || lower == '.mp4') {
       throw ArgumentError('檔名必須是「名稱.mp4」：$name');
     }
-    if (name.endsWith(_tempSuffix)) {
-      throw ArgumentError('$_tempSuffix 結尾的檔名是暫存檔專用：$name');
+    if (name.endsWith(tempSuffix)) {
+      throw ArgumentError('$tempSuffix 結尾的檔名是暫存檔專用：$name');
     }
   }
 
