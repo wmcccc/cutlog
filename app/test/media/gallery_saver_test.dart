@@ -14,9 +14,10 @@ class FakeGalleryWriter implements GalleryWriter {
   final List<(String, String)> calls = [];
 
   @override
-  Future<void> putVideo(String path, {required String album}) async {
+  Future<String?> putVideo(String path, {required String album}) async {
     calls.add((path, album));
     await onPut?.call(path, album);
+    return null;
   }
 }
 

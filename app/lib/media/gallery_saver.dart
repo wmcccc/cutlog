@@ -1,23 +1,103 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 
 import 'exporter.dart' show tempSuffix;
 
 /// 唯一會把影片寫進手機相簿的地方；測試時用假的代替。
 abstract class GalleryWriter {
-  Future<void> putVideo(String path, {required String album});
+  /// 回傳影片在相簿裡的位置；做法拿不到位置時回傳 null。
+  Future<String?> putVideo(String path, {required String album});
 }
 
 /// 正式用的相簿：交給套件 gal。
 class GalGalleryWriter implements GalleryWriter {
   @override
-  Future<void> putVideo(String path, {required String album}) =>
-      Gal.putVideo(path, album: album);
+  Future<String?> putVideo(String path, {required String album}) async {
+    await Gal.putVideo(path, album: album);
+    return null; // gal 不會告訴我們存到哪
+  }
+}
+
+/// 自己寫的做法：交給 Android 原生程式用 MediaStore 存。
+class MediaStoreGalleryWriter implements GalleryWriter {
+  static const _channel = MethodChannel('cutlog/media_store');
+
+  @override
+  Future<String?> putVideo(String path, {required String album}) async {
+    final String? location;
+    try {
+      location = await _channel.invokeMethod<String>('saveVideo', {
+        'path': path,
+        'album': album,
+      });
+    } on PlatformException catch (e) {
+      final details = e.details;
+      // Android 端有附清除結果，而且是 null，才能確定相簿沒有殘留
+      final cleaned =
+          details is Map &&
+          details.containsKey('cleanupFailure') &&
+          details['cleanupFailure'] == null;
+      throw _MediaStoreFailure(_describe(e), leftoverPossible: !cleaned);
+    }
+    if (location == null || location.trim().isEmpty) {
+      throw StateError('Android 端說存好了，卻沒有回傳相簿位置');
+    }
+    return location;
+  }
+
+  /// 清掉上次寫到一半留下的半成品，回傳清掉幾個。只在 app 啟動時呼叫。
+  /// 失敗丟 [GallerySaveException]。
+  Future<int> removeLeftovers() async {
+    try {
+      final count = await _channel.invokeMethod<int>('removeLeftovers', {
+        'album': GallerySaver.album,
+      });
+      if (count == null) {
+        throw StateError('Android 端沒有回傳清掉幾個');
+      }
+      return count;
+    } on PlatformException catch (e) {
+      throw GallerySaveException('清除相簿半成品失敗\n\n${_describe(e)}');
+    } catch (e, stackTrace) {
+      throw GallerySaveException('清除相簿半成品失敗\n\n$e\n$stackTrace');
+    }
+  }
+
+  /// 把 Android 端的錯誤整理成完整的文字。
+  static String _describe(PlatformException e) {
+    final reason = switch (e.code) {
+      'NOT_ENOUGH_SPACE' => '手機空間不足',
+      'PERMISSION_DENIED' => '沒有權限存取相簿',
+      'UNSUPPORTED_VERSION' => 'Android 版本太舊，還不支援存進相簿',
+      _ => '未預期的錯誤',
+    };
+    final details = e.details;
+    final trace = details is Map ? details['trace'] : details;
+    final cleanup = details is Map ? details['cleanupFailure'] : null;
+    return [
+      reason,
+      '代碼：${e.code}',
+      '原文：${e.message}',
+      '系統的錯誤追蹤：\n$trace',
+      if (cleanup != null) '清掉相簿裡的半成品也失敗：$cleanup',
+    ].join('\n');
+  }
+}
+
+class _MediaStoreFailure implements Exception {
+  const _MediaStoreFailure(this.detail, {required this.leftoverPossible});
+
+  final String detail;
+  final bool leftoverPossible;
 }
 
 class GallerySaveResult {
-  const GallerySaveResult({this.deleteFailure});
+  const GallerySaveResult({this.location, this.deleteFailure});
+
+  /// 影片在相簿裡的位置；存檔做法拿不到時是 null。
+  final String? location;
 
   /// 影片已經在相簿，但 app 那份刪不掉時才有：完整原因。
   final String? deleteFailure;
@@ -62,8 +142,11 @@ class GallerySaver {
     _busy = true;
     try {
       _check(path);
-      await _write(path);
-      return GallerySaveResult(deleteFailure: await _delete(path));
+      final location = await _write(path);
+      return GallerySaveResult(
+        location: location,
+        deleteFailure: await _delete(path),
+      );
     } finally {
       _busy = false;
     }
@@ -120,9 +203,11 @@ class GallerySaver {
     if (File(path).lengthSync() == 0) reject('檔案是 0 位元組');
   }
 
-  Future<void> _write(String path) async {
+  Future<String?> _write(String path) async {
     try {
-      await writer.putVideo(path, album: album);
+      return await writer.putVideo(path, album: album);
+    } on _MediaStoreFailure catch (e) {
+      throw _failure(path, e.detail, leftoverPossible: e.leftoverPossible);
     } on GalException catch (e) {
       throw _failure(
         path,
@@ -134,11 +219,15 @@ class GallerySaver {
     }
   }
 
-  static GallerySaveException _failure(String path, String detail) =>
-      GallerySaveException(
-        '存進相簿失敗。影片還留在 app 裡：$path\n'
-        '相簿裡可能留下不完整的檔案。\n\n$detail',
-      );
+  static GallerySaveException _failure(
+    String path,
+    String detail, {
+    bool leftoverPossible = true,
+  }) => GallerySaveException(
+    '存進相簿失敗。影片還留在 app 裡：$path\n'
+    '${leftoverPossible ? '相簿裡可能留下不完整的檔案。' : '相簿裡沒有留下檔案。'}'
+    '\n\n$detail',
+  );
 
   static String _describeType(GalExceptionType type) => switch (type) {
     GalExceptionType.permissionDenied => '沒有權限存取相簿',

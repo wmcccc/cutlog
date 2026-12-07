@@ -2,6 +2,9 @@
 // 打包：flutter build apk --release --target device_test/main.dart
 // 只測存相簿：再加 --dart-define=GALLERY_ONLY=true
 // 只測 P6（存到一半被關掉）：再加 --dart-define=P6_ONLY=true
+// 只測速度和切到背景（P15、P16）：再加 --dart-define=SPEED_ONLY=true
+// 只測空間不足（P14，要先把手機塞到只剩約 100MB）：--dart-define=SPACE_ONLY=true
+// 相簿做法：預設方法 1（gal）；方法 2 再加 --dart-define=GALLERY_METHOD=mediastore
 // 結果印在 logcat，每行開頭是 CUTLOG_TEST。
 // ignore_for_file: avoid_print
 
@@ -27,6 +30,12 @@ const chinesePath = '$_root/Pictures/Gallery/owner/我/VID_20240304_154405.mp4';
 
 const galleryOnly = bool.fromEnvironment('GALLERY_ONLY');
 const p6Only = bool.fromEnvironment('P6_ONLY');
+const speedOnly = bool.fromEnvironment('SPEED_ONLY');
+const spaceOnly = bool.fromEnvironment('SPACE_ONLY');
+const galleryMethod = String.fromEnvironment(
+  'GALLERY_METHOD',
+  defaultValue: 'gal',
+);
 
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
@@ -81,7 +90,7 @@ Future<void> _runAll() async {
   try {
     final base = await _environment();
     if (base == null) return;
-    if (galleryOnly || p6Only) {
+    if (galleryOnly || p6Only || speedOnly || spaceOnly) {
       await _gallery(base);
       return;
     }
@@ -723,9 +732,15 @@ Future<void> _killWindow(String base, Map<String, Source> sources) async {
 }
 
 // ---------------------------------------------------------------------------
-// P1～P6. 存進相簿（P7 由使用者打開相簿 app 看）
+// P1～P19. 存進相簿（P7～P10 由使用者打開相簿 app 看，P11 用 adb 查）
 
-const galleryDir = '$_root/Pictures/cutlog';
+const useMediaStore = galleryMethod == 'mediastore';
+
+/// gal 存到 Pictures/，自己寫的做法存到 Movies/。
+const galleryDir = '$_root/${useMediaStore ? 'Movies' : 'Pictures'}/cutlog';
+
+/// P13 用：先用 adb 在 Movies/ 放一個同名「檔案」，讓資料夾建不出來。
+const blockedAlbum = 'cutlogblock';
 const killName = 'cutlog_kill_save.mp4';
 
 /// 相簿資料夾裡目前的檔案：路徑 → 大小。
@@ -738,43 +753,283 @@ Map<String, int> _galleryFiles() {
 }
 
 Future<void> _gallery(String base) async {
+  if (galleryMethod != 'gal' && galleryMethod != 'mediastore') {
+    fail('相簿做法', '不認得的 GALLERY_METHOD：$galleryMethod');
+    return;
+  }
+  log('INFO 相簿做法 $galleryMethod，資料夾 $galleryDir');
+  log('INFO 開始前資料夾存在=${Directory(galleryDir).existsSync()}（P12）');
   final exportDir = '$base/cutlog';
-  final saver = GallerySaver(GalGalleryWriter(), exportDirectory: exportDir);
+  final writer = useMediaStore ? MediaStoreGalleryWriter() : GalGalleryWriter();
+  final saver = GallerySaver(writer, exportDirectory: exportDir);
 
-  // 上次在 P6 被強制關掉：這次啟動只回報結果
+  // 上次在 P6 被強制關掉：這次啟動只回報和清理
   final killed = File('$exportDir/$killName');
   if (killed.existsSync()) {
-    final unsaved = await GallerySaver.listUnsaved(Directory(exportDir));
-    final left = _galleryFiles().entries
-        .where((e) => e.key.contains('cutlog_kill_save'))
-        .toList();
-    note(
-      'P6 存到一半強制關掉',
-      'app 那份大小 ${killed.lengthSync()}\n'
-          '還沒進相簿的清單：$unsaved\n'
-          '相簿資料夾裡看得到的殘留：$left',
-    );
-    killed.deleteSync();
+    await _afterKill(saver, killed);
     return;
+  }
+
+  // 模擬正式 app 的啟動清理
+  if (writer is MediaStoreGalleryWriter) {
+    final before = _galleryFiles();
+    final removed = await writer.removeLeftovers();
+    final after = _galleryFiles();
+    note(
+      '啟動清理',
+      '清掉 $removed 個\n清理前少掉的檔案：'
+          '${before.keys.where((k) => !after.containsKey(k)).toList()}',
+    );
   }
 
   if (Directory(exportDir).existsSync()) {
     Directory(exportDir).deleteSync(recursive: true);
   }
   Directory(exportDir).createSync(recursive: true);
-  if (!p6Only) await _galleryBasics(base, saver);
+
+  if (spaceOnly) {
+    await _noSpace(saver);
+    return;
+  }
+  if (speedOnly) {
+    await _speed(saver);
+    return;
+  }
+  if (!p6Only) {
+    await _galleryBasics(base, saver);
+    await _sameNameMany(saver);
+    await _oddNames(saver);
+    if (writer is MediaStoreGalleryWriter) await _nativeCases(base, writer);
+    return;
+  }
 
   // P6. 放一個很大的假檔案，讓寫入久一點，給 adb 強制關掉的時間
-  final big = await killed.open(mode: FileMode.write);
-  final chunk = List<int>.filled(1024 * 1024, 1);
-  for (var i = 0; i < killFileMegabytes; i++) {
-    await big.writeFrom(chunk);
-  }
-  await big.close();
+  await _fakeFile(killed.path, killFileMegabytes);
   log('KILL_SAVE_START（現在用 adb 強制關掉 app）');
   final watch = Stopwatch()..start();
   await saver.save(killed.path);
   log('INFO 沒有被關掉，寫入花了 ${watch.elapsedMilliseconds} ms（P6 這次沒驗到）');
+}
+
+/// 假影片：內容不是真的影片，只用來測寫入。
+Future<void> _fakeFile(String path, int megabytes) async {
+  final file = await File(path).open(mode: FileMode.write);
+  final chunk = List<int>.filled(1024 * 1024, 1);
+  for (var i = 0; i < megabytes; i++) {
+    await file.writeFrom(chunk);
+  }
+  await file.close();
+}
+
+/// P6、P6b：看半成品、（方法 2）清掉、再用同一個檔名存一次。
+Future<void> _afterKill(GallerySaver saver, File killed) async {
+  List<MapEntry<String, int>> leftovers() => _galleryFiles().entries
+      .where((e) => e.key.contains('cutlog_kill_save'))
+      .toList();
+
+  final unsaved = await GallerySaver.listUnsaved(
+    Directory(saver.exportDirectory),
+  );
+  note(
+    'P6 存到一半強制關掉',
+    'app 那份大小 ${killed.lengthSync()}\n'
+        '還沒進相簿的清單：$unsaved\n'
+        '相簿資料夾裡的殘留（含隱藏的 .pending-）：${leftovers()}',
+  );
+
+  final writer = saver.writer;
+  if (writer is MediaStoreGalleryWriter) {
+    final before = _galleryFiles();
+    try {
+      final removed = await writer.removeLeftovers();
+      final after = _galleryFiles();
+      final gone = before.keys.where((k) => !after.containsKey(k)).toList();
+      final detail = '回傳清掉 $removed 個\n少掉的檔案：$gone\n還剩的殘留：${leftovers()}';
+      if (removed > 0 &&
+          leftovers().isEmpty &&
+          gone.every((p) => p.contains('cutlog_kill_save'))) {
+        pass('P6 啟動清理只清掉半成品', detail);
+      } else {
+        fail('P6 啟動清理只清掉半成品', detail);
+      }
+    } catch (e) {
+      fail('P6 啟動清理', '$e');
+    }
+  }
+
+  await _fakeFile(killed.path, 1);
+  try {
+    final result = await saver.save(killed.path);
+    note('P6b 之後存同一個檔名', '成功，位置 ${result.location}\n資料夾裡：${leftovers()}');
+  } catch (e) {
+    note('P6b 之後存同一個檔名', '失敗：$e\n資料夾裡：${leftovers()}');
+    killed.deleteSync();
+  }
+}
+
+/// 存一次假檔案，記下結果、耗時、相簿多了什麼；app 那份最後一定不留。
+Future<void> _trySave(String label, GallerySaver saver, String path) async {
+  final before = _galleryFiles();
+  final watch = Stopwatch()..start();
+  String outcome;
+  try {
+    final result = await saver.save(path);
+    outcome = '成功，位置 ${result.location}';
+  } catch (e) {
+    outcome = '失敗：$e';
+  }
+  final ms = watch.elapsedMilliseconds;
+  final added = _galleryFiles().entries
+      .where((e) => !before.containsKey(e.key))
+      .toList();
+  final kept = File(path).existsSync();
+  note(label, '$outcome\n耗時 $ms ms\n相簿多了：$added\napp 那份還在=$kept');
+  if (kept) File(path).deleteSync();
+}
+
+// P14
+Future<void> _noSpace(GallerySaver saver) async {
+  final path = '${saver.exportDirectory}/cutlog_nospace.mp4';
+  // 手機塞滿後就做不出假檔案了，所以先做好，再留時間給人塞滿
+  await _fakeFile(path, 300);
+  log('SPACE_WAIT（現在用 adb 把手機塞滿，60 秒後開始存）');
+  await Future<void>.delayed(const Duration(seconds: 60));
+  await _trySave('P14 空間不足', saver, path);
+}
+
+// P15、P16
+Future<void> _speed(GallerySaver saver) async {
+  for (final megabytes in [800, 4096]) {
+    final path = '${saver.exportDirectory}/cutlog_speed_$megabytes.mp4';
+    await _fakeFile(path, megabytes);
+    final before = _galleryFiles();
+    log('SPEED_START $megabytes MB（4096 那次可以按 Home 或關螢幕測 P15）');
+    await _trySave('P15、P16 $megabytes MB', saver, path);
+    for (final added in _galleryFiles().keys) {
+      if (!before.containsKey(added)) File(added).deleteSync();
+    }
+  }
+}
+
+// P4b. 同一個檔名存 35 次
+Future<void> _sameNameMany(GallerySaver saver) async {
+  final name = 'cutlog_${DateTime.now().millisecondsSinceEpoch}_many.mp4';
+  final path = '${saver.exportDirectory}/$name';
+  final before = _galleryFiles().length;
+  final failures = <String>[];
+  final locations = <String?>[];
+  for (var i = 1; i <= 35; i++) {
+    await _fakeFile(path, 1);
+    try {
+      locations.add((await saver.save(path)).location);
+    } catch (e) {
+      failures.add('第 $i 次：$e');
+      File(path).deleteSync();
+    }
+  }
+  note(
+    'P4b 同名存 35 次',
+    '失敗 ${failures.length} 次，相簿多了 ${_galleryFiles().length - before} 支\n'
+        '最後幾個位置：${locations.reversed.take(3).toList()}\n'
+        '第一個失敗：${failures.firstOrNull}',
+  );
+}
+
+// P17～P19. 怪檔名
+Future<void> _oddNames(GallerySaver saver) async {
+  final run = DateTime.now().millisecondsSinceEpoch;
+  final names = {
+    'P17 點開頭': '.cutlog_$run.mp4',
+    // 83 個中文字 = 249 位元組，加 .mp4 是 253（檔案系統上限 255）
+    'P18 很長的中文檔名': '${'長' * 83}.mp4',
+    'P19 特殊符號': 'cutlog_${run}_a:b?c*d"e.mp4',
+  };
+  for (final MapEntry(key: label, value: name) in names.entries) {
+    final path = '${saver.exportDirectory}/$name';
+    try {
+      await _fakeFile(path, 1);
+    } on FileSystemException catch (e) {
+      note(label, 'app 裡就建不出這個檔名：$e');
+      continue;
+    }
+    await _trySave(label, saver, path);
+  }
+}
+
+/// 只有方法 2 的原生程式情境。直接呼叫 writer，繞過 GallerySaver 的檢查和鎖。
+Future<void> _nativeCases(String base, MediaStoreGalleryWriter writer) async {
+  final dir = '$base/native';
+  Directory(dir).createSync(recursive: true);
+  final run = DateTime.now().millisecondsSinceEpoch;
+
+  // N1. 原檔不存在：要丟錯誤，相簿不能多東西
+  var before = _galleryFiles();
+  try {
+    await writer.putVideo('$dir/cutlog_${run}_gone.mp4', album: 'cutlog');
+    fail('N1 原檔不存在', '沒有丟錯誤');
+  } catch (e) {
+    final added = _galleryFiles().keys.where((k) => !before.containsKey(k));
+    if (added.isEmpty) {
+      pass('N1 原檔不存在', '$e');
+    } else {
+      fail('N1 原檔不存在', '相簿多了 ${added.toList()}\n$e');
+    }
+  }
+
+  // N8、N9. 寫大檔的同時：再存一支、再清半成品，三件事都要正常
+  final big = '$dir/cutlog_${run}_big.mp4';
+  final small = '$dir/cutlog_${run}_small.mp4';
+  await _fakeFile(big, 800);
+  await _fakeFile(small, 1);
+  before = _galleryFiles();
+  var frames = 0;
+  final ticker = Timer.periodic(
+    const Duration(milliseconds: 16),
+    (_) => frames++,
+  );
+  final watch = Stopwatch()..start();
+  try {
+    final results = await Future.wait<Object?>([
+      writer.putVideo(big, album: 'cutlog'),
+      writer.putVideo(small, album: 'cutlog'),
+      writer.removeLeftovers(),
+    ]);
+    final added = {
+      for (final e in _galleryFiles().entries)
+        if (!before.containsKey(e.key)) e.key: e.value,
+    };
+    final detail =
+        '回傳：$results\n相簿多了：$added\n'
+        '耗時 ${watch.elapsedMilliseconds} ms，期間計時器跳了 $frames 次';
+    if (added.length == 2 &&
+        added.values.contains(800 * 1024 * 1024) &&
+        added.values.contains(1024 * 1024) &&
+        results.last == 0) {
+      pass('N8、N9 同時存兩支加清理', detail);
+    } else {
+      fail('N8、N9 同時存兩支加清理', detail);
+    }
+    for (final path in added.keys) {
+      if (added[path]! > 100 * 1024 * 1024) File(path).deleteSync();
+    }
+  } catch (e) {
+    fail('N8、N9 同時存兩支加清理', '$e');
+  } finally {
+    ticker.cancel();
+  }
+
+  // P13. 相簿資料夾的位置被一個檔案占住
+  if (File('$_root/Movies/$blockedAlbum').existsSync()) {
+    try {
+      final location = await writer.putVideo(small, album: blockedAlbum);
+      note('P13 資料夾名稱被檔案占住', '存成功了，位置 $location');
+    } catch (e) {
+      note('P13 資料夾名稱被檔案占住', '失敗：$e');
+    }
+  } else {
+    log('INFO P13 略過：沒有先用 adb 建 Movies/$blockedAlbum 這個檔案');
+  }
+  Directory(dir).deleteSync(recursive: true);
 }
 
 // P1～P5
@@ -830,6 +1085,9 @@ Future<void> _saveAndCheck(
 ) async {
   final info = await readVideoInfo(runner, path);
   final size = File(path).lengthSync();
+  // app 那份存完會刪掉，先留一份副本拿來逐位元組比對
+  final reference = File('${File(path).parent.parent.path}/reference.bin');
+  File(path).copySync(reference.path);
   final before = _galleryFiles();
 
   final GallerySaveResult result;
@@ -837,6 +1095,7 @@ Future<void> _saveAndCheck(
     result = await saver.save(path);
   } catch (e) {
     fail('$label：存進相簿', '$e');
+    reference.deleteSync();
     return;
   }
 
@@ -855,6 +1114,12 @@ Future<void> _saveAndCheck(
         '\n相簿那份：${added.single}，大小 ${after[added.single]}，'
         '${_describeInfo(copy)}';
     if (after[added.single] != size) problems.add('大小不一樣');
+    if (!await _sameBytes(reference.path, added.single)) {
+      problems.add('內容不是逐位元組相同');
+    }
+    if (useMediaStore && '$_root/${result.location}' != added.single) {
+      problems.add('回傳的位置不對：${result.location}');
+    }
     if (copy.videoSeconds != info.videoSeconds ||
         copy.displayWidth != info.displayWidth ||
         copy.displayHeight != info.displayHeight ||
@@ -862,9 +1127,30 @@ Future<void> _saveAndCheck(
       problems.add('長度、解析度或旋轉不一樣');
     }
   }
+  reference.deleteSync();
   if (problems.isEmpty) {
     pass('$label：存進相簿', detail);
   } else {
     fail('$label：存進相簿', '$problems\n$detail');
+  }
+}
+
+Future<bool> _sameBytes(String a, String b) async {
+  final first = await File(a).open();
+  final second = await File(b).open();
+  try {
+    if (await first.length() != await second.length()) return false;
+    while (true) {
+      final x = await first.read(1024 * 1024);
+      final y = await second.read(1024 * 1024);
+      if (x.isEmpty && y.isEmpty) return true;
+      if (x.length != y.length) return false;
+      for (var i = 0; i < x.length; i++) {
+        if (x[i] != y[i]) return false;
+      }
+    }
+  } finally {
+    await first.close();
+    await second.close();
   }
 }
