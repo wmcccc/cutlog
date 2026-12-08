@@ -4,11 +4,13 @@ import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_picker.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
+import 'package:app/ui/preview_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
+import 'fake_preview_player.dart';
 import 'fake_video_picker.dart';
 import 'slow_probe_runner.dart';
 
@@ -30,6 +32,8 @@ Future<void> showPage(
     overrides: [
       videoPickerProvider.overrideWithValue(picker),
       mediaRunnerProvider.overrideWithValue(runner),
+      // 電腦上不能真的播影片，一律用假播放器
+      previewPlayerFactoryProvider.overrideWithValue(FakePlayerFactory().call),
     ],
     child: const MaterialApp(home: ImportPage()),
   ),

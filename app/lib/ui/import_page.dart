@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'import_controller.dart';
+import 'preview_view.dart';
 
 /// 匯入畫面：選影片，顯示長度、解析度。
 class ImportPage extends ConsumerWidget {
@@ -29,6 +30,8 @@ class ImportPage extends ConsumerWidget {
               ),
               const SizedBox(height: 16),
               _StateView(state),
+              const SizedBox(height: 16),
+              const PreviewView(),
             ],
           ),
         ),

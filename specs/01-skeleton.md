@@ -149,6 +149,24 @@
 | 1 | app 暫存資料夾，換影片時清 | 最簡單；系統空間不足時可能被自動清掉 |
 | 2 | app 一般資料夾，每支影片一個子資料夾，刪片段時才清 | 重開 app 不用重做縮圖 |
 
+另外量：縮圖做多久、佔多少空間、重開 app 後要不要重做。
+
+**R3：選進來的影片放哪**（小項 7-4；2026-12-08 新增）
+`image_picker` 給的是 app 暫存區（cache）的複本，系統可能清掉。
+| # | 方法 | 要量什麼 |
+|---|---|---|
+| 1 | 把暫存複本搬（`rename`）進 app 正式資料夾，用不重複的新檔名 | 搬檔多久；暫存區有沒有殘留；重開 app、「設定」清快取後找不找得到 |
+| 2 | 不搬，直接記暫存路徑；不見就顯示完整錯誤、請使用者重選 | 清快取後的錯誤是否正確；選 10 次後暫存區多大 |
+| 3 | 自己寫原生選片，記住相簿原檔的 content URI，呼叫 `takePersistableUriPermission` | FFmpeg／ffprobe／video_player 讀不讀得到；重開 app、重開機後還讀不讀得到；原片被刪、被修剪；換影片時釋放權限 |
+
+- 方法 3 沒把握：官方文件說預設權限到「重開機或 app 停止」為止，`takePersistableUriPermission` 可保留更久，但沒寫重開機後、原片刪掉後的情形；上限 5000 個（https://developer.android.com/training/data-storage/shared/photo-picker）。`export_command` 目前規定輸入要 `/` 開頭，方法 3 要改邏輯層。選方法 3 的話 `image_picker` 可以拿掉（再問使用者）。
+
+**R4：怎麼找到 app 正式資料夾**（小項 7-4、7-5；2026-12-08 新增）
+| # | 方法 | 要量什麼 |
+|---|---|---|
+| 1 | 官方套件 `path_provider`（原本就間接裝了，2026-12-08 使用者同意改成直接使用） | 路徑、程式碼量、好不好測 |
+| 2 | `MediaStoreSaver.kt` 的頻道多一個方法回傳 `filesDir` | 同上 |
+
 ### 小項（由內往外）
 1. 建立 `app/` 空專案和四層資料夾，`flutter analyze` 通過
 2. 邏輯層：時間軸片段 `{file, start, end}`（格數，單位見 `docs/tech-decisions.md`）、秒數與格數換算、剪點檢查（0 ≤ start < end ≤ 影片格數）、JSON 轉換
