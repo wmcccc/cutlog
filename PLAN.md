@@ -20,11 +20,10 @@
   - R2 量到：145 秒片第一次做縮圖兩種都約 13.5 秒、31.4 MB；重開 app 方法 2 用 0.04 秒直接拿到，方法 1 要重做（14.6 秒）
   - R3 量到（影片是自己複製模擬，不是真的選片器）：方法 1 搬檔不到 1 毫秒、暫存區沒殘留；重開後兩種都還在
   - 沒量成：「清快取後」那段。`adb shell pm clear --cache-only` 卡超過 10 分鐘、沒清，原因沒查出
-  - R2 方法 2b 量完（2026-12-08，數字見 spec）：缺檔會重做；但 app 開著時系統清快取一樣刪光（方法 1 也放暫存區）。等使用者選 1／2／2b，AI 建議 2
-  - 可補量「清快取後」（不用再清）：`devtest_r` 停在第 3 階段、快取已清過，裝 `STORE_ONLY=true`（不加 `THUMBS_2B`）開一次即可
+  - R2 定案方法 2（使用者，2026-12-08；數字見 spec）。程式預設值已改成 `cached`（手機上裝的還是舊版，驗收時重裝確認重開秒出縮圖）
   - R3 方法 3 沒量（要點選片器），等使用者有空在手機上選幾次片再量、再決定；方法 1 真正的代價是選片器先複製整支影片（多佔空間、時間沒量到）
   - 手機已裝回正式版（2026-12-08，預設參數，裝完沒打開檢查）
-- 還沒做：(1) R2／R3 使用者選 (2) 對 specs/01 的 9 條驗收、更新文件、移除沒採用的實驗程式（要同意）
+- 還沒做：(1) R3 使用者選 (2) 對 specs/01 的 9 條驗收、更新文件、移除沒採用的實驗程式（要同意）
 
 7-4 已做（2026-12-08，電腦 616 個測試通過、release 打包成功）：`lib/logic/trim.dart`、`lib/ui/trim_controller.dart`、`lib/media/video_keeper.dart`（R3 方法 1、2）、`lib/media/app_directory.dart`（R4 兩種）、只播剪點範圍、開 app 讀回。
 - R3 方法 3 已做（電腦 660 個測試通過、`VIDEO_KEEP=uri` 的 release 打包成功）：原生 `ContentVideos.kt`、`lib/media/content_videos.dart`、`content_uri_runner.dart`（FFmpeg 執行前把 content URI 換成 `saf:` 代號）；影片確定能用才保留權限
@@ -40,7 +39,7 @@
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
-- 縮圖位置實驗 R2 打包參數：`--dart-define=THUMB_STORE=temp`（預設，方法 1）／`cached`（方法 2）。方法 2 重選同一支影片不會命中快取（`image_picker` 每次給新路徑），「重開秒開」要等 7-4 存了路徑才量得到
+- 縮圖位置實驗 R2 打包參數：`--dart-define=THUMB_STORE=cached`（預設，方法 2）／`temp`（方法 1，整理時刪）。方法 2 重選同一支影片不會命中快取（`image_picker` 每次給新路徑），「重開秒開」要等 7-4 存了路徑才量得到
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`
 - 手機現況（2026-12-08）：裝的是目前程式的正式版（預設參數）；`Movies/cutlog/` 有今天的測試匯出（清掉前要問使用者）；長片的剪點結尾被改成 10.117 秒；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束

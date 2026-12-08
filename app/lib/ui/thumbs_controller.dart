@@ -84,10 +84,11 @@ final thumbStarterProvider = Provider<ThumbStarter>(
   (ref) => Thumbnailer(ref.read(mediaRunnerProvider)).start,
 );
 
-/// 實驗 R2：打包時加 `--dart-define=THUMB_STORE=cached` 換方法 2。
+/// 用方法 2（實驗 R2 定案）。方法 1 刪掉之前，打包時加
+/// `--dart-define=THUMB_STORE=temp` 可以換回去比較。
 final thumbStoreProvider = Provider<ThumbStore>(
   (ref) => thumbStoreFor(
-    const String.fromEnvironment('THUMB_STORE', defaultValue: 'temp'),
+    const String.fromEnvironment('THUMB_STORE', defaultValue: 'cached'),
     temp: () async => (await getTemporaryDirectory()).path,
     support: () async => (await getApplicationSupportDirectory()).path,
     contentStat: const ContentVideos().stat,

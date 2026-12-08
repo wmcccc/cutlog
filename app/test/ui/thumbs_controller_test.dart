@@ -393,4 +393,9 @@ void main() {
       expect(env.active.set?.stage, ThumbStage.coarse);
     });
   });
+
+  test('沒指定打包參數：縮圖用方法 2（放正式資料夾）', () {
+    final container = ProviderContainer.test();
+    expect(container.read(thumbStoreProvider), isA<CachedThumbStore>());
+  });
 }
