@@ -7,18 +7,17 @@
 - 不要 `usbipd attach`（傳大檔會卡住）；接過的話先 `usbipd detach --busid 5-1`。
 
 ## 指令範本
-以下是 spike 時用的版本；正式 app 要換掉資料夾、apk 檔名和套件名稱 `com.example.spike`。
 ```bash
-# 打包（只打 arm64，約 38MB）
-cd spike && flutter build apk --release --target-platform android-arm64 --split-per-abi
-cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /mnt/c/Users/ninaw/Downloads/cutlog-spike.apk
+# 打包（只打 arm64，約 38MB；手機測試版加 --target device_test/main.dart）
+cd app && flutter build apk --release --target-platform android-arm64 --split-per-abi
+cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /mnt/c/Users/ninaw/Downloads/cutlog.apk
 
-# 安裝（約 3 秒）、授權、啟動、讀日誌
+# 安裝、授權（手機測試要）、啟動、讀日誌
 cd /mnt/c/Users/ninaw/platform-tools
-./adb.exe -P 5038 install -r 'C:\Users\ninaw\Downloads\cutlog-spike.apk'
-./adb.exe -P 5038 shell pm grant com.example.spike android.permission.READ_MEDIA_VIDEO
-./adb.exe -P 5038 shell monkey -p com.example.spike -c android.intent.category.LAUNCHER 1
-./adb.exe -P 5038 logcat -d | grep -E "BENCH|AUTO"
+./adb.exe -P 5038 install -r 'C:\Users\ninaw\Downloads\cutlog.apk'
+./adb.exe -P 5038 shell pm grant com.cutlog.app android.permission.READ_MEDIA_VIDEO
+./adb.exe -P 5038 shell monkey -p com.cutlog.app -c android.intent.category.LAUNCHER 1
+./adb.exe -P 5038 logcat -d -s flutter
 ```
 
 ## 測試影片

@@ -45,4 +45,5 @@
 - 匯出沒有時間上限；硬體編碼器卡住時只能靠使用者取消。
 - 匯出途中 app 切到背景或關螢幕，可能被系統暫停或殺掉；不在背景繼續匯出。
 - 存相簿只支援 Android 10 以上（7～9 會顯示「版本太舊」）；Android 10 有另一段處理方式，沒實測過。
+- 讀相簿權限（`READ_MEDIA_VIDEO`）目前只給手機自動測試用（直接讀 `DCIM/Camera/` 的測試影片）；正式 app 用系統選片器、存自己的影片，都不需要它（[選片器](https://developer.android.com/training/data-storage/shared/photopicker)、[MediaStore](https://developer.android.com/training/data-storage/shared/media)）。app 做完前要再檢查一次（2026-12-09）。
 - 存相簿被強制關掉的測試只做 1 次、觀察約 7 分鐘。重裝 app 後清不掉舊的半成品；官方文件說半成品 7 天後由系統刪掉，這支手機沒驗證。

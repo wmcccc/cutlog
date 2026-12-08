@@ -8,7 +8,9 @@
 整理進度（2026-12-09）：
 - 已刪（使用者同意）：R4 方法 2、R2 方法 1、R3 方法 2、R3 方法 3（含原生 `ContentVideos.kt`）、`device_test/stores.dart`。打包參數 `APP_DIR`、`THUMB_STORE`、`VIDEO_KEEP`、`STORE_ONLY`、`THUMBS_2B` 都沒了。電腦 693 個測試通過；正式版裝機後，重開、拖動、播放（有出聲）正常，剪點還在
 - 已刪（使用者同意）：`device_test` 的 `SPEED_ONLY`、`SPACE_ONLY`、`PAUSE_ONLY`（量完或量不成；留 `GALLERY_ONLY`、`P6_ONLY` 當存相簿的手機檢查）
-- 還沒做：`READ_MEDIA_VIDEO` 權限正式 app 需不需要（要查文件）；`spike/` 要不要刪；`ai-incidents.md` 升級規則；手機上的測試匯出
+- 讀相簿權限 `READ_MEDIA_VIDEO`：查了官方文件，正式 app 不需要、手機自動測試需要；先留著，記在 `docs/tech-decisions.md` 已知限制，app 做完前再檢查（使用者決定，不上架 Google Play）
+- 已刪（使用者同意）：整個 `spike/`（結果已在 `docs/archive/`，要找舊程式看 git 紀錄）
+- 還沒做：`ai-incidents.md` 升級規則；手機上的測試匯出
 
 接下來：使用者看差異、commit，整理完把 `feat/01-skeleton` merge 到 `master`
 
