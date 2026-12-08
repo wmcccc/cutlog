@@ -1,11 +1,9 @@
-/// 選進來的影片放哪裡（實驗 R3，比較完只留一種）。
+/// 選進來的影片放哪裡（實驗 R3 定案用方法 1）。
 library;
 
 import 'dart:io';
 
-import '../logic/video_source.dart';
 import 'app_directory.dart';
-import 'content_videos.dart';
 
 class VideoKeepException implements Exception {
   const VideoKeepException(this.message);
@@ -28,19 +26,7 @@ abstract class VideoKeeper {
   Future<List<String>> leftovers(String? inUse);
 }
 
-/// 依名稱選方法；打錯字直接丟錯。
-VideoKeeper videoKeeperFor(
-  String method,
-  AppDirectory directory, {
-  ContentVideos videos = const ContentVideos(),
-}) => switch (method) {
-  'move' => MoveVideoKeeper(directory),
-  'cache' => const CacheVideoKeeper(),
-  'uri' => ContentUriVideoKeeper(videos),
-  _ => throw ArgumentError.value(method, 'VIDEO_KEEP', '只能是 move、cache 或 uri'),
-};
-
-/// 方法 1：把暫存複本搬（rename）進正式資料夾的 `videos/`。
+/// 把暫存複本搬（rename）進正式資料夾的 `videos/`。
 class MoveVideoKeeper implements VideoKeeper {
   MoveVideoKeeper(this.baseDirectory, {this.now = DateTime.now});
 
@@ -104,59 +90,5 @@ class MoveVideoKeeper implements VideoKeeper {
         if (entry.path != inUse) entry.path,
     ];
     return found..sort();
-  }
-}
-
-/// 方法 2：不搬，直接用暫存區裡的那份。
-class CacheVideoKeeper implements VideoKeeper {
-  const CacheVideoKeeper();
-
-  @override
-  Future<String> keep(String picked) async => picked;
-
-  @override
-  Future<String?> release(String source) async => null;
-
-  @override
-  Future<List<String>> leftovers(String? inUse) async => const [];
-}
-
-/// 方法 3：不複製，記住相簿原檔的位置並保留讀取權限。
-class ContentUriVideoKeeper implements VideoKeeper {
-  const ContentUriVideoKeeper(this.videos);
-
-  final ContentVideos videos;
-
-  /// 影片確定能用才會走到這裡，這時才保留權限。
-  @override
-  Future<String> keep(String picked) async {
-    if (!isContentUri(picked)) {
-      throw VideoKeepException('相簿給的不是影片位置：「$picked」');
-    }
-    try {
-      await videos.take(picked);
-      return picked;
-    } catch (e, stack) {
-      throw VideoKeepException('保留影片讀取權限失敗\n$picked\n$e\n$stack');
-    }
-  }
-
-  @override
-  Future<String?> release(String source) async {
-    if (!isContentUri(source)) {
-      return '舊影片不是相簿位置，沒有處理：「$source」';
-    }
-    try {
-      await videos.release(source);
-      return null;
-    } catch (e, stack) {
-      return '放不掉舊影片的讀取權限：$source\n$e\n$stack';
-    }
-  }
-
-  @override
-  Future<List<String>> leftovers(String? inUse) async {
-    final held = await videos.persisted();
-    return held.where((uri) => uri != inUse).toList()..sort();
   }
 }

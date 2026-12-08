@@ -16,4 +16,5 @@
 - 解除安裝 app 後，`adb install` 重裝被 MIUI 自動取消 → 先 `adb push` 把 apk 放到手機，再在手機上手動安裝。
 - 存相簿到一半被強制關掉，馬上查半成品的結果不準 → 等幾分鐘再查才下結論；查的時候用 `?includePending=1`，隱藏的半成品才看得到。
 - 測試用 `pumpEventQueue()` 等真的檔案操作（建／刪資料夾），還沒做完就檢查，測試卡住 → 改成輪詢條件（`waitFor`），最多等 5 秒。
+- AI 用 `git rm` 刪檔，順便把刪除放進暫存區（違反「AI 不 git add」）→ 刪檔用 `rm`；放進去了就 `git reset -q -- <檔案>` 退回。
 - widget 測試裡 `gesture.moveBy` 一次移到底，拖動軸的值沒更新 → 第一下移動只讓 Flutter 認出在拖，要分兩次移動。

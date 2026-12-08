@@ -1,5 +1,3 @@
-import '../logic/video_source.dart';
-
 import 'dart:async';
 import 'dart:io';
 
@@ -90,7 +88,7 @@ class Thumbnailer {
     required Duration videoLength,
     required String directory,
   }) {
-    if (!videoPath.startsWith('/') && !isContentUri(videoPath)) {
+    if (!videoPath.startsWith('/')) {
       throw ArgumentError.value(videoPath, 'videoPath', '影片路徑必須是 / 開頭的完整路徑');
     }
     if (!directory.startsWith('/')) {

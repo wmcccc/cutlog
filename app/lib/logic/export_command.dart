@@ -1,6 +1,5 @@
 import 'clip.dart';
 import 'frame_time.dart';
-import 'video_source.dart';
 
 /// 用哪種編碼器：硬體（h264_mediacodec）或軟體（x264）。
 enum Encoder { hardware, software }
@@ -60,9 +59,8 @@ List<String> _videoOptions(Encoder encoder, int bitrate) {
 /// 格數換成秒數文字，固定 6 位小數（不會出現 1e10 這種寫法）。
 String _seconds(int frames) => frameToSeconds(frames).toStringAsFixed(6);
 
-/// 輸入可以是檔案路徑或相簿位置；輸出只能是檔案路徑。
 void _checkInputPath(String path) {
-  if (!path.startsWith('/') && !isContentUri(path)) {
+  if (!path.startsWith('/')) {
     throw ArgumentError('輸入路徑必須是絕對路徑（以 / 開頭）：$path');
   }
   if (path.contains('\u0000')) {

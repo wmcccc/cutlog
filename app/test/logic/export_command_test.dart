@@ -244,20 +244,11 @@ void main() {
         'http://x/a.mp4',
         'concat:x',
         './a.mp4',
+        // 相簿位置（R3 方法 3）沒採用，跟其他不是 / 開頭的一樣擋掉
+        'content://media/picker/0/a%20b/media/1000',
+        'content://',
       ]) {
         expectArgError(() => build(0, 60, file: path), ['輸入路徑', '絕對路徑']);
-      }
-    });
-
-    test('20-2. 輸入是相簿位置（content URI）：原封不動交給 -i', () {
-      const uri = 'content://media/picker/0/a%20b/media/1000';
-      final args = build(0, 60, file: uri);
-      expect(args[args.indexOf('-i') + 1], uri);
-    });
-
-    test('20-3. 只有 content:// 沒有內容、含空字元：報錯', () {
-      for (final path in ['content://', 'content://a/\u0000']) {
-        expectArgError(() => build(0, 60, file: path), ['輸入路徑']);
       }
     });
 

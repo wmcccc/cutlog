@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../logic/thumb_index.dart';
-import '../media/content_videos.dart';
+import '../media/app_directory.dart';
 import '../media/thumb_store.dart';
 import '../media/thumbnailer.dart';
 import 'import_controller.dart';
@@ -84,15 +83,9 @@ final thumbStarterProvider = Provider<ThumbStarter>(
   (ref) => Thumbnailer(ref.read(mediaRunnerProvider)).start,
 );
 
-/// 用方法 2（實驗 R2 定案）。方法 1 刪掉之前，打包時加
-/// `--dart-define=THUMB_STORE=temp` 可以換回去比較。
+/// 縮圖放 app 正式資料夾（實驗 R2 定案方法 2）。
 final thumbStoreProvider = Provider<ThumbStore>(
-  (ref) => thumbStoreFor(
-    const String.fromEnvironment('THUMB_STORE', defaultValue: 'cached'),
-    temp: () async => (await getTemporaryDirectory()).path,
-    support: () async => (await getApplicationSupportDirectory()).path,
-    contentStat: const ContentVideos().stat,
-  ),
+  (ref) => CachedThumbStore(appSupportDirectory),
 );
 
 final thumbsControllerProvider =

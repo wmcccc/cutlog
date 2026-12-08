@@ -6,7 +6,6 @@ import '../data/timeline_store.dart';
 import '../logic/clip.dart';
 import '../logic/timeline_json.dart';
 import '../media/app_directory.dart';
-import '../media/content_uri_runner.dart';
 import '../media/ffmpeg_kit_runner.dart';
 import '../media/media_runner.dart';
 import '../media/video_info.dart';
@@ -46,32 +45,19 @@ class ImportFailed extends ImportState {
   final String message;
 }
 
-/// 實驗 R3：打包時加 `--dart-define=VIDEO_KEEP=cache`（方法 2）或
-/// `uri`（方法 3）換方法。
-const _videoKeep = String.fromEnvironment('VIDEO_KEEP', defaultValue: 'move');
-
-/// 方法 3 要拿原檔位置，得用自己寫的選片。
 final videoPickerProvider = Provider<VideoPicker>(
-  (ref) => _videoKeep == 'uri'
-      ? const ContentUriVideoPicker()
-      : ImagePickerVideoPicker(),
+  (ref) => ImagePickerVideoPicker(),
 );
 
-/// 不管哪種方法都包這一層：資料庫裡可能留著別種打包版本存的相簿位置。
-final mediaRunnerProvider = Provider<MediaRunner>(
-  (ref) =>
-      ContentUriMediaRunner(FfmpegKitRunner(), resolve: safParameterForRead),
-);
+final mediaRunnerProvider = Provider<MediaRunner>((ref) => FfmpegKitRunner());
 
-/// 實驗 R4：打包時加 `--dart-define=APP_DIR=channel` 換方法 2。
 final appDirectoryProvider = Provider<AppDirectory>(
-  (ref) => appDirectoryFor(
-    const String.fromEnvironment('APP_DIR', defaultValue: 'path_provider'),
-  ),
+  (ref) => appSupportDirectory,
 );
 
+/// 選進來的影片搬進 app 正式資料夾（實驗 R3 定案方法 1）。
 final videoKeeperProvider = Provider<VideoKeeper>(
-  (ref) => videoKeeperFor(_videoKeep, ref.watch(appDirectoryProvider)),
+  (ref) => MoveVideoKeeper(ref.watch(appDirectoryProvider)),
 );
 
 /// 手機上的正式資料庫（第一次用到時才打開）。

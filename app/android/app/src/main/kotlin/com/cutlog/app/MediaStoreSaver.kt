@@ -56,8 +56,6 @@ class MediaStoreSaver(private val context: Context) : MethodChannel.MethodCallHa
                 // Android 9 以下不會用這個方法存檔，所以不會有半成品
                 if (Build.VERSION.SDK_INT < 29) 0 else removeLeftovers(album)
             }
-            // 實驗 R4 方法 2：回傳 app 的正式資料夾
-            "filesDir" -> result.success(context.filesDir.absolutePath)
             else -> result.notImplemented()
         }
     }

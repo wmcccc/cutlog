@@ -12,10 +12,8 @@ void main() {
     expect(controller.dataSourceType, DataSourceType.file);
   });
 
-  test('相簿位置用 content URI 開，字串原封不動', () {
-    const uri = 'content://media/picker/0/a%20b/media/1000';
-    final controller = videoControllerFor(uri);
-    expect(controller.dataSourceType, DataSourceType.contentUri);
-    expect(controller.dataSource, uri);
+  test('相簿位置（沒採用）也當成檔案開，不另外處理', () {
+    final controller = videoControllerFor('content://media/picker/1');
+    expect(controller.dataSourceType, DataSourceType.file);
   });
 }

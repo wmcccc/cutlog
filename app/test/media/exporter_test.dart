@@ -235,25 +235,26 @@ void main() {
       expect(Directory(h.cutlogDir).existsSync(), isFalse);
     });
 
-    test('相簿位置（content URI）：不當成檔案檢查，交給 ffprobe 和 FFmpeg', () async {
+    test('相簿位置（content URI，沒採用）：當成不存在的原片，不叫 ffprobe、FFmpeg', () async {
       const uri = 'content://media/picker/1';
       final h = Harness();
-      final runner = FakeMediaRunner(
-        onFfmpeg: (args, _) => h.writeFileAndSucceed(args),
-        onProbe: (args) => okResult(
-          args,
-          args.last == uri ? probeJson() : probeJson(duration: '4.000000'),
+
+      await expectLater(
+        h.exporter.export(
+          const Clip(file: uri, start: 60, end: 300),
+          baseDirectory: h.base,
+          fileName: 'out.mp4',
+        ),
+        throwsA(
+          isA<ExportException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('原片不存在'), contains(uri)),
+          ),
         ),
       );
-
-      final result = await Exporter(runner).export(
-        const Clip(file: uri, start: 60, end: 300),
-        baseDirectory: h.base,
-        fileName: 'out.mp4',
-      );
-
-      expect(File(result.outputPath).existsSync(), isTrue);
-      expect(runner.ffmpegCalls.single, contains(uri));
+      expect(h.runner.ffmpegCalls, isEmpty);
+      expect(h.runner.probeCalls, isEmpty);
     });
 
     test('11. 上層資料夾不是絕對路徑：ArgumentError', () async {

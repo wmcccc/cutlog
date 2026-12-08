@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app/logic/thumb_index.dart';
-import 'package:app/media/content_videos.dart';
 import 'package:app/media/thumb_store.dart';
 import 'package:app/media/thumbnailer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +20,6 @@ class Env {
 
   String get base => '${root.path}/base';
 
-  TempThumbStore temp() => TempThumbStore(() async => base);
   CachedThumbStore cached() => CachedThumbStore(() async => base);
 
   /// 在 [place] 裡寫出假縮圖。
@@ -63,80 +61,13 @@ Matcher storeError(String keyword) => throwsA(
 );
 
 void main() {
-  group('方法 1：暫存區', () {
-    test('1. 資料夾放在 base/thumbs 底下，沒有快取', () async {
+  group('方法 2：正式資料夾 + 完成標記', () {
+    test('10. 找不到正式資料夾（系統丟例外）：完整錯誤', () async {
       final env = Env();
-      final place = await env.temp().open(env.video.path);
-      expect(place.directory, startsWith('${env.base}/thumbs/'));
-      expect(place.coarse, isNull);
-      expect(place.fine, isNull);
-      expect(place.warnings, isEmpty);
-    });
-
-    test('2. 每次給不同的資料夾（舊工作不會寫到新影片的資料夾）', () async {
-      final env = Env();
-      final store = env.temp();
-      final a = await store.open(env.video.path);
-      final b = await store.open(env.video.path);
-      expect(a.directory, isNot(b.directory));
-    });
-
-    test('3. discard 刪掉那一份，另一份留著', () async {
-      final env = Env();
-      final store = env.temp();
-      final a = await store.open(env.video.path);
-      final b = await store.open(env.video.path);
-      env.write(a);
-      env.write(b);
-      expect(await store.discard(a), isNull);
-      expect(Directory(a.directory).existsSync(), isFalse);
-      expect(Directory(b.directory).existsSync(), isTrue);
-    });
-
-    test('4. discard 沒建過的資料夾不算錯', () async {
-      final env = Env();
-      final store = env.temp();
-      expect(await store.discard(await store.open(env.video.path)), isNull);
-    });
-
-    test('5. 第一次 open 清掉上次開 app 留下的，之後不再清', () async {
-      final env = Env();
-      final old = File('${env.base}/thumbs/old/x.jpg')
-        ..createSync(recursive: true);
-      final store = env.temp();
-      final a = await store.open(env.video.path);
-      expect(old.existsSync(), isFalse);
-      env.write(a);
-      await store.open(env.video.path);
-      expect(Directory(a.directory).existsSync(), isTrue);
-    });
-
-    test('6. 清不掉上次的：照樣能用，警告裡有完整路徑', () async {
-      final env = Env();
-      File('${env.base}/thumbs/old/x.jpg').createSync(recursive: true);
-      Process.runSync('chmod', ['500', '${env.base}/thumbs/old']);
-      addTearDown(
-        () => Process.runSync('chmod', ['700', '${env.base}/thumbs/old']),
-      );
-      final place = await env.temp().open(env.video.path);
-      expect(place.warnings.single, contains('${env.base}/thumbs'));
-    });
-
-    test('7. 找不到暫存資料夾（系統丟例外）：完整錯誤', () async {
-      final env = Env();
-      final store = TempThumbStore(() async => throw StateError('no dir'));
+      final store = CachedThumbStore(() async => throw StateError('no dir'));
       await expectLater(store.open(env.video.path), storeError('no dir'));
     });
 
-    test('8. markComplete 什麼都不寫（重開 app 本來就重做）', () async {
-      final env = Env();
-      final store = env.temp();
-      final place = await env.complete(store);
-      expect(File('${place.directory}/done.json').existsSync(), isFalse);
-    });
-  });
-
-  group('方法 2：正式資料夾 + 完成標記', () {
     test('11. 第一次：沒有快取', () async {
       final env = Env();
       final place = await env.cached().open(env.video.path);
@@ -310,76 +241,11 @@ void main() {
     });
   });
 
-  group('方法 2：相簿位置（content URI）', () {
+  test('相簿位置（content URI，沒採用）：讀不到影片檔，完整錯誤，舊縮圖不動', () async {
     const uri = 'content://media/picker/1';
-    var stat = const ContentStat(size: 10, modified: 20);
-
-    setUp(() => stat = const ContentStat(size: 10, modified: 20));
-
-    CachedThumbStore store(Env env) =>
-        CachedThumbStore(() async => env.base, contentStat: (_) async => stat);
-
-    Future<ThumbPlace> completeUri(Env env) async {
-      final place = await store(env).open(uri);
-      final (c, f) = env.write(place);
-      await store(env).markComplete(place, coarse: c, fine: f);
-      return place;
-    }
-
-    test('同一支再開：直接用做好的', () async {
-      final env = Env();
-      final first = await completeUri(env);
-      final again = await store(env).open(uri);
-      expect(again.directory, first.directory);
-      expect(again.coarse, isNotNull);
-      expect(again.warnings, isEmpty);
-    });
-
-    test('原片被修剪過（大小或時間變了）：重做', () async {
-      for (final changed in const [
-        ContentStat(size: 11, modified: 20),
-        ContentStat(size: 10, modified: 21),
-      ]) {
-        final env = Env();
-        stat = const ContentStat(size: 10, modified: 20);
-        await completeUri(env);
-        stat = changed;
-        expect((await store(env).open(uri)).coarse, isNull);
-      }
-    });
-
-    test('讀不到（權限沒了、刪掉了）：完整錯誤，舊縮圖不動', () async {
-      final env = Env();
-      final first = await completeUri(env);
-      final broken = CachedThumbStore(
-        () async => env.base,
-        contentStat: (_) async => throw StateError('沒權限'),
-      );
-      await expectLater(broken.open(uri), storeError('沒權限'));
-      expect(File('${first.directory}/done.json').existsSync(), isTrue);
-    });
-
-    test('沒有接上讀取方法：完整錯誤', () async {
-      final env = Env();
-      await expectLater(env.cached().open(uri), storeError(uri));
-    });
-
-    test('方法 1（暫存區）本來就不看影片檔', () async {
-      final env = Env();
-      expect((await env.temp().open(uri)).directory, isNotEmpty);
-    });
-  });
-
-  group('切換方法', () {
-    test('31. temp、cached 各給對的類別；打錯字直接丟錯，不用預設', () {
-      Future<String> temp() async => '/t';
-      Future<String> support() async => '/s';
-      ThumbStore make(String m) =>
-          thumbStoreFor(m, temp: temp, support: support);
-      expect(make('temp'), isA<TempThumbStore>());
-      expect(make('cached'), isA<CachedThumbStore>());
-      expect(() => make('cache'), throwsArgumentError);
-      expect(() => make(''), throwsArgumentError);
-    });
+    final env = Env();
+    final first = await env.complete(env.cached());
+    await expectLater(env.cached().open(uri), storeError(uri));
+    expect(File('${first.directory}/done.json').existsSync(), isTrue);
   });
 }
