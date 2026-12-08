@@ -5,6 +5,14 @@
 //   2. 重開 app 之後還在嗎 → adb shell pm clear --cache-only com.cutlog.app 再啟動
 //   3. 清快取之後還在嗎    → 清掉測試資料夾
 // 只動自己的 devtest_r 資料夾，不碰正式 app 的影片和匯出。
+//
+// R2 方法 2b（方法 2 的做法，但放暫存區）：再加 --dart-define=THUMBS_2B=true，
+// 只跑 2b（資料夾 devtest_2b），一樣分三次啟動：
+//   1. 做縮圖                 → force-stop 再啟動
+//   2. 重開直接用；測試程式自己刪一部分要重做；最後印出 READY 並等著，
+//      電腦跑 adb shell pm trim-caches 999G（會清手機上所有 app 的快取）
+//                             → force-stop（需要的話再 trim 一次）再啟動
+//   3. 看剩下什麼，清掉測試資料夾
 
 import 'dart:convert';
 import 'dart:io';
@@ -18,6 +26,8 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'main.dart';
+
+const _thumbs2b = bool.fromEnvironment('THUMBS_2B');
 
 class _Folders {
   _Folders(this.cache, this.files);
@@ -48,6 +58,11 @@ Future<void> storeExperiments() async {
     },
   );
   try {
+    if (_thumbs2b) {
+      await _run2b();
+      if (leftForeground) fail('量測中離開了畫面', '時間不算數，要重跑');
+      return;
+    }
     final Map<String, Object?>? state = folders.state.existsSync()
         ? jsonDecode(folders.state.readAsStringSync()) as Map<String, Object?>
         : null;
@@ -178,6 +193,219 @@ Future<void> _afterCacheClear(
     if (d.existsSync()) d.deleteSync(recursive: true);
   }
   note('收尾', '測試資料夾已清掉');
+}
+
+Future<void> _run2b() async {
+  final cache = '${(await getTemporaryDirectory()).path}/devtest_2b';
+  // 階段紀錄和備份放正式資料夾，清快取不會動到
+  final files = '${(await getApplicationSupportDirectory()).path}/devtest_2b';
+  final store = CachedThumbStore(() async => cache);
+  final stateFile = File('$files/state.json');
+  final state = stateFile.existsSync()
+      ? jsonDecode(stateFile.readAsStringSync()) as Map<String, Object?>
+      : null;
+  void save(int phase, String directory) => stateFile.writeAsStringSync(
+    jsonEncode({'phase': phase, 'directory': directory}),
+    flush: true,
+  );
+
+  switch (state?['phase']) {
+    case null:
+      log('PHASE 2b-1');
+      _remove(cache);
+      _remove(files);
+      Directory(files).createSync(recursive: true);
+      status.value = '2b：做縮圖';
+      final place = await store.open(longVideo);
+      _check('2b 第一次沒有舊的', place.fine == null, place.directory);
+      await _remake2b(store, place, '145 秒（2b）');
+      save(1, place.directory);
+    case 1:
+      log('PHASE 2b-2');
+      final directory = state!['directory']! as String;
+      status.value = '2b：重開後';
+      final watch = Stopwatch()..start();
+      final hit = await store.open(longVideo);
+      _check(
+        '2b 重開後直接用',
+        hit.fine != null && hit.warnings.isEmpty && hit.directory == directory,
+        '${watch.elapsedMilliseconds} ms 拿到 ${hit.fine?.files.length} 張細縮圖'
+            '${hit.warnings.join('\n')}',
+      );
+      if (hit.coarse == null || hit.fine == null) return;
+      await _partialDeletes(store, cache, '$files/backup', hit);
+
+      // 真的重做一次（上面只確認「要重做」）
+      File(hit.fine!.files[hit.fine!.files.length ~/ 2]).deleteSync();
+      final miss = await store.open(longVideo);
+      _check('2b 缺一張後要重做', miss.fine == null, miss.warnings.join('\n'));
+      status.value = '2b：重做縮圖';
+      await _remake2b(store, miss, '145 秒（2b 缺一張後重做）');
+      final again = await store.open(longVideo);
+      _check(
+        '2b 重做完又能直接用',
+        again.fine != null && again.warnings.isEmpty,
+        '${again.fine?.files.length} 張',
+      );
+      save(2, again.directory);
+      await _waitForSystemClear(store, again);
+    case 2:
+      log('PHASE 2b-3');
+      final directory = state!['directory']! as String;
+      note('2b 重開後暫存區', _describeFolder(directory));
+      final place = await store.open(longVideo);
+      note(
+        '2b 重開後打開',
+        '${place.fine == null ? '要重做' : '直接用 ${place.fine!.files.length} 張'}'
+            '\n${place.warnings.join('\n')}',
+      );
+      if (place.fine == null) {
+        await _remake2b(store, place, '145 秒（2b 清掉後重做）');
+        _check(
+          '2b 清掉後重做完能直接用',
+          (await store.open(longVideo)).fine != null,
+          place.directory,
+        );
+      }
+      _remove(cache);
+      _remove(files);
+      note('收尾', '2b 測試資料夾已清掉');
+    default:
+      fail('階段紀錄不認得', '$state\n請清掉 $files');
+  }
+}
+
+Future<void> _remake2b(
+  CachedThumbStore store,
+  ThumbPlace place,
+  String name,
+) async {
+  final (coarse, fine) = await _makeThumbs(name, longVideo, place.directory);
+  await store.markComplete(place, coarse: coarse, fine: fine);
+}
+
+/// 一種一種弄壞：每次都要「整份重做」，再從備份放回去做下一種。
+Future<void> _partialDeletes(
+  CachedThumbStore store,
+  String cache,
+  String backup,
+  ThumbPlace good,
+) async {
+  final directory = good.directory;
+  final coarse = good.coarse!.files;
+  final fine = good.fine!.files;
+  _copyFolder(directory, backup);
+
+  // (名稱, 怎麼弄壞, 警告裡要出現的路徑；null = 不該有警告)
+  final cases = <(String, void Function(), String?)>[
+    ('少第一張細縮圖', () => File(fine.first).deleteSync(), fine.first),
+    (
+      '少中間一張細縮圖',
+      () => File(fine[fine.length ~/ 2]).deleteSync(),
+      fine[fine.length ~/ 2],
+    ),
+    ('少最後一張細縮圖', () => File(fine.last).deleteSync(), fine.last),
+    ('少一張第一段縮圖', () => File(coarse.last).deleteSync(), coarse.last),
+    ('一張變成空檔', () => File(fine[1]).writeAsBytesSync([]), fine[1]),
+    ('細縮圖資料夾整個不見', () => _remove('$directory/fine'), fine.first),
+    ('只少完成紀錄', () => File('$directory/done.json').deleteSync(), null),
+    ('這支影片的資料夾不見', () => _remove(directory), null),
+    ('thumbs 資料夾不見', () => _remove('$cache/thumbs'), null),
+    ('整個測試暫存區不見', () => _remove(cache), null),
+  ];
+
+  for (final (name, damage, expected) in cases) {
+    status.value = '2b：$name';
+    damage();
+    final watch = Stopwatch()..start();
+    final place = await store.open(longVideo);
+    final warnings = place.warnings.join('\n');
+    _check(
+      '2b $name → 要重做',
+      place.coarse == null &&
+          place.fine == null &&
+          !Directory(place.directory).existsSync() &&
+          (expected == null ? warnings.isEmpty : warnings.contains(expected)),
+      '${watch.elapsedMilliseconds} ms，'
+          '${warnings.isEmpty ? '沒有警告' : warnings}',
+    );
+
+    _remove(directory);
+    _copyFolder(backup, directory);
+    final restored = await store.open(longVideo);
+    if (restored.fine == null || restored.warnings.isNotEmpty) {
+      fail('$name 之後放不回備份，後面不能測', restored.warnings.join('\n'));
+      throw StateError('備份放回失敗');
+    }
+  }
+  _remove(backup);
+}
+
+/// app 開著，等電腦叫系統清快取；每秒看一次還剩幾張。
+Future<void> _waitForSystemClear(
+  CachedThumbStore store,
+  ThumbPlace place,
+) async {
+  final all = [...place.coarse!.files, ...place.fine!.files];
+  int left() => all.where((f) => File(f).existsSync()).length;
+
+  status.value = '2b：等系統清快取';
+  log('READY 現在可以跑 pm trim-caches（共 ${all.length} 張）');
+  final watch = Stopwatch()..start();
+  var last = left();
+  int? changedAt;
+  while (watch.elapsed < const Duration(minutes: 3)) {
+    await Future<void>.delayed(const Duration(seconds: 1));
+    final now = left();
+    if (now != last) {
+      log('INFO 第 ${watch.elapsed.inSeconds} 秒剩 $now 張');
+      last = now;
+      changedAt = watch.elapsed.inSeconds;
+    }
+    // 10 秒沒再變就當作清完
+    if (changedAt != null && watch.elapsed.inSeconds - changedAt >= 10) break;
+  }
+  note('2b app 開著時系統清快取', _describeFolder(place.directory));
+
+  final after = await store.open(longVideo);
+  _check(
+    '2b 清完打開：缺了才重做、沒缺就直接用',
+    (after.fine == null) ==
+        (last < all.length ||
+            !File('${place.directory}/done.json').existsSync()),
+    '剩 $last／${all.length} 張，'
+        '${after.fine == null ? '要重做' : '直接用'}\n${after.warnings.join('\n')}',
+  );
+  if (after.fine == null) {
+    await _remake2b(store, after, '145 秒（2b 系統清掉後重做）');
+  }
+}
+
+String _describeFolder(String directory) {
+  final d = Directory(directory);
+  if (!d.existsSync()) return '資料夾不見了：$directory';
+  final names = d.listSync(recursive: true).whereType<File>().toList();
+  final marker = File('$directory/done.json').existsSync();
+  return '資料夾還在，${names.length} 個檔案，完成紀錄${marker ? '還在' : '不見了'}';
+}
+
+void _remove(String path) {
+  final d = Directory(path);
+  if (d.existsSync()) d.deleteSync(recursive: true);
+}
+
+void _copyFolder(String from, String to) {
+  Directory(to).createSync(recursive: true);
+  for (final entity in Directory(from).listSync(recursive: true)) {
+    final target = '$to${entity.path.substring(from.length)}';
+    if (entity is Directory) {
+      Directory(target).createSync(recursive: true);
+    } else if (entity is File) {
+      File(target).parent.createSync(recursive: true);
+      // copy 不保留修改時間沒關係：紀錄比對的是影片，不是縮圖
+      entity.copySync(target);
+    }
+  }
 }
 
 /// R4：兩種方法各叫 20 次。回傳路徑。
