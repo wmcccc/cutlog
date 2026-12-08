@@ -1,0 +1,65 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'import_controller.dart';
+
+/// 匯入畫面：選影片，顯示長度、解析度。
+class ImportPage extends ConsumerWidget {
+  const ImportPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(importControllerProvider);
+    final loading = state is ImportLoading;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('cutlog')),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton(
+                // 讀取中停用，避免連點開兩次相簿
+                onPressed: loading
+                    ? null
+                    : () => ref.read(importControllerProvider.notifier).pick(),
+                child: const Text('從相簿選影片'),
+              ),
+              const SizedBox(height: 16),
+              _StateView(state),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StateView extends StatelessWidget {
+  const _StateView(this.state);
+
+  final ImportState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return switch (state) {
+      ImportIdle() => const SizedBox.shrink(),
+      ImportLoading() => const Text('讀取中…'),
+      ImportLoaded(:final path, :final info) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('解析度：${info.displayWidth} × ${info.displayHeight}'),
+          Text('長度：${info.videoSeconds.toStringAsFixed(3)} 秒'),
+          Text('檔案：$path'),
+        ],
+      ),
+      // 完整錯誤，可以選取複製
+      ImportFailed(:final message) => SelectableText(
+        message,
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
+    };
+  }
+}
