@@ -169,7 +169,8 @@ class TrimController extends Notifier<TrimState> {
       final old = _savedFile;
       _savedFile = clip.file;
       String? problem;
-      if (old != null && old != clip.file) {
+      // 使用者可能在存檔排隊時又選回舊的那支：正在用的不能放掉
+      if (old != null && old != clip.file && old != _followed?.path) {
         try {
           problem = await keeper.release(old);
         } catch (e, stack) {

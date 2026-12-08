@@ -249,6 +249,25 @@ void main() {
       }
     });
 
+    test('20-2. 輸入是相簿位置（content URI）：原封不動交給 -i', () {
+      const uri = 'content://media/picker/0/a%20b/media/1000';
+      final args = build(0, 60, file: uri);
+      expect(args[args.indexOf('-i') + 1], uri);
+    });
+
+    test('20-3. 只有 content:// 沒有內容、含空字元：報錯', () {
+      for (final path in ['content://', 'content://a/\u0000']) {
+        expectArgError(() => build(0, 60, file: path), ['輸入路徑']);
+      }
+    });
+
+    test('20-4. 輸出不能是相簿位置', () {
+      expectArgError(() => build(0, 60, outputPath: 'content://a/o.mp4'), [
+        '輸出路徑',
+        '絕對路徑',
+      ]);
+    });
+
     test('21. 輸出路徑不是以 / 開頭：報錯', () {
       for (final path in [
         'out.mp4',

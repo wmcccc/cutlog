@@ -486,6 +486,18 @@ void main() {
       expect(() => h.start(length: Duration.zero), throwsArgumentError);
     });
 
+    test('2-2. 相簿位置（content URI）可以，原封不動交給 FFmpeg', () async {
+      const uri = 'content://media/picker/1';
+      final h = Harness();
+      final job = h.start(video: uri);
+      await job.coarse;
+      await job.fine;
+      expect(h.runner.ffmpegCalls, isNotEmpty);
+      for (final args in h.runner.ffmpegCalls) {
+        expect(args[args.indexOf('-i') + 1], uri);
+      }
+    });
+
     test('2. 影片路徑不是 / 開頭', () {
       final h = Harness();
       expect(() => h.start(video: 'a.mp4'), throwsArgumentError);

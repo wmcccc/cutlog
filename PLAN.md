@@ -2,18 +2,19 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2、7-3 電腦部分完成；7-4 電腦部分只剩 R3 方法 3（都還沒上手機）。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2、7-3 電腦部分完成；7-4 電腦部分完成（都還沒上手機）。
 
 7-4 已做（2026-12-08，電腦 616 個測試通過、release 打包成功）：`lib/logic/trim.dart`、`lib/ui/trim_controller.dart`、`lib/media/video_keeper.dart`（R3 方法 1、2）、`lib/media/app_directory.dart`（R4 兩種）、只播剪點範圍、開 app 讀回。
-- 打包參數：`--dart-define=VIDEO_KEEP=move`（預設）／`cache`；`--dart-define=APP_DIR=path_provider`（預設）／`channel`
+- R3 方法 3 已做（電腦 660 個測試通過、`VIDEO_KEEP=uri` 的 release 打包成功）：原生 `ContentVideos.kt`、`lib/media/content_videos.dart`、`content_uri_runner.dart`（FFmpeg 執行前把 content URI 換成 `saf:` 代號）；影片確定能用才保留權限
+- 打包參數：`--dart-define=VIDEO_KEEP=move`（預設）／`cache`／`uri`；`--dart-define=APP_DIR=path_provider`（預設）／`channel`
 - 7-6 手機要特別看：播放中按「設為開頭／結尾」差多少（播放位置每 0.1 秒才更新）；剪點結尾就是影片結尾時，播完有沒有停在開頭（播放器自己的「播完」處理可能蓋掉我們的跳轉）
+- 7-6 方法 3 要特別看（電腦測不到原生部分）：選片、取消、播放、縮圖、匯出讀不讀得到；強制關掉、重開機後還在不在；原片刪掉／修剪後的錯誤訊息；換影片後舊權限有沒有放掉；雲端影片會不會很久
 
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-4 剩下：R3 方法 3（自己寫原生選片拿 content URI；要改 `MainActivity.kt`、`export_command`、`ffmpeg_kit_runner`、`preview_player`；FFmpeg 讀 content URI 的 API 先查套件 3.0.0 的原始碼）
-2. 7-5 照計劃（匯出時要暫停第二段縮圖，現在 `thumbs_controller` 還沒有暫停功能）
-3. 電腦部分做完 → 7-6 裝機，請使用者在手機上看
+1. 7-5 照計劃（匯出時要暫停第二段縮圖，現在 `thumbs_controller` 還沒有暫停功能）
+2. 電腦部分做完 → 7-6 裝機，請使用者在手機上看
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 

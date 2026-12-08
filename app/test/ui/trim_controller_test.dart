@@ -339,6 +339,20 @@ void main() {
       expect(keeper.released, [pathA]);
     });
 
+    test('A → B → 馬上又選回 A（B 還沒存完）→ 不放掉正在用的 A', () async {
+      final c = make();
+      await pick(c);
+      final gate = store.saveGate = Completer<void>();
+      await pick(c, pathB);
+      await pick(c, pathA);
+
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(keeper.released, [pathB]);
+      expect(store.stored!.single.file, pathA);
+    });
+
     test('同一支影片改剪點 → 不放掉', () async {
       final c = make();
       await pick(c);

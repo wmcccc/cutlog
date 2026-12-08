@@ -1,0 +1,130 @@
+package com.cutlog.app
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.system.Os
+import android.util.Log
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.FileNotFoundException
+import java.util.concurrent.Executors
+
+/** 選相簿裡的影片、記住它的位置（content URI）和讀取權限。 */
+class ContentVideos(private val activity: Activity) : MethodChannel.MethodCallHandler {
+    companion object {
+        const val CHANNEL = "cutlog/content_videos"
+        private const val TAG = "ContentVideos"
+        private const val PICK_REQUEST = 7301
+
+        // 打開檔案可能很久（例如影片在雲端），不能卡住畫面
+        private val worker = Executors.newCachedThreadPool()
+        private val mainThread = Handler(Looper.getMainLooper())
+    }
+
+    /** 正在開著相簿、還沒回覆的那一次。 */
+    private var picking: MethodChannel.Result? = null
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "pick" -> pick(result)
+            "take" -> run(result) {
+                activity.contentResolver.takePersistableUriPermission(
+                    uriOf(call),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+                null
+            }
+            "release" -> run(result) {
+                val uri = uriOf(call)
+                // 對沒保留過的位置呼叫 release 會丟 SecurityException
+                if (activity.contentResolver.persistedUriPermissions.any { it.uri == uri }) {
+                    activity.contentResolver.releasePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                null
+            }
+            "persisted" -> run(result) {
+                activity.contentResolver.persistedUriPermissions.map { it.uri.toString() }
+            }
+            "stat" -> run(result) {
+                val uri = uriOf(call)
+                val file = activity.contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw FileNotFoundException("系統打不開：$uri")
+                file.use {
+                    val stat = Os.fstat(it.fileDescriptor)
+                    mapOf("size" to stat.st_size, "modified" to stat.st_mtime)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun uriOf(call: MethodCall): Uri =
+        Uri.parse(requireNotNull(call.argument<String>("uri")) { "沒有給 uri" })
+
+    private fun pick(result: MethodChannel.Result) {
+        if (picking != null) {
+            result.error("BUSY", "相簿已經開著了", null)
+            return
+        }
+        // Android 13 起用系統照片挑選工具，更舊的用系統檔案挑選畫面
+        val intent = if (Build.VERSION.SDK_INT >= 33) {
+            Intent(MediaStore.ACTION_PICK_IMAGES)
+        } else {
+            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        intent.type = "video/*"
+        picking = result
+        try {
+            activity.startActivityForResult(intent, PICK_REQUEST)
+        } catch (e: Exception) {
+            picking = null
+            fail(result, e)
+        }
+    }
+
+    /** 是選片的結果就處理掉並回傳 true。 */
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != PICK_REQUEST) return false
+        val result = picking ?: run {
+            Log.w(TAG, "收到選片結果，但沒有人在等：$data")
+            return true
+        }
+        picking = null
+        val uri = data?.data
+        when {
+            resultCode == Activity.RESULT_CANCELED -> result.success(null)
+            resultCode == Activity.RESULT_OK && uri != null -> result.success(uri.toString())
+            else -> result.error("PICK", "選片沒有拿到影片（結果碼 $resultCode，$data）", null)
+        }
+        return true
+    }
+
+    /** 畫面要被系統收掉了，不讓 Dart 那邊一直等。 */
+    fun abandonPick() {
+        picking?.error("PICK", "選片途中畫面被系統關掉了，請重選", null)
+        picking = null
+    }
+
+    private fun run(result: MethodChannel.Result, work: () -> Any?) {
+        worker.execute {
+            try {
+                val value = work()
+                mainThread.post { result.success(value) }
+            } catch (e: Exception) {
+                mainThread.post { fail(result, e) }
+            }
+        }
+    }
+
+    private fun fail(result: MethodChannel.Result, e: Exception) {
+        result.error(e.javaClass.simpleName, Log.getStackTraceString(e), null)
+    }
+}

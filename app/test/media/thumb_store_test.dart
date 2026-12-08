@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app/logic/thumb_index.dart';
+import 'package:app/media/content_videos.dart';
 import 'package:app/media/thumb_store.dart';
 import 'package:app/media/thumbnailer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -306,6 +307,66 @@ void main() {
         env.cached().open(env.video.path),
         storeError(env.base),
       );
+    });
+  });
+
+  group('方法 2：相簿位置（content URI）', () {
+    const uri = 'content://media/picker/1';
+    var stat = const ContentStat(size: 10, modified: 20);
+
+    setUp(() => stat = const ContentStat(size: 10, modified: 20));
+
+    CachedThumbStore store(Env env) =>
+        CachedThumbStore(() async => env.base, contentStat: (_) async => stat);
+
+    Future<ThumbPlace> completeUri(Env env) async {
+      final place = await store(env).open(uri);
+      final (c, f) = env.write(place);
+      await store(env).markComplete(place, coarse: c, fine: f);
+      return place;
+    }
+
+    test('同一支再開：直接用做好的', () async {
+      final env = Env();
+      final first = await completeUri(env);
+      final again = await store(env).open(uri);
+      expect(again.directory, first.directory);
+      expect(again.coarse, isNotNull);
+      expect(again.warnings, isEmpty);
+    });
+
+    test('原片被修剪過（大小或時間變了）：重做', () async {
+      for (final changed in const [
+        ContentStat(size: 11, modified: 20),
+        ContentStat(size: 10, modified: 21),
+      ]) {
+        final env = Env();
+        stat = const ContentStat(size: 10, modified: 20);
+        await completeUri(env);
+        stat = changed;
+        expect((await store(env).open(uri)).coarse, isNull);
+      }
+    });
+
+    test('讀不到（權限沒了、刪掉了）：完整錯誤，舊縮圖不動', () async {
+      final env = Env();
+      final first = await completeUri(env);
+      final broken = CachedThumbStore(
+        () async => env.base,
+        contentStat: (_) async => throw StateError('沒權限'),
+      );
+      await expectLater(broken.open(uri), storeError('沒權限'));
+      expect(File('${first.directory}/done.json').existsSync(), isTrue);
+    });
+
+    test('沒有接上讀取方法：完整錯誤', () async {
+      final env = Env();
+      await expectLater(env.cached().open(uri), storeError(uri));
+    });
+
+    test('方法 1（暫存區）本來就不看影片檔', () async {
+      final env = Env();
+      expect((await env.temp().open(uri)).directory, isNotEmpty);
     });
   });
 

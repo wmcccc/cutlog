@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../logic/thumb_index.dart';
+import '../media/content_videos.dart';
 import '../media/thumb_store.dart';
 import '../media/thumbnailer.dart';
 import 'import_controller.dart';
@@ -89,6 +90,7 @@ final thumbStoreProvider = Provider<ThumbStore>(
     const String.fromEnvironment('THUMB_STORE', defaultValue: 'temp'),
     temp: () async => (await getTemporaryDirectory()).path,
     support: () async => (await getApplicationSupportDirectory()).path,
+    contentStat: const ContentVideos().stat,
   ),
 );
 

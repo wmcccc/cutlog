@@ -5,6 +5,8 @@ import 'package:app/media/video_keeper.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fake_content_videos.dart';
+
 void main() {
   late Directory root;
   late String base;
@@ -214,6 +216,71 @@ void main() {
 
     test('打錯字 → 丟錯', () {
       expect(() => appDirectoryFor('chanel'), throwsArgumentError);
+    });
+  });
+
+  group('方法 3：記住相簿位置', () {
+    const uri = 'content://media/picker/1';
+    late FakeContentVideos videos;
+    late ContentUriVideoKeeper keeper;
+
+    setUp(() {
+      videos = FakeContentVideos();
+      keeper = ContentUriVideoKeeper(videos);
+    });
+
+    test('收下：保留讀取權限，位置不變', () async {
+      expect(await keeper.keep(uri), uri);
+      expect(videos.held, {uri});
+    });
+
+    test('保留權限失敗：完整錯誤', () async {
+      videos.error = PlatformException(code: 'DENIED', message: '不給');
+      await expectLater(
+        keeper.keep(uri),
+        throwsA(
+          isA<VideoKeepException>()
+              .having((e) => e.message, 'message', contains(uri))
+              .having((e) => e.message, 'message', contains('不給')),
+        ),
+      );
+    });
+
+    test('拿到的不是相簿位置：錯誤，不叫原生', () async {
+      await expectLater(
+        keeper.keep('/a.mp4'),
+        throwsA(isA<VideoKeepException>()),
+      );
+      expect(videos.held, isEmpty);
+    });
+
+    test('放掉：釋放權限', () async {
+      videos.held.add(uri);
+      expect(await keeper.release(uri), isNull);
+      expect(videos.held, isEmpty);
+    });
+
+    test('放掉失敗：回傳完整錯誤', () async {
+      videos.error = PlatformException(code: 'X', message: '壞了');
+      expect(await keeper.release(uri), allOf(contains(uri), contains('壞了')));
+    });
+
+    test('舊資料是一般路徑（換方法打包）：說明沒有處理，不叫原生', () async {
+      expect(await keeper.release('/a.mp4'), contains('/a.mp4'));
+      expect(videos.released, isEmpty);
+    });
+
+    test('列出沒用到的權限（只列，不放掉），照順序', () async {
+      videos.held.addAll(['content://c/3', uri, 'content://b/2']);
+      expect(await keeper.leftovers(uri), ['content://b/2', 'content://c/3']);
+      expect(videos.released, isEmpty);
+    });
+
+    test('用名稱 uri 選到方法 3', () {
+      expect(
+        videoKeeperFor('uri', () async => base),
+        isA<ContentUriVideoKeeper>(),
+      );
     });
   });
 }

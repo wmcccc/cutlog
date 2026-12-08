@@ -1,0 +1,48 @@
+import 'package:flutter/services.dart';
+
+/// 相簿影片目前的大小和修改時間（秒）。
+class ContentStat {
+  const ContentStat({required this.size, required this.modified});
+
+  final int size;
+  final int modified;
+}
+
+/// 用相簿位置（content URI）要做的事，原生那邊是 `ContentVideos.kt`。
+/// 失敗丟 [PlatformException]（訊息是 Android 的完整錯誤）。
+class ContentVideos {
+  const ContentVideos();
+
+  static const _channel = MethodChannel('cutlog/content_videos');
+
+  /// 開相簿選一支影片；按取消回傳 null。
+  Future<String?> pick() => _channel.invokeMethod<String>('pick');
+
+  /// 保留讀取權限，app 重開後還能讀。
+  Future<void> take(String uri) =>
+      _channel.invokeMethod<void>('take', {'uri': uri});
+
+  /// 放掉保留的權限；本來就沒有保留也算成功。
+  Future<void> release(String uri) =>
+      _channel.invokeMethod<void>('release', {'uri': uri});
+
+  /// 目前保留著權限的全部位置。
+  Future<List<String>> persisted() async {
+    final list = await _channel.invokeListMethod<String>('persisted');
+    if (list == null) throw StateError('讀保留中的權限：原生沒有回傳清單');
+    return list;
+  }
+
+  /// 真的打開檔案讀大小和時間；打不開就丟錯，所以也用來查原因。
+  Future<ContentStat> stat(String uri) async {
+    final map = await _channel.invokeMapMethod<String, Object?>('stat', {
+      'uri': uri,
+    });
+    final size = map?['size'];
+    final modified = map?['modified'];
+    if (size is! int || size < 0 || modified is! int) {
+      throw StateError('讀相簿影片資訊：原生回傳不對（$map）\n$uri');
+    }
+    return ContentStat(size: size, modified: modified);
+  }
+}

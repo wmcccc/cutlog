@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../logic/thumb_index.dart';
+import '../logic/video_source.dart';
+import 'content_videos.dart';
 import 'thumbnailer.dart';
 
 /// 一支影片的縮圖位置。
@@ -60,9 +62,10 @@ ThumbStore thumbStoreFor(
   String method, {
   required Future<String> Function() temp,
   required Future<String> Function() support,
+  Future<ContentStat> Function(String uri)? contentStat,
 }) => switch (method) {
   'temp' => TempThumbStore(temp),
-  'cached' => CachedThumbStore(support),
+  'cached' => CachedThumbStore(support, contentStat: contentStat),
   _ => throw ArgumentError.value(method, 'THUMB_STORE', '只能是 temp 或 cached'),
 };
 
@@ -104,9 +107,12 @@ class TempThumbStore implements ThumbStore {
 ///
 /// 目前只支援 1 段影片，所以開新的一支時把其他的刪掉。
 class CachedThumbStore implements ThumbStore {
-  CachedThumbStore(this.baseDirectory);
+  CachedThumbStore(this.baseDirectory, {this.contentStat});
 
   final Future<String> Function() baseDirectory;
+
+  /// 相簿位置（content URI）的大小和時間要問原生。
+  final Future<ContentStat> Function(String uri)? contentStat;
 
   static const _marker = 'done.json';
 
@@ -190,6 +196,20 @@ class CachedThumbStore implements ThumbStore {
   Future<String?> discard(ThumbPlace place) async => null;
 
   Future<Map<String, Object>> _identityOf(String videoPath) async {
+    if (isContentUri(videoPath)) {
+      final read = contentStat;
+      if (read == null) throw ThumbStoreException('沒辦法讀相簿影片：$videoPath');
+      try {
+        final stat = await read(videoPath);
+        return {
+          'path': videoPath,
+          'size': stat.size,
+          'modified': stat.modified,
+        };
+      } catch (e, stack) {
+        throw ThumbStoreException('讀不到相簿裡的影片：$videoPath\n$e\n$stack');
+      }
+    }
     final stat = await FileStat.stat(videoPath);
     if (stat.type != FileSystemEntityType.file) {
       throw ThumbStoreException('讀不到影片檔：$videoPath（${stat.type}）');

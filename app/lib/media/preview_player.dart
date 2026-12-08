@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
+import '../logic/video_source.dart';
+
 /// 播放器目前的樣子。
 @immutable
 class PreviewStatus {
@@ -47,15 +49,22 @@ abstract class PreviewPlayer implements Listenable {
 /// 依影片位置建立播放器。
 typedef PreviewPlayerFactory = PreviewPlayer Function(String source);
 
+/// 依影片位置的寫法，選對應的開法。
+VideoPlayerController videoControllerFor(String source) {
+  // 背景時暫停、回來不自動播，由 UI 自己處理；
+  // 套件預設會在回到 app 時自動繼續播。
+  final options = VideoPlayerOptions(allowBackgroundPlayback: true);
+  return isContentUri(source)
+      ? VideoPlayerController.contentUri(
+          Uri.parse(source),
+          videoPlayerOptions: options,
+        )
+      : VideoPlayerController.file(File(source), videoPlayerOptions: options);
+}
+
 /// 用 `video_player`（2.14.1）播放。
 class VideoPlayerPreview extends ChangeNotifier implements PreviewPlayer {
-  VideoPlayerPreview(String path)
-    : _controller = VideoPlayerController.file(
-        File(path),
-        // 背景時暫停、回來不自動播，由 UI 自己處理；
-        // 套件預設會在回到 app 時自動繼續播。
-        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
-      ) {
+  VideoPlayerPreview(String source) : _controller = videoControllerFor(source) {
     _controller.addListener(notifyListeners);
   }
 
