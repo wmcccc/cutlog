@@ -12,6 +12,8 @@ dependencies:
   ffmpeg_kit_flutter_new_min_gpl: ^3.0.0
   flutter:
     sdk: flutter
+  flutter_riverpod: ^3.5.0
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
