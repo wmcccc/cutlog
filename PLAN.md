@@ -2,12 +2,20 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2～7-5 電腦部分完成（都還沒上手機）。下一步：7-6 手機驗收。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2～7-5 電腦部分完成。7-6 手機驗收進行中（正式版與 x264 備案已通過，剩縮圖暫停比較和 R2／R3／R4）。
 
 7-5 已做（2026-12-08，電腦 743 個測試通過、release 打包成功）：`lib/logic/export_name.dart`、`lib/ui/export_controller.dart`、`export_view.dart`、開 app 檢查、匯出時暫停預覽和第二段縮圖。
 - 7-6 手機要特別看：匯出中取消；匯出時按播放會怎樣（播放鍵沒停用，只暫停一次）；縮圖暫停有沒有讓匯出變快；暫停後第二段縮圖有沒有重做完
 - 已知：「存好了但刪不掉 app 那份」下次開 app 會又列成還沒存，再存會有兩份
-- 還沒做：`device_test` 裡強制走 x264 的參數（7-6 打包前加）
+- `device_test` 加了 `--dart-define=FORCE_X264=true`（正式畫面、硬體一定失敗）
+
+7-6 已通過（2026-12-08，手機 release；電腦 743 個測試通過）：
+- 匯入、播放、拖動（直拍、橫拍）；剪點、只播範圍、擋掉開頭≥結尾、強制關掉後讀回
+- 硬體匯出：直拍、橫拍 30／60fps、145 秒長片（約 20 秒）；取消、切到桌面 5 秒再回來、匯出中強制關掉（相簿沒有半成品，重開可再匯出）；匯出中剪點和選片按鈕按不下去
+- x264 備案：橫拍從畫面匯出（顯示完整硬體錯誤）；自動測試 39 通過、0 失敗（含直拍 1080×1920）
+- 定案寫文件時要記：長片剛開始約 10 秒拖動是一格一格跳（第二段縮圖還沒做完，使用者看過）；匯出中按播放沒反應
+- 定案寫文件時要記：硬體位元率實測低到來源的 63～68%（長片、直拍；只算畫面）；拿匯出檔再匯出掉到 43%、SSIM 0.987→0.980；直拍 5 秒自動測試 x264 SSIM 0.987 反而低於硬體 0.996（跟下面「要決定」的畫質項一起看）
+- 還沒做：(1) `EXPORT_PAUSE_THUMBS=false` 比匯出時間、確認第二段縮圖有重做完 (2) R2／R3／R4 實驗，使用者選 (3) 對 specs/01 的 9 條驗收、更新文件、移除沒採用的實驗程式（要同意）
 
 7-4 已做（2026-12-08，電腦 616 個測試通過、release 打包成功）：`lib/logic/trim.dart`、`lib/ui/trim_controller.dart`、`lib/media/video_keeper.dart`（R3 方法 1、2）、`lib/media/app_directory.dart`（R4 兩種）、只播剪點範圍、開 app 讀回。
 - R3 方法 3 已做（電腦 660 個測試通過、`VIDEO_KEEP=uri` 的 release 打包成功）：原生 `ContentVideos.kt`、`lib/media/content_videos.dart`、`content_uri_runner.dart`（FFmpeg 執行前把 content URI 換成 `saf:` 代號）；影片確定能用才保留權限
@@ -18,14 +26,14 @@
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-6 裝機，請使用者在手機上看
+1. 7-6 上面「還沒做」三項；能自動做的 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
 - 縮圖位置實驗 R2 打包參數：`--dart-define=THUMB_STORE=temp`（預設，方法 1）／`cached`（方法 2）。方法 2 重選同一支影片不會命中快取（`image_picker` 每次給新路徑），「重開秒開」要等 7-4 存了路徑才量得到
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`
-- 手機現況（2026-12-08）：裝的是 7-1 的正式版（release）；測試檔已全部清掉（`Movies/cutlog-m3/`、`Movies/cutlog-m3-speed/`、`Movies/cutlog/`、`Pictures/cutlog/`、`Download/cutlog-m3-reinstall.apk`，含相簿紀錄）；檔案管理的「安裝未知應用程式」可能開著
+- 手機現況（2026-12-08）：裝的是目前程式的正式版（預設參數）；`Movies/cutlog/` 有今天的測試匯出（清掉前要問使用者）；長片的剪點結尾被改成 10.117 秒；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
 
