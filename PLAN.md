@@ -10,17 +10,14 @@
 - 已刪（使用者同意）：`device_test` 的 `SPEED_ONLY`、`SPACE_ONLY`、`PAUSE_ONLY`（量完或量不成；留 `GALLERY_ONLY`、`P6_ONLY` 當存相簿的手機檢查）
 - 讀相簿權限 `READ_MEDIA_VIDEO`：查了官方文件，正式 app 不需要、手機自動測試需要；先留著，記在 `docs/tech-decisions.md` 已知限制，app 做完前再檢查（使用者決定，不上架 Google Play）
 - 已刪（使用者同意）：整個 `spike/`（結果已在 `docs/archive/`，要找舊程式看 git 紀錄）
-- 還沒做：`ai-incidents.md` 升級規則；手機上的測試匯出
+- 已升級（使用者同意）：`CLAUDE.md` 加 3 條（改檔用 Edit 工具、假資料照手機實測、驗證看實際結果）、`workflow.md` 加「刪檔用 `rm`」；手機相關的坑和原本在這裡的手機規則搬到 `docs/device-testing.md`「注意事項」
+- 還沒做：手機上的測試匯出
 
 接下來：使用者看差異、commit，整理完把 `feat/01-skeleton` merge 到 `master`
 
-## 手機注意事項
+## 手機
+規則、指令、注意事項見 `docs/device-testing.md`。
 - 手機現況（2026-12-09）：裝的是目前程式的正式版（預設參數）；目前剪點是 145 秒長片整段；`Movies/cutlog/` 有 12-08 的 11 支測試匯出（清掉前要問使用者），其中 `cutlog_20261208_232312.mp4` 被換成 1 秒版本；app 裡有一支沒用到的舊影片（開 app 會列出）；檔案管理的「安裝未知應用程式」可能開著
-- 能自動做的測試 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器
-- 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
-- 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
-- 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
-- `device_test` 的 `--dart-define`：`FORCE_X264`、`GALLERY_ONLY`、`P6_ONLY`（都是 `=true`；不加就跑匯出的自動測試）
 
 ## 待做
 - [ ] 背景匯出／背景存相簿（要前景服務 + 通知）：新需求，排進 roadmap 前要先討論；目前要開著 app

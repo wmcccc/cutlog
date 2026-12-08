@@ -19,9 +19,20 @@ cd /mnt/c/Users/ninaw/platform-tools
 ./adb.exe -P 5038 shell monkey -p com.cutlog.app -c android.intent.category.LAUNCHER 1
 ./adb.exe -P 5038 logcat -d -s flutter
 ```
+- 手機測試版（`device_test`）的 `--dart-define`：`FORCE_X264`、`GALLERY_ONLY`、`P6_ONLY`（都是 `=true`；不加就跑匯出的自動測試）。
+
+## 注意事項
+- 能自動做的測試 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器。
+- 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件。
+- 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝。
+- 解除安裝後重裝，`adb install` 可能被 MIUI 自動取消 → 先 `adb push` 把 apk 放到手機，再在手機上手動安裝。
+- 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束。
+- 讀日誌反覆用 `logcat -d -s flutter` 查：不要 `logcat | tr` 邊收邊過濾（文字會被囤住、晚很久才出來），只看 app 的日誌（不然會比對到 adb 指令自己的日誌）；時機類測試用手機時間戳確認。
+- shell 用 `until` 迴圈等條件時，`done` 之後明確 `return 0`（不然回傳的是迴圈內最後一個指令的結果）。
+- 查存相簿的半成品：等幾分鐘再下結論，查的時候加 `?includePending=1`，隱藏的半成品才看得到。
 
 ## 測試影片
-- app 要讀的測試影片放手機 `/sdcard/Movies/`，**不能放 `Android/data/<app>/`**（Permission denied，見 `ai-incidents.md`）；`AndroidManifest.xml` 要有 `READ_MEDIA_VIDEO`。
+- app 要讀的測試影片放相簿資料夾（位置見下表），**不能放 `Android/data/<app>/`**（Permission denied，見 `ai-incidents.md`）；`AndroidManifest.xml` 要有 `READ_MEDIA_VIDEO`。
 
 | 名稱 | 位置 | 規格 |
 |---|---|---|

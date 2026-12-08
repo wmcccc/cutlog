@@ -31,6 +31,7 @@
 ## git
 - 每個步驟（或實驗／小項），AI 先從 `master` 開分支 `類型/NN-簡短英文`（例：`feat/01-skeleton`）。工作區不乾淨就先停下來問。
 - AI 不 `git add`、不 commit、不 merge、不 push；只給 conventional commit 訊息（例：`feat: 加入錄影頁面`），並列出改了哪些檔案。
+- 刪檔用 `rm`，不用 `git rm`（會把刪除放進暫存區）；不小心放進去就 `git reset -q -- <檔案>` 退回。
 - 使用者自己看差異、commit、merge。
 
 ## 每個 .md 的唯一工作
