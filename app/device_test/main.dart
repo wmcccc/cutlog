@@ -4,10 +4,7 @@
 // 只測 P6（存到一半被關掉）：再加 --dart-define=P6_ONLY=true
 // 只測速度和切到背景（P15、P16）：再加 --dart-define=SPEED_ONLY=true
 // 只測空間不足（P14，要先把手機塞到只剩約 100MB）：--dart-define=SPACE_ONLY=true
-// 相簿做法：預設方法 1（gal）；方法 2 再加 --dart-define=GALLERY_METHOD=mediastore
-// 方法 3（FFmpeg 直接寫進 Movies/）：--dart-define=METHOD3_ONLY=true，
-// 再用 --dart-define=M3_PHASE=main／kill／foreign／reinstall／manual 選階段（預設 main）。
-// 編號 ①～㉝ 見 specs/01-skeleton.md 的 R1。CHECK 開頭的行：這時用 adb 查 MediaStore。
+// 存相簿一律用原生 MediaStore（存到 Movies/cutlog）。
 // 結果印在 logcat，每行開頭是 CUTLOG_TEST。
 // ignore_for_file: avoid_print
 
@@ -35,12 +32,6 @@ const galleryOnly = bool.fromEnvironment('GALLERY_ONLY');
 const p6Only = bool.fromEnvironment('P6_ONLY');
 const speedOnly = bool.fromEnvironment('SPEED_ONLY');
 const spaceOnly = bool.fromEnvironment('SPACE_ONLY');
-const method3Only = bool.fromEnvironment('METHOD3_ONLY');
-const m3Phase = String.fromEnvironment('M3_PHASE', defaultValue: 'main');
-const galleryMethod = String.fromEnvironment(
-  'GALLERY_METHOD',
-  defaultValue: 'gal',
-);
 
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
@@ -95,10 +86,6 @@ Future<void> _runAll() async {
   try {
     final base = await _environment();
     if (base == null) return;
-    if (method3Only) {
-      await _method3(base);
-      return;
-    }
     if (galleryOnly || p6Only || speedOnly || spaceOnly) {
       await _gallery(base);
       return;
@@ -743,10 +730,7 @@ Future<void> _killWindow(String base, Map<String, Source> sources) async {
 // ---------------------------------------------------------------------------
 // P1～P19. 存進相簿（P7～P10 由使用者打開相簿 app 看，P11 用 adb 查）
 
-const useMediaStore = galleryMethod == 'mediastore';
-
-/// gal 存到 Pictures/，自己寫的做法存到 Movies/。
-const galleryDir = '$_root/${useMediaStore ? 'Movies' : 'Pictures'}/cutlog';
+const galleryDir = '$_root/Movies/cutlog';
 
 /// P13 用：先用 adb 在 Movies/ 放一個同名「檔案」，讓資料夾建不出來。
 const blockedAlbum = 'cutlogblock';
@@ -762,14 +746,10 @@ Map<String, int> _galleryFiles() {
 }
 
 Future<void> _gallery(String base) async {
-  if (galleryMethod != 'gal' && galleryMethod != 'mediastore') {
-    fail('相簿做法', '不認得的 GALLERY_METHOD：$galleryMethod');
-    return;
-  }
-  log('INFO 相簿做法 $galleryMethod，資料夾 $galleryDir');
+  log('INFO 相簿資料夾 $galleryDir');
   log('INFO 開始前資料夾存在=${Directory(galleryDir).existsSync()}（P12）');
   final exportDir = '$base/cutlog';
-  final writer = useMediaStore ? MediaStoreGalleryWriter() : GalGalleryWriter();
+  final writer = MediaStoreGalleryWriter();
   final saver = GallerySaver(writer, exportDirectory: exportDir);
 
   // 上次在 P6 被強制關掉：這次啟動只回報和清理
@@ -780,16 +760,14 @@ Future<void> _gallery(String base) async {
   }
 
   // 模擬正式 app 的啟動清理
-  if (writer is MediaStoreGalleryWriter) {
-    final before = _galleryFiles();
-    final removed = await writer.removeLeftovers();
-    final after = _galleryFiles();
-    note(
-      '啟動清理',
-      '清掉 $removed 個\n清理前少掉的檔案：'
-          '${before.keys.where((k) => !after.containsKey(k)).toList()}',
-    );
-  }
+  final before = _galleryFiles();
+  final removed = await writer.removeLeftovers();
+  final after = _galleryFiles();
+  note(
+    '啟動清理',
+    '清掉 $removed 個\n清理前少掉的檔案：'
+        '${before.keys.where((k) => !after.containsKey(k)).toList()}',
+  );
 
   if (Directory(exportDir).existsSync()) {
     Directory(exportDir).deleteSync(recursive: true);
@@ -808,7 +786,7 @@ Future<void> _gallery(String base) async {
     await _galleryBasics(base, saver);
     await _sameNameMany(saver);
     await _oddNames(saver);
-    if (writer is MediaStoreGalleryWriter) await _nativeCases(base, writer);
+    await _nativeCases(base, writer);
     return;
   }
 
@@ -1126,7 +1104,7 @@ Future<void> _saveAndCheck(
     if (!await _sameBytes(reference.path, added.single)) {
       problems.add('內容不是逐位元組相同');
     }
-    if (useMediaStore && '$_root/${result.location}' != added.single) {
+    if ('$_root/${result.location}' != added.single) {
       problems.add('回傳的位置不對：${result.location}');
     }
     if (copy.videoSeconds != info.videoSeconds ||
@@ -1162,555 +1140,4 @@ Future<bool> _sameBytes(String a, String b) async {
     await first.close();
     await second.close();
   }
-}
-
-// ---------------------------------------------------------------------------
-// 方法 3：FFmpeg 直接輸出到 Movies/（①～㉝）
-
-const m3Base = '$_root/Movies/cutlog-m3';
-const m3Dir = '$m3Base/cutlog';
-
-/// 先用 adb 放進 m3Dir 的「別人的檔案」，內容都是 [foreignContent]。
-const foreignFinal = 'foreign_final.mp4';
-const foreignRename = 'foreign_rename.mp4';
-const foreignTmp = 'foreign_tmp.cutlog-tmp.mp4';
-const foreignContent = 'precious';
-
-const killExportName = 'm3_kill.mp4';
-const reinstallTmp = 'm3_reinstall.cutlog-tmp.mp4';
-
-/// m3Dir 裡目前的檔案：檔名 → 大小。讀不了就記下完整錯誤。
-Map<String, int> _m3Files() {
-  try {
-    final dir = Directory(m3Dir);
-    if (!dir.existsSync()) return {};
-    return {
-      for (final f in dir.listSync().whereType<File>())
-        f.path.split('/').last: f.lengthSync(),
-    };
-  } on FileSystemException catch (e) {
-    log('INFO 讀不了 $m3Dir：$e');
-    return {};
-  }
-}
-
-/// 停一下，讓電腦端用 adb 查 MediaStore。
-Future<void> _check(String label, {int seconds = 5}) async {
-  log('CHECK $label\n資料夾裡：${_m3Files()}');
-  await Future<void>.delayed(Duration(seconds: seconds));
-}
-
-/// 這次多出來的檔案。
-List<String> _addedSince(Map<String, int> before) =>
-    _m3Files().keys.where((k) => !before.containsKey(k)).toList();
-
-Future<Source> _loadSource(String path) async {
-  final info = await readVideoInfo(runner, path);
-  final raw = jsonDecode(
-    (await runner.runFfprobe(_probeArgs(path))).output,
-  ) as Map<String, Object?>;
-  return Source(path, info, raw);
-}
-
-/// 原片複製一份到 app 暫存資料夾：關掉影片權限後（㉙）還有原片可以匯出。
-Future<String> _cachedSource(String base) async {
-  final cached = File('$base/m3_source.mp4');
-  try {
-    File(landscape).copySync(cached.path);
-    log('INFO 原片已複製到 ${cached.path}');
-  } on FileSystemException catch (e) {
-    if (!cached.existsSync()) rethrow;
-    log('INFO 讀不到原片，改用之前複製的那份：$e');
-  }
-  return cached.path;
-}
-
-Future<void> _method3(String base) async {
-  log('INFO 方法 3，階段 $m3Phase，資料夾 $m3Dir');
-  const phases = ['main', 'kill', 'foreign', 'reinstall', 'manual'];
-  if (!phases.contains(m3Phase)) {
-    fail('方法 3', '不認得的 M3_PHASE：$m3Phase');
-    return;
-  }
-  if (!await _m3Prepare()) return;
-  switch (m3Phase) {
-    case 'main':
-      await _m3Main(base);
-    case 'kill':
-      await _m3Kill();
-    case 'foreign':
-      await _m3Foreign(base);
-    case 'reinstall':
-      await _m3Reinstall(base);
-    case 'manual':
-      await _m3Manual();
-  }
-}
-
-// ㉗ 建資料夾、① 寫不寫得進去
-Future<bool> _m3Prepare() async {
-  final existed = Directory(m3Base).existsSync();
-  try {
-    Directory(m3Base).createSync();
-    final probe = File('$m3Base/m3_probe.mp4')..writeAsStringSync('ok');
-    probe.deleteSync();
-    pass('㉗① Movies/ 底下建資料夾、寫檔、刪檔', '開始前資料夾存在=$existed');
-    return true;
-  } on FileSystemException catch (e) {
-    fail('㉗① Movies/ 底下建資料夾、寫檔、刪檔', '開始前資料夾存在=$existed\n$e');
-    return false;
-  }
-}
-
-/// 匯出一支到 m3Dir；失敗就記完整錯誤並回傳 null。
-Future<ExportResult?> _m3Export(
-  String label,
-  Clip clip,
-  String name, {
-  MediaRunner? using,
-}) async {
-  try {
-    return await Exporter(using ?? runner)
-        .export(clip, baseDirectory: m3Base, fileName: name);
-  } catch (e) {
-    fail(label, '$e');
-    return null;
-  }
-}
-
-/// 預期匯出被拒絕（要有完整錯誤訊息、不能多出檔案）。
-Future<void> _m3ExpectRefused(
-  String label,
-  Clip clip,
-  String name, {
-  MediaRunner? using,
-}) async {
-  final before = _m3Files();
-  try {
-    await Exporter(using ?? runner)
-        .export(clip, baseDirectory: m3Base, fileName: name);
-    fail(label, '沒有被拒絕，匯出成功了。多了：${_addedSince(before)}');
-  } catch (e) {
-    final added = _addedSince(before);
-    if (added.isEmpty) {
-      pass(label, '$e');
-    } else {
-      fail(label, '被拒絕但多了檔案：$added\n$e');
-    }
-  }
-}
-
-/// 不知道正確結果的檔名：記下成功或失敗、資料夾實際多了什麼。
-Future<void> _m3TryName(String label, Clip clip, String name) async {
-  final before = _m3Files();
-  String outcome;
-  try {
-    final result = await Exporter(runner)
-        .export(clip, baseDirectory: m3Base, fileName: name);
-    final info = await readVideoInfo(runner, result.outputPath);
-    outcome = '成功（${result.encoderUsed}）\n${_describeInfo(info)}';
-  } catch (e) {
-    outcome = '失敗：$e';
-  }
-  final added = _addedSince(before);
-  note(label, '要的檔名：$name\n實際多了：$added\n$outcome');
-  if (added.any((n) => n.endsWith(tempSuffix))) {
-    fail('$label：不能留下暫存檔', '$added');
-  }
-  await _check(label);
-}
-
-/// 把 -t 改成 1 秒：FFmpeg 會成功，但長度驗證不過（㉒）。
-class WrongLengthRunner implements MediaRunner {
-  WrongLengthRunner(this.inner);
-
-  final MediaRunner inner;
-
-  @override
-  FfmpegJob startFfmpeg(List<String> arguments) {
-    final args = List<String>.of(arguments);
-    args[args.indexOf('-t') + 1] = '1.000000';
-    return inner.startFfmpeg(args);
-  }
-
-  @override
-  Future<MediaResult> runFfprobe(List<String> arguments) =>
-      inner.runFfprobe(arguments);
-}
-
-Future<void> _m3Main(String base) async {
-  final run = DateTime.now().millisecondsSinceEpoch;
-  final wide = await _loadSource(landscape);
-  final tall = await _loadSource(portrait);
-  final long = await _loadSource(longVideo);
-  const short = Clip(file: landscape, start: 60, end: 360);
-  final whole = Clip(file: longVideo, start: 0, end: 60 * 120);
-
-  // ①②④⑧⑱⑲⑳ 橫拍、直拍
-  for (final (label, source) in [('橫拍', wide), ('直拍', tall)]) {
-    final clip = Clip(file: source.path, start: 60, end: 360);
-    final result = await _m3Export('①⑧ $label', clip, 'm3_${run}_$label.mp4');
-    if (result == null) continue;
-    await _checkOutput(
-      '①⑧ 方法 3 $label',
-      source,
-      clip,
-      result,
-      brokenHardware: false,
-    );
-    await _check('②④⑱⑲⑳ $label 寫完馬上', seconds: 10);
-    await _check('②⑱ $label 寫完 10 秒', seconds: 50);
-    await _check('②⑱ $label 寫完 1 分鐘');
-  }
-
-  // ③⑥㉒ 寫的過程中查相簿，再取消。用 x264，寫得比較久
-  final cancelName = 'm3_${run}_cancel.mp4';
-  final exporter = Exporter(BrokenHardwareRunner(runner));
-  final future = exporter.export(
-    whole,
-    baseDirectory: m3Base,
-    fileName: cancelName,
-  );
-  // 先掛上，避免匯出提早失敗時變成沒人接的錯誤
-  future.ignore();
-  await Future<void>.delayed(const Duration(seconds: 6));
-  await _check('③ 寫到一半（暫存檔 a）');
-  await _check('③ 寫到一半（暫存檔 b）');
-  final watch = Stopwatch()..start();
-  await exporter.cancel();
-  await _expectCancelled('⑥ 取消後暫存檔清掉', future, m3Base, cancelName, watch);
-  await _check('㉒㉓ 取消後相簿紀錄');
-
-  // ㉑ 硬體失敗改 x264
-  final fallback = await _m3Export(
-    '㉑ 硬體失敗改 x264',
-    short,
-    'm3_${run}_fallback.mp4',
-    using: BrokenHardwareRunner(runner),
-  );
-  if (fallback != null) {
-    await _checkOutput(
-      '㉑ 硬體失敗改 x264',
-      wide,
-      short,
-      fallback,
-      brokenHardware: true,
-    );
-    await _check('㉑ 改用 x264 後只有一筆好的紀錄');
-  }
-
-  // ㉒ 驗證失敗
-  await _m3ExpectRefused(
-    '㉒ 驗證失敗不留檔',
-    short,
-    'm3_${run}_wrong.mp4',
-    using: WrongLengthRunner(runner),
-  );
-  await _check('㉒ 驗證失敗後相簿紀錄');
-
-  // ⑦ 同名要拒絕、原檔內容不變
-  final sameName = 'm3_${run}_same.mp4';
-  final first = await _m3Export('⑦ 第 1 次', short, sameName);
-  if (first != null) {
-    final copy = File('$base/m3_same_copy.bin');
-    File(first.outputPath).copySync(copy.path);
-    await _m3ExpectRefused(
-      '⑦ 同名第 2 次被拒絕',
-      const Clip(file: portrait, start: 0, end: 60),
-      sameName,
-    );
-    final ffmpeg = await runner
-        .startFfmpeg(
-          buildExportArguments(
-            short,
-            videoLength: wide.info.lengthInFrames,
-            bitrate: wide.info.bitrate,
-            outputPath: first.outputPath,
-          ),
-        )
-        .result;
-    final unchanged = await _sameBytes(copy.path, first.outputPath);
-    if (!ffmpeg.success && unchanged) {
-      pass('⑦ FFmpeg -n 也拒絕，原檔逐位元組不變');
-    } else {
-      fail(
-        '⑦ FFmpeg -n 也拒絕，原檔逐位元組不變',
-        'success=${ffmpeg.success}，不變=$unchanged\n${_tail(ffmpeg.output)}',
-      );
-    }
-
-    // ⑪ 只差大小寫
-    final before = _m3Files();
-    String outcome;
-    try {
-      await Exporter(runner).export(
-        const Clip(file: portrait, start: 0, end: 60),
-        baseDirectory: m3Base,
-        fileName: sameName.toUpperCase().replaceAll('.MP4', '.mp4'),
-      );
-      outcome = '匯出成功';
-    } catch (e) {
-      outcome = '被拒絕：$e';
-    }
-    final detail = '$outcome\n多了：${_addedSince(before)}';
-    if (File(first.outputPath).existsSync() &&
-        await _sameBytes(copy.path, first.outputPath)) {
-      pass('⑪ 只差大小寫：原檔沒被蓋掉', detail);
-    } else {
-      fail('⑪ 只差大小寫：原檔沒被蓋掉', detail);
-    }
-    await _check('⑪ 只差大小寫');
-    copy.deleteSync();
-  }
-
-  // ⑭～⑰ 怪檔名
-  const tiny = Clip(file: landscape, start: 0, end: 60);
-  final names = {
-    // 83 個中文字 + .mp4 = 253 位元組；暫存檔名是 265，超過 255
-    '⑭ 暫存檔名超過 255 位元組': '${'長' * 83}.mp4',
-    '⑮ 特殊符號': 'm3_${run}_a:b?c*d"e.mp4',
-    '⑮ 其他符號 < > |': 'm3_${run}_a<b>c|d.mp4',
-    '⑮ 中文和空白': 'm3_$run 中文 檔名.mp4',
-    '⑮ emoji': 'm3_${run}_🎬.mp4',
-    '⑯ 點開頭': '.m3_$run.mp4',
-    '⑰ 大寫副檔名': 'm3_${run}_upper.MP4',
-  };
-  for (final MapEntry(key: label, value: name) in names.entries) {
-    await _m3TryName(label, tiny, name);
-  }
-
-  // ㉛ 同名的舊暫存檔會被清掉，能正常匯出
-  final staleName = 'm3_${run}_stale.mp4';
-  try {
-    final stale = File(Exporter.tempPathFor('$m3Dir/$staleName'))
-      ..writeAsStringSync('half');
-    final result = await _m3Export('㉛ 有舊暫存檔', tiny, staleName);
-    if (result != null) {
-      if (stale.existsSync()) {
-        fail('㉛ 有舊暫存檔', '匯出成功但舊暫存檔還在');
-      } else {
-        pass('㉛ 有舊暫存檔：清掉後正常匯出');
-      }
-    }
-  } on FileSystemException catch (e) {
-    fail('㉛ 有舊暫存檔', '$e');
-  }
-
-  // ㉚ 連續 10 次
-  final before = _m3Files();
-  final times = <int>[];
-  for (var i = 1; i <= 10; i++) {
-    final watch = Stopwatch()..start();
-    final result = await _m3Export('㉚ 第 $i 次', tiny, 'm3_${run}_rep_$i.mp4');
-    if (result == null) break;
-    times.add(watch.elapsedMilliseconds);
-  }
-  final added = _addedSince(before);
-  if (added.length == 10 && !added.any((n) => n.endsWith(tempSuffix))) {
-    pass('㉚ 連續匯出 10 次', '每次 ms：$times');
-  } else {
-    fail('㉚ 連續匯出 10 次', '多了 $added');
-  }
-  await _check('㉚ 連續 10 次後相簿紀錄');
-
-  // ㉖ 匯出中按 Home
-  log('HOME_NOW（現在按 Home，約 5 秒後切回來）');
-  final homeResult = await _m3Export('㉖ 匯出中切到背景', whole, 'm3_${run}_home.mp4');
-  if (homeResult != null) {
-    await _checkOutput(
-      '㉖ 匯出中切到背景',
-      long,
-      whole,
-      homeResult,
-      brokenHardware: false,
-    );
-  }
-
-  // ⑨ 速度：直接寫 Movies/ 對照「寫 app 暫存 + 複製進相簿」（方法 2）
-  final writer = MediaStoreGalleryWriter();
-  for (var i = 1; i <= 3; i++) {
-    final direct = Stopwatch()..start();
-    final a = await _m3Export('⑨ 直接寫', whole, 'm3_${run}_speed_$i.mp4');
-    direct.stop();
-    if (a == null) break;
-    try {
-      final indirect = Stopwatch()..start();
-      final b = await Exporter(
-        runner,
-      ).export(whole, baseDirectory: base, fileName: 'm3_${run}_speed_$i.mp4');
-      final exportMs = indirect.elapsedMilliseconds;
-      await writer.putVideo(b.outputPath, album: 'cutlog-m3-speed');
-      indirect.stop();
-      note(
-        '⑨ 速度第 $i 次',
-        '方法 3：${direct.elapsedMilliseconds} ms\n'
-            '方法 2：${indirect.elapsedMilliseconds} ms'
-            '（匯出 $exportMs ms），檔案 ${File(b.outputPath).lengthSync()} 位元組',
-      );
-      File(b.outputPath).deleteSync();
-    } catch (e) {
-      fail('⑨ 方法 2 對照組第 $i 次', '$e');
-      break;
-    }
-  }
-
-  // ⑩ 留一個暫存檔給重裝後的階段用
-  try {
-    File('$m3Dir/$reinstallTmp').writeAsStringSync('half');
-  } on FileSystemException catch (e) {
-    fail('⑩ 準備重裝用的暫存檔', '$e');
-  }
-  await _check('⑳㉓ 全部跑完（可以打開相簿 app 看）');
-}
-
-// ⑤㉘ 匯出到一半被強制關掉
-Future<void> _m3Kill() async {
-  final tmp = File(Exporter.tempPathFor('$m3Dir/$killExportName'));
-  const whole = Clip(file: longVideo, start: 0, end: 60 * 120);
-
-  if (!tmp.existsSync()) {
-    final old = File('$m3Dir/$killExportName');
-    if (old.existsSync()) old.deleteSync();
-    log('KILL_WINDOW_START（約 8 秒後用 adb 強制關掉 app）');
-    await _m3Export(
-      '⑤ 時間窗的匯出',
-      whole,
-      killExportName,
-      using: BrokenHardwareRunner(runner),
-    );
-    log('INFO 沒有被關掉（⑤ 這次沒驗到）');
-    return;
-  }
-
-  note('⑤ 強制關掉後留下的東西', '暫存檔大小 ${tmp.lengthSync()}\n${_m3Files()}');
-  await _check('⑤ 被關掉後、清理前的相簿紀錄', seconds: 15);
-  final report = await Exporter.deleteLeftoverTempFiles(Directory(m3Dir));
-  final detail = '刪掉：${report.deleted}\n失敗：${report.failures}';
-  if (!tmp.existsSync() && report.failures.isEmpty) {
-    pass('㉘ 開 app 清殘留', detail);
-  } else {
-    fail('㉘ 開 app 清殘留', detail);
-  }
-  await _check('㉘ 清理後的相簿紀錄');
-}
-
-// ⑫⑬㉙ 別人的檔案。權限允許、不允許各跑一次；每次都要重新用 adb 放檔
-Future<void> _m3Foreign(String base) async {
-  final source = await _cachedSource(base);
-  final clip = Clip(file: source, start: 0, end: 60);
-
-  String describe(String name) {
-    final path = '$m3Dir/$name';
-    String content;
-    try {
-      content = File(path).readAsStringSync();
-    } on FileSystemException catch (e) {
-      content = '讀不到：$e';
-    } on FormatException catch (e) {
-      content = '不是文字（被蓋掉了？）：${e.message}';
-    }
-    return '$name：type=${FileSystemEntity.typeSync(path)}，內容=$content';
-  }
-
-  note(
-    '⑫㉙ app 看不看得到別人的檔',
-    '列表：${_m3Files()}\n${describe(foreignFinal)}\n'
-        '${describe(foreignRename)}\n${describe(foreignTmp)}\n'
-        '（看不到的話，先確認 adb 有放這三個檔）',
-  );
-
-  // ⑫ 匯出成同名
-  try {
-    await Exporter(runner)
-        .export(clip, baseDirectory: m3Base, fileName: foreignFinal);
-    fail('⑫ 同名是別人的檔：要被拒絕', '匯出成功了\n${describe(foreignFinal)}');
-  } catch (e) {
-    note('⑫ 同名是別人的檔：被拒絕', '$e\n${describe(foreignFinal)}');
-  }
-
-  // ⑫ 改名蓋到別人的檔（Exporter 最後一步的風險）
-  final mine = File('$m3Dir/m3_mine_rename.mp4');
-  try {
-    mine.writeAsStringSync('mine');
-    await mine.rename('$m3Dir/$foreignRename');
-    note('⑫ 改名到別人的檔名', '改名成功（危險）\n${describe(foreignRename)}');
-  } on FileSystemException catch (e) {
-    note('⑫ 改名到別人的檔名', '改名失敗：$e\n${describe(foreignRename)}');
-    if (mine.existsSync()) mine.deleteSync();
-  }
-
-  // ⑬ 暫存檔位置是別人的檔
-  try {
-    await Exporter(runner).export(
-      clip,
-      baseDirectory: m3Base,
-      fileName: foreignTmp.replaceAll(tempSuffix, '.mp4'),
-    );
-    note('⑬ 暫存檔是別人的', '匯出成功了\n${describe(foreignTmp)}');
-  } catch (e) {
-    note('⑬ 暫存檔是別人的', '失敗：$e\n${describe(foreignTmp)}');
-  }
-
-  final report = await Exporter.deleteLeftoverTempFiles(Directory(m3Dir));
-  note('⑬ 清殘留碰到別人的暫存檔', '刪掉：${report.deleted}\n失敗：${report.failures}');
-  await _check('⑫⑬ 用 adb 確認三個檔的內容', seconds: 15);
-}
-
-// ⑩ 解除安裝再裝回來之後
-Future<void> _m3Reinstall(String base) async {
-  final files = _m3Files();
-  note('⑩ 重裝後看得到的檔案', '$files');
-  final video = files.keys
-      .where((n) => n.startsWith('m3_') && n.endsWith('_橫拍.mp4'))
-      .firstOrNull;
-  if (video != null) {
-    try {
-      final source = await _cachedSource(base);
-      await Exporter(runner).export(
-        Clip(file: source, start: 0, end: 60),
-        baseDirectory: m3Base,
-        fileName: video,
-      );
-      fail('⑩ 重裝後同名要拒絕', '匯出成功了：$video');
-    } catch (e) {
-      note('⑩ 重裝後匯出同名', '$e');
-    }
-    try {
-      File('$m3Dir/$video').deleteSync();
-      note('⑩ 重裝後刪舊影片', '刪成功：$video');
-    } on FileSystemException catch (e) {
-      note('⑩ 重裝後刪舊影片', '刪失敗：$video\n$e');
-    }
-  } else {
-    note('⑩ 重裝後找不到舊影片', '看不到任何 m3_*_橫拍.mp4（或沒先跑 main 階段）');
-  }
-  final report = await Exporter.deleteLeftoverTempFiles(Directory(m3Dir));
-  note('⑩ 重裝後清舊暫存檔', '刪掉：${report.deleted}\n失敗：${report.failures}');
-  await _check('⑩ 重裝後', seconds: 15);
-}
-
-// ㉔㉕ 要人看：相簿 app 開著那個資料夾時匯出、取消
-Future<void> _m3Manual() async {
-  final run = DateTime.now().millisecondsSinceEpoch;
-  const whole = Clip(file: longVideo, start: 0, end: 60 * 120);
-  log('GALLERY_NOW（30 秒內打開相簿 app，停在 cutlog-m3 的資料夾）');
-  status.value = '30 秒內打開相簿 app，停在 cutlog 資料夾';
-  await Future<void>.delayed(const Duration(seconds: 30));
-  for (var i = 1; i <= 3; i++) {
-    final result = await _m3Export(
-      '㉔ 相簿開著時匯出第 $i 次',
-      whole,
-      'm3_${run}_gallery_$i.mp4',
-    );
-    if (result != null) pass('㉔ 相簿開著時匯出第 $i 次', result.outputPath);
-  }
-  final name = 'm3_${run}_gallery_cancel.mp4';
-  final exporter = Exporter(BrokenHardwareRunner(runner));
-  final future = exporter.export(whole, baseDirectory: m3Base, fileName: name);
-  future.ignore();
-  await Future<void>.delayed(const Duration(seconds: 20));
-  final watch = Stopwatch()..start();
-  await exporter.cancel();
-  await _expectCancelled('㉔ 相簿開著時取消', future, m3Base, name, watch);
-  await _check('㉓㉔㉕ 看相簿、最近刪除、雲端備份', seconds: 30);
 }

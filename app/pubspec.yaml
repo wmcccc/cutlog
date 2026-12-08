@@ -12,7 +12,6 @@ dependencies:
   ffmpeg_kit_flutter_new_min_gpl: ^3.0.0
   flutter:
     sdk: flutter
-  gal: ^3.0.1
 
 dev_dependencies:
   flutter_test:

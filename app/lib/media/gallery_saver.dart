@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:gal/gal.dart';
 
 import 'exporter.dart' show tempSuffix;
 
@@ -11,16 +10,7 @@ abstract class GalleryWriter {
   Future<String?> putVideo(String path, {required String album});
 }
 
-/// 正式用的相簿：交給套件 gal。
-class GalGalleryWriter implements GalleryWriter {
-  @override
-  Future<String?> putVideo(String path, {required String album}) async {
-    await Gal.putVideo(path, album: album);
-    return null; // gal 不會告訴我們存到哪
-  }
-}
-
-/// 自己寫的做法：交給 Android 原生程式用 MediaStore 存。
+/// 正式用的相簿：交給 Android 原生程式用 MediaStore 存。
 class MediaStoreGalleryWriter implements GalleryWriter {
   static const _channel = MethodChannel('cutlog/media_store');
 
@@ -213,12 +203,6 @@ class GallerySaver {
       return await writer.putVideo(path, album: album);
     } on _MediaStoreFailure catch (e) {
       throw _failure(path, e.detail, leftoverPossible: e.leftoverPossible);
-    } on GalException catch (e) {
-      throw _failure(
-        path,
-        '${_describeType(e.type)}\n$e\n'
-        '系統的錯誤追蹤：\n${e.platformException.details}',
-      );
     } catch (e, stackTrace) {
       throw _failure(path, '$e\n$stackTrace');
     }
@@ -233,13 +217,6 @@ class GallerySaver {
     '${leftoverPossible ? '相簿裡可能留下不完整的檔案。' : '相簿裡沒有留下檔案。'}'
     '\n\n$detail',
   );
-
-  static String _describeType(GalExceptionType type) => switch (type) {
-    GalExceptionType.permissionDenied => '沒有權限存取相簿',
-    GalExceptionType.notEnoughSpace => '手機空間不足',
-    GalExceptionType.notSupportedFormat => '影片格式不支援',
-    GalExceptionType.unexpected => '未預期的錯誤',
-  };
 
   /// 刪不掉回傳完整原因，成功回傳 null。
   Future<String?> _delete(String path) async {

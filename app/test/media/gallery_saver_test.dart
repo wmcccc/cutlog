@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:app/media/gallery_saver.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gal/gal.dart';
 
 /// 假的相簿：記錄每次呼叫；[onPut] 可以模擬成功、失敗、卡住。
 class FakeGalleryWriter implements GalleryWriter {
@@ -82,16 +81,6 @@ Future<GallerySaveException> expectSaveError(
   }
   fail('應該要失敗');
 }
-
-GalException galError(GalExceptionType type) => GalException(
-  type: type,
-  platformException: PlatformException(
-    code: type.code,
-    message: 'native message ${type.code}',
-    details: 'at studio.midoridesign.gal.GalPlugin.writeData(GalPlugin.java:1)',
-  ),
-  stackTrace: StackTrace.current,
-);
 
 void main() {
   tearDown(() {
@@ -315,32 +304,7 @@ void main() {
   });
 
   group('D. 存失敗：app 那份還在、大小不變，錯誤完整', () {
-    const typeWords = {
-      GalExceptionType.permissionDenied: '沒有權限',
-      GalExceptionType.notEnoughSpace: '空間不足',
-      GalExceptionType.notSupportedFormat: '格式不支援',
-      GalExceptionType.unexpected: '未預期',
-    };
-
-    for (final entry in typeWords.entries) {
-      test('21～24, 26, 27. ${entry.key.name}：說明、代碼、原文、追蹤、保留路徑、提醒壞檔', () async {
-        final h = Harness(onPut: (_, _) async => throw galError(entry.key));
-        final path = h.exported('a.mp4');
-        final size = File(path).lengthSync();
-        await expectSaveError(h.saver.save(path), [
-          entry.value,
-          entry.key.code,
-          'native message ${entry.key.code}',
-          'GalPlugin.java:1',
-          path,
-          '不完整',
-        ]);
-        expect(File(path).existsSync(), isTrue);
-        expect(File(path).lengthSync(), size);
-      });
-    }
-
-    test('25. gal 沒分類到的例外：一樣接住，原文保留，檔案還在', () async {
+    test('25. 相簿丟出沒預料到的例外：一樣接住，原文保留，檔案還在', () async {
       for (final error in [
         Exception('weird boom'),
         PlatformException(code: 'ODD', message: 'odd message'),
@@ -376,11 +340,11 @@ void main() {
       final h = Harness(
         onPut: (_, _) async {
           attempts++;
-          if (attempts == 1) throw galError(GalExceptionType.unexpected);
+          if (attempts == 1) throw Exception('第一次失敗');
         },
       );
       final path = h.exported('a.mp4');
-      await expectSaveError(h.saver.save(path), ['未預期']);
+      await expectSaveError(h.saver.save(path), ['第一次失敗']);
       final result = await h.saver.save(path);
       expect(result.deleteFailure, isNull);
       expect(h.writer.calls, hasLength(2));
