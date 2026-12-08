@@ -6,8 +6,9 @@
 第 1 步骨架（`specs/01-skeleton.md`）：9 條驗收全部通過（2026-12-09），剩**整理**。
 
 整理進度（2026-12-09）：
-- 已刪（使用者同意）：R4 方法 2、R2 方法 1、R3 方法 2、R3 方法 3（含原生 `ContentVideos.kt`）、`device_test/stores.dart`。打包參數 `APP_DIR`、`THUMB_STORE`、`VIDEO_KEEP`、`STORE_ONLY`、`THUMBS_2B` 都沒了。電腦 693 個測試通過；正式版已裝機，還沒在畫面上確認（手機鎖著）
-- 還沒做：手機畫面確認；`device_test` 其他實驗開關（`GALLERY_ONLY`、`P6_ONLY`、`SPEED_ONLY`、`SPACE_ONLY`、`PAUSE_ONLY`）要不要刪；`READ_MEDIA_VIDEO` 權限正式 app 需不需要（要查文件）；`spike/` 要不要刪；`ai-incidents.md` 升級規則；手機上的測試匯出
+- 已刪（使用者同意）：R4 方法 2、R2 方法 1、R3 方法 2、R3 方法 3（含原生 `ContentVideos.kt`）、`device_test/stores.dart`。打包參數 `APP_DIR`、`THUMB_STORE`、`VIDEO_KEEP`、`STORE_ONLY`、`THUMBS_2B` 都沒了。電腦 693 個測試通過；正式版裝機後，重開、拖動、播放（有出聲）正常，剪點還在
+- 已刪（使用者同意）：`device_test` 的 `SPEED_ONLY`、`SPACE_ONLY`、`PAUSE_ONLY`（量完或量不成；留 `GALLERY_ONLY`、`P6_ONLY` 當存相簿的手機檢查）
+- 還沒做：`READ_MEDIA_VIDEO` 權限正式 app 需不需要（要查文件）；`spike/` 要不要刪；`ai-incidents.md` 升級規則；手機上的測試匯出
 
 接下來：使用者看差異、commit，整理完把 `feat/01-skeleton` merge 到 `master`
 
@@ -17,7 +18,7 @@
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
-- `device_test` 的 `--dart-define`：`FORCE_X264`、`PAUSE_ONLY`、`GALLERY_ONLY`、`P6_ONLY`、`SPEED_ONLY`、`SPACE_ONLY`（都是 `=true`）
+- `device_test` 的 `--dart-define`：`FORCE_X264`、`GALLERY_ONLY`、`P6_ONLY`（都是 `=true`；不加就跑匯出的自動測試）
 
 ## 待做
 - [ ] 背景匯出／背景存相簿（要前景服務 + 通知）：新需求，排進 roadmap 前要先討論；目前要開著 app
