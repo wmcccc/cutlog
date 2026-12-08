@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app/logic/clip.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/preview_controller.dart';
@@ -203,7 +205,7 @@ void main() {
       final env = Env();
       await env.ready2to10();
       await env.press();
-      await env.preview.pauseForBackground();
+      await env.preview.pause();
       env.player.calls.clear();
 
       await env.advance(10050);
@@ -255,6 +257,44 @@ void main() {
       await pumpEventQueue();
 
       expect(env.player.calls, isEmpty);
+    });
+  });
+
+  group('暫停（匯出時）碰到還沒做完的跳轉', () {
+    test('按播放正在跳到開頭，這時暫停 → 跳完不播', () async {
+      final env = Env();
+      await env.ready2to10();
+      final gate = env.player.seekGates[2000] = Completer<void>();
+      final playing = env.preview.togglePlay();
+
+      await env.preview.pause();
+      gate.complete();
+      await playing;
+
+      expect(env.player.calls, ['seek 2000']);
+      expect(env.player.isPlaying, isFalse);
+    });
+
+    test('拖動放手後正在跳回開頭，這時暫停 → 不播，縮圖照樣收掉', () async {
+      final env = Env();
+      await env.ready2to10();
+      await env.press();
+      final gate = env.player.seekGates[2000] = Completer<void>();
+      env.player.calls.clear();
+      await env.preview.startScrub();
+      env.preview.scrubTo(ms(12000));
+      final released = env.preview.endScrub();
+      await pumpEventQueue();
+
+      await env.preview.pause();
+      gate.complete();
+      await released;
+
+      expect(env.player.calls, ['pause', 'seek 12000', 'seek 2000']);
+      expect(
+        (env.container.read(previewControllerProvider) as PreviewReady).scrub,
+        isNull,
+      );
     });
   });
 

@@ -68,6 +68,9 @@ class FakeThumbJob {
   final coarse = Completer<ThumbSet>();
   final fine = Completer<ThumbSet>();
   int cancelCalls = 0;
+  int pauseCalls = 0;
+  int resumeCalls = 0;
+  Object? pauseError;
 
   /// 取消後，兩段是否自動以「已取消」結束（false：測試自己控制）。
   bool finishOnCancel = true;
@@ -81,6 +84,11 @@ class FakeThumbJob {
       if (finishOnCancel) finishCancelled();
       if (cancelError case final e?) throw e;
     },
+    pause: () async {
+      pauseCalls++;
+      if (pauseError case final e?) throw e;
+    },
+    resume: () => resumeCalls++,
   );
 
   void finishCancelled() {

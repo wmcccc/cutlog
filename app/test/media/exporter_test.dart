@@ -881,6 +881,103 @@ void main() {
     });
   });
 
+  group('E2. 改用 x264 之後出事：硬體的錯誤不能不見', () {
+    Future<ExportCancelledException> cancelledFrom(
+      Future<ExportResult> future,
+    ) async {
+      try {
+        await future;
+      } on ExportCancelledException catch (e) {
+        return e;
+      }
+      fail('應該要丟 ExportCancelledException');
+    }
+
+    /// 硬體失敗，x264 照 [software] 做。
+    FfmpegScript hardwareThen(FfmpegScript software) => (args, control) async {
+      if (!args.contains('libx264')) {
+        return failedResult(args, output: 'HW boom');
+      }
+      return software(args, control);
+    };
+
+    test('x264 途中取消：取消例外帶著硬體失敗原因', () async {
+      final h = Harness(
+        ffmpeg: hardwareThen((args, control) async {
+          await control.cancelSignal;
+          return cancelledResult(args);
+        }),
+      );
+      final cancelled = cancelledFrom(h.export());
+      await waitUntil(() => h.runner.ffmpegCalls.length == 2);
+      await h.exporter.cancel();
+      expect((await cancelled).hardwareFailure, contains('HW boom'));
+    });
+
+    test('硬體失敗後、x264 開始前取消：一樣帶著', () async {
+      late Harness h;
+      h = Harness(
+        ffmpeg: (args, control) async {
+          await control.cancelSignal;
+          // 取消的同時硬體自己失敗了（不是回報取消）
+          return failedResult(args, output: 'HW boom');
+        },
+      );
+      final cancelled = cancelledFrom(h.export());
+      await waitUntil(() => h.runner.ffmpegCalls.isNotEmpty);
+      await h.exporter.cancel();
+      // 取消要求之後的失敗算取消：沒有「硬體失敗原因」可帶
+      expect((await cancelled).hardwareFailure, isNull);
+    });
+
+    test('硬體途中取消：沒有硬體失敗原因', () async {
+      final h = Harness(
+        ffmpeg: (args, control) async {
+          await control.cancelSignal;
+          return cancelledResult(args);
+        },
+      );
+      final cancelled = cancelledFrom(h.export());
+      await waitUntil(() => h.runner.ffmpegCalls.isNotEmpty);
+      await h.exporter.cancel();
+      expect((await cancelled).hardwareFailure, isNull);
+    });
+
+    test('x264 那輪 FFmpeg 丟例外：訊息兩邊都有', () async {
+      final h = Harness(
+        ffmpeg: hardwareThen((args, control) async => throw StateError('SW 炸')),
+      );
+      await expectExportError(h.export(), ['HW boom', 'SW 炸']);
+    });
+
+    test('x264 做完、改名前正式檔名被佔走：訊息有硬體原因', () async {
+      late Harness h;
+      h = Harness(
+        ffmpeg: hardwareFailsScript,
+        onOutputProbe: (_) => File(h.finalPath).writeAsStringSync('someone'),
+      );
+      await expectExportError(h.export(), ['HW boom', '已存在']);
+      expect(File(h.finalPath).readAsStringSync(), 'someone');
+    });
+
+    test('硬體就成功、改名失敗：訊息沒有多出「硬體編碼」段落', () async {
+      late Harness h;
+      h = Harness(
+        onOutputProbe: (_) => File(h.finalPath).writeAsStringSync('someone'),
+      );
+      await expectLater(
+        h.export(),
+        throwsA(
+          isA<ExportException>().having(
+            (e) => e.message,
+            'message',
+            isNot(contains('【硬體編碼】')),
+          ),
+        ),
+      );
+    });
+  });
+
   group('F. 同時只能一個匯出', () {
     test('52. 第一個還在跑時，第二個直接報錯，不執行 FFmpeg', () async {
       final gate = Completer<void>();

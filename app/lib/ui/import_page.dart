@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'export_controller.dart';
+import 'export_view.dart';
 import 'import_controller.dart';
 import 'preview_view.dart';
 
@@ -13,6 +15,8 @@ class ImportPage extends ConsumerWidget {
     final state = ref.watch(importControllerProvider);
     final loading = state is ImportLoading;
     final notes = ref.watch(startupNotesProvider);
+    // 匯出中不能換影片：FFmpeg 正在讀原片
+    final exporting = ref.watch(exportControllerProvider.select((s) => s.busy));
 
     return Scaffold(
       appBar: AppBar(title: const Text('cutlog')),
@@ -24,7 +28,7 @@ class ImportPage extends ConsumerWidget {
             children: [
               FilledButton(
                 // 讀取中停用，避免連點開兩次相簿
-                onPressed: loading
+                onPressed: loading || exporting
                     ? null
                     : () => ref.read(importControllerProvider.notifier).pick(),
                 child: const Text('從相簿選影片'),
@@ -34,6 +38,8 @@ class ImportPage extends ConsumerWidget {
               _StateView(state),
               const SizedBox(height: 16),
               const PreviewView(),
+              const SizedBox(height: 16),
+              const ExportView(),
             ],
           ),
         ),

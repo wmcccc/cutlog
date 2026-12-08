@@ -325,4 +325,72 @@ void main() {
     await pumpEventQueue();
     expect(starter.jobs, hasLength(1));
   });
+
+  group('匯出時暫停', () {
+    ThumbsController controller(Env env) =>
+        env.container.read(thumbsControllerProvider.notifier);
+
+    test('暫停、繼續交給目前的工作', () async {
+      final env = Env();
+      await env.pick(pathA);
+
+      await controller(env).pause();
+      expect(env.starter.single.pauseCalls, 1);
+      expect(env.starter.single.resumeCalls, 0);
+
+      controller(env).resume();
+      expect(env.starter.single.resumeCalls, 1);
+    });
+
+    test('工作還沒開始就暫停 → 一開始就是暫停的', () async {
+      final env = Env();
+      final gate = env.store.openGate = Completer<void>();
+      await env.pick(pathA);
+      expect(env.starter.jobs, isEmpty);
+
+      await controller(env).pause();
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(env.starter.single.pauseCalls, 1);
+    });
+
+    test('工作開始前就繼續了 → 不暫停', () async {
+      final env = Env();
+      final gate = env.store.openGate = Completer<void>();
+      await env.pick(pathA);
+
+      await controller(env).pause();
+      controller(env).resume();
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(env.starter.single.pauseCalls, 0);
+    });
+
+    test('沒有影片時暫停、繼續：不出錯', () async {
+      final env = Env();
+      await controller(env).pause();
+      controller(env).resume();
+      expect(env.state, isA<ThumbsNone>());
+    });
+
+    test('停不掉 → 完整錯誤放在警告', () async {
+      final env = Env();
+      await env.pick(pathA);
+      env.starter.single.pauseError = const ThumbnailException('停不下 boom');
+
+      await controller(env).pause();
+
+      expect(env.active.warnings.single, contains('停不下 boom'));
+    });
+
+    test('暫停中第一段做好照樣顯示', () async {
+      final env = Env();
+      await env.pick(pathA);
+      await controller(env).pause();
+      await env.coarseDone();
+      expect(env.active.set?.stage, ThumbStage.coarse);
+    });
+  });
 }

@@ -120,6 +120,29 @@ class ThumbsController extends Notifier<ThumbsState> {
 
   late ThumbStore _store;
 
+  /// 匯出中：之後才開始的工作也要是暫停的。
+  bool _paused = false;
+
+  /// 暫停第二段縮圖（匯出時不搶 CPU）；停不掉會顯示在警告。
+  Future<void> pause() async {
+    _paused = true;
+    final job = _work?.job;
+    if (job != null) await _pauseJob(_session, job);
+  }
+
+  void resume() {
+    _paused = false;
+    _work?.job?.resume();
+  }
+
+  Future<void> _pauseJob(int session, ThumbJob job) async {
+    try {
+      await job.pause();
+    } catch (e, stack) {
+      _show(session, warning: _describe(e, stack));
+    }
+  }
+
   @override
   ThumbsState build() {
     _store = ref.watch(thumbStoreProvider);
@@ -224,6 +247,7 @@ class ThumbsController extends Notifier<ThumbsState> {
       return;
     }
     work.job = job;
+    if (_paused) unawaited(_pauseJob(session, job));
     final coarse = _receive(session, job.coarse);
     final fine = _receive(session, job.fine);
     work.settled = Future.wait([coarse, fine]).then((sets) async {

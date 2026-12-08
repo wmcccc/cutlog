@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/frame_time.dart';
+import 'export_controller.dart';
 import 'import_controller.dart';
 import 'preview_controller.dart';
 import 'thumbs_controller.dart';
@@ -25,8 +26,7 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     super.initState();
     // 切到背景就暫停；回來時不自動播（套件預設會自動繼續播）
     _lifecycle = AppLifecycleListener(
-      onHide: () =>
-          ref.read(previewControllerProvider.notifier).pauseForBackground(),
+      onHide: () => ref.read(previewControllerProvider.notifier).pause(),
     );
   }
 
@@ -98,8 +98,10 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     ImportState imported,
   ) {
     final controller = ref.read(trimControllerProvider.notifier);
-    // 拖動中（還沒跳到位）不能設，播放器的位置還是舊的
-    final enabled = state.scrub == null;
+    // 拖動中（還沒跳到位）不能設，播放器的位置還是舊的；匯出中也不能改
+    final enabled =
+        state.scrub == null &&
+        !ref.watch(exportControllerProvider.select((s) => s.busy));
     final position = state.status.position;
     final playerSeconds = _seconds(state.status.duration);
     final error = TextStyle(color: Theme.of(context).colorScheme.error);

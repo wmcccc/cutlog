@@ -75,6 +75,8 @@ class Harness {
 }
 
 void main() {
+  pauseTests();
+
   group('A. FFmpeg 指令', () {
     test('1. 第一段：每 4 秒一個指令，先跳到該秒再讀，只抽 1 張、高 480', () async {
       final h = Harness();
@@ -636,6 +638,233 @@ void main() {
 /// 從第二段的輸出樣式取出資料夾。
 String dirOf(List<String> args) =>
     args.last.substring(0, args.last.lastIndexOf('/'));
+
+/// 第二段的第一次：寫一部分圖，等被停掉；之後照常做完。
+FfmpegScript firstFineWaits({bool succeedAnyway = false}) {
+  var fines = 0;
+  return (args, control) async {
+    if (!isFine(args) || fines++ > 0) return writeOutputs(args);
+    await writeOutputs(args, fineCount: succeedAnyway ? 72 : 10);
+    await control.cancelSignal;
+    return succeedAnyway ? okResult(args) : cancelledResult(args);
+  };
+}
+
+/// 記下 [future] 有沒有結束。
+bool Function() watchDone(Future<Object?> future) {
+  var done = false;
+  future.then((_) => done = true, onError: (_) => done = true);
+  return () => done;
+}
+
+Future<void> settle() =>
+    Future<void>.delayed(const Duration(milliseconds: 100));
+
+void pauseTests() {
+  group('F. 匯出時暫停第二段', () {
+    test('1. 第二段做到一半暫停：停掉 FFmpeg、清掉半成品、結果先不給', () async {
+      final h = Harness(ffmpeg: firstFineWaits());
+      final job = h.start();
+      await job.coarse;
+      final done = watchDone(job.fine);
+      await waitFor(() => h.fineCalls.length == 1);
+
+      await job.pause();
+      await waitFor(() => !Directory('${h.dir}/fine.part').existsSync());
+      await settle();
+
+      expect(h.runner.cancelCalls, 1);
+      expect(done(), isFalse);
+      expect(h.fineCalls, hasLength(1));
+      expect(Directory('${h.dir}/fine').existsSync(), isFalse);
+
+      job.resume();
+      final set = await job.fine;
+      expect(h.fineCalls, hasLength(2));
+      expect(set.files, hasLength(72));
+      expect(h.namesIn('coarse'), hasLength(4));
+    });
+
+    test('2. 第一段還在做就暫停：第一段照做完，第二段等繼續才開始', () async {
+      final h = Harness();
+      final job = h.start();
+      await job.pause();
+      await job.coarse;
+      await settle();
+      expect(h.fineCalls, isEmpty);
+      expect(h.runner.cancelCalls, 0);
+
+      job.resume();
+      await job.fine;
+      expect(h.fineCalls, hasLength(1));
+    });
+
+    test('3. 暫停中取消：第二段以「已取消」結束，不留半成品', () async {
+      final h = Harness(ffmpeg: firstFineWaits());
+      final job = h.start();
+      await job.coarse;
+      final cancelled = expectLater(
+        job.fine,
+        throwsA(isA<ThumbnailCancelledException>()),
+      );
+      await waitFor(() => h.fineCalls.length == 1);
+      await job.pause();
+      await job.cancel();
+      await cancelled;
+      expect(Directory('${h.dir}/fine.part').existsSync(), isFalse);
+      expect(h.fineCalls, hasLength(1));
+    });
+
+    test('4. 取消後再暫停、繼續：什麼都不發生', () async {
+      final h = Harness();
+      final job = h.start();
+      final coarse = job.coarse.then<void>((_) {}, onError: (_) {});
+      final fine = job.fine.then<void>((_) {}, onError: (_) {});
+      await job.cancel();
+      await job.pause();
+      job.resume();
+      await coarse;
+      await fine;
+    });
+
+    test('5. 沒暫停就繼續、連按兩次暫停、做完後暫停：都不出錯', () async {
+      final h = Harness(ffmpeg: firstFineWaits());
+      final job = h.start();
+      job.resume();
+      await job.coarse;
+      await waitFor(() => h.fineCalls.length == 1);
+      await job.pause();
+      await job.pause();
+      expect(h.runner.cancelCalls, 1);
+      job.resume();
+      job.resume();
+      await job.fine;
+      await job.pause();
+      job.resume();
+      expect(h.fineCalls, hasLength(2));
+    });
+
+    test('6. 停得太晚（FFmpeg 已經回報成功）：照樣丟掉重做，不拿可能不完整的', () async {
+      final h = Harness(ffmpeg: firstFineWaits(succeedAnyway: true));
+      final job = h.start();
+      await job.coarse;
+      await waitFor(() => h.fineCalls.length == 1);
+      await job.pause();
+      job.resume();
+      final set = await job.fine;
+      expect(h.fineCalls, hasLength(2));
+      expect(set.files, hasLength(72));
+    });
+
+    test('7. 暫停後馬上繼續（上一個還沒回報停了）：不算失敗，重做', () async {
+      final h = Harness(ffmpeg: firstFineWaits());
+      final job = h.start();
+      await job.coarse;
+      await waitFor(() => h.fineCalls.length == 1);
+      final pausing = job.pause();
+      job.resume();
+      await pausing;
+      final set = await job.fine;
+      expect(h.fineCalls, hasLength(2));
+      expect(set.files, hasLength(72));
+    });
+
+    test('8. 停不掉 FFmpeg：pause 丟完整錯誤；那一次照常做完就直接用', () async {
+      final gate = Completer<void>();
+      final runner = _GatedFineRunner(gate);
+      final h = Harness();
+      final job = Thumbnailer(runner).start(
+        videoPath: '/sdcard/a.mp4',
+        videoLength: const Duration(seconds: 3),
+        directory: h.dir,
+      );
+      await job.coarse;
+      await waitFor(() => runner.fineStarted == 1);
+      await expectLater(
+        job.pause(),
+        throwsA(
+          isA<ThumbnailException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('停不下'), contains('cancel failed')),
+          ),
+        ),
+      );
+      gate.complete();
+      final set = await job.fine;
+      expect(set.files, hasLength(72));
+      expect(runner.fineStarted, 1);
+    });
+
+    test('9. 暫停、繼續好幾輪：最後仍然做完', () async {
+      var fines = 0;
+      final h = Harness(
+        ffmpeg: (args, control) async {
+          if (!isFine(args) || ++fines > 3) return writeOutputs(args);
+          await control.cancelSignal;
+          return cancelledResult(args);
+        },
+      );
+      final job = h.start();
+      await job.coarse;
+      for (var i = 1; i <= 3; i++) {
+        await waitFor(() => h.fineCalls.length == i);
+        await job.pause();
+        job.resume();
+      }
+      expect((await job.fine).files, hasLength(72));
+      expect(h.fineCalls, hasLength(4));
+    });
+
+    test('10. 沒暫停、FFmpeg 失敗：照舊是完整錯誤', () async {
+      final h = Harness(
+        ffmpeg: (args, control) async => isFine(args)
+            ? failedResult(args, output: 'fine boom')
+            : writeOutputs(args),
+      );
+      final job = h.start();
+      await job.coarse;
+      await expectLater(
+        job.fine,
+        throwsA(
+          isA<ThumbnailException>().having(
+            (e) => e.message,
+            'message',
+            contains('fine boom'),
+          ),
+        ),
+      );
+    });
+  });
+}
+
+/// 第二段要等 [gate]、取消會丟錯的假執行器。
+class _GatedFineRunner implements MediaRunner {
+  _GatedFineRunner(this.gate);
+
+  final Completer<void> gate;
+  int fineStarted = 0;
+
+  @override
+  FfmpegJob startFfmpeg(List<String> arguments) {
+    Future<MediaResult> run() async {
+      if (isFine(arguments)) {
+        fineStarted++;
+        await gate.future;
+      }
+      return writeOutputs(arguments);
+    }
+
+    return FfmpegJob(
+      result: run(),
+      cancel: () async => throw StateError('cancel failed'),
+    );
+  }
+
+  @override
+  Future<MediaResult> runFfprobe(List<String> arguments) =>
+      throw StateError('不該呼叫 ffprobe');
+}
 
 /// 取消時會丟錯的假執行器。
 class _ThrowingCancelRunner implements MediaRunner {

@@ -32,7 +32,10 @@ class ExportException implements Exception {
 }
 
 class ExportCancelledException implements Exception {
-  const ExportCancelledException();
+  const ExportCancelledException({this.hardwareFailure});
+
+  /// 硬體已經失敗、改用 x264 時才取消：硬體失敗的完整錯誤。
+  final String? hardwareFailure;
 
   @override
   String toString() => '匯出已取消';
@@ -151,41 +154,51 @@ class Exporter {
     if (staleError != null) throw ExportException(staleError);
 
     String? hardwareFailure;
-    for (final encoder in Encoder.values) {
-      if (_cancelRequested) throw const ExportCancelledException();
+    try {
+      for (final encoder in Encoder.values) {
+        if (_cancelRequested) throw const ExportCancelledException();
 
-      final args = buildExportArguments(
-        clip,
-        videoLength: info.lengthInFrames,
-        bitrate: info.bitrate,
-        outputPath: tmpPath,
-        encoder: encoder,
-      );
-      final failure = await _attempt(clip, info, args, tmpPath, encoder);
-      if (failure == null) {
-        await _publish(tmpPath, finalPath);
-        return ExportResult(
-          outputPath: finalPath,
-          encoderUsed: encoder,
-          hardwareFailure: hardwareFailure,
+        final args = buildExportArguments(
+          clip,
+          videoLength: info.lengthInFrames,
+          bitrate: info.bitrate,
+          outputPath: tmpPath,
+          encoder: encoder,
         );
-      }
+        final failure = await _attempt(clip, info, args, tmpPath, encoder);
+        if (failure == null) {
+          await _publish(tmpPath, finalPath);
+          return ExportResult(
+            outputPath: finalPath,
+            encoderUsed: encoder,
+            hardwareFailure: hardwareFailure,
+          );
+        }
 
-      // 這一輪失敗：先清掉半成品，再決定要不要換 x264
-      final deleteError = await _deleteIfExists(tmpPath);
-      if (deleteError != null) {
-        throw ExportException('$failure\n\n另外，$deleteError');
+        // 這一輪失敗：先清掉半成品，再決定要不要換 x264
+        final deleteError = await _deleteIfExists(tmpPath);
+        if (deleteError != null) {
+          throw ExportException('$failure\n\n另外，$deleteError');
+        }
+        if (encoder == Encoder.hardware) {
+          hardwareFailure = failure;
+        } else {
+          throw ExportException(
+            '硬體編碼與 x264 都失敗了。\n\n'
+            '【硬體編碼】\n$hardwareFailure\n\n【x264】\n$failure',
+          );
+        }
       }
-      if (encoder == Encoder.hardware) {
-        hardwareFailure = failure;
-      } else {
-        throw ExportException(
-          '硬體編碼與 x264 都失敗了。\n\n'
-          '【硬體編碼】\n$hardwareFailure\n\n【x264】\n$failure',
-        );
-      }
+      throw StateError('不會走到這裡');
+    } on ExportCancelledException {
+      throw ExportCancelledException(hardwareFailure: hardwareFailure);
+    } catch (e, stack) {
+      // 硬體沒失敗過，或訊息裡已經有硬體原因：原樣往外丟
+      final hardware = hardwareFailure;
+      if (hardware == null || '$e'.contains(hardware)) rethrow;
+      final what = e is ExportException ? e.message : '$e\n$stack';
+      throw ExportException('$what\n\n【硬體編碼】\n$hardware');
     }
-    throw StateError('不會走到這裡');
   }
 
   /// 跑一次 FFmpeg 並驗證輸出。成功回傳 null，失敗回傳完整的失敗說明。

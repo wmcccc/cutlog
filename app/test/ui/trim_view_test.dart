@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
+import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
 import 'fake_trim.dart';
@@ -43,6 +44,7 @@ Future<void> openApp(
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(store: store, keeper: keeper),
+        fakeExport(),
       ],
       child: const MainApp(),
     ),

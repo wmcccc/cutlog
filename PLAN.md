@@ -2,7 +2,12 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2、7-3 電腦部分完成；7-4 電腦部分完成（都還沒上手機）。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2～7-5 電腦部分完成（都還沒上手機）。下一步：7-6 手機驗收。
+
+7-5 已做（2026-12-08，電腦 743 個測試通過、release 打包成功）：`lib/logic/export_name.dart`、`lib/ui/export_controller.dart`、`export_view.dart`、開 app 檢查、匯出時暫停預覽和第二段縮圖。
+- 7-6 手機要特別看：匯出中取消；匯出時按播放會怎樣（播放鍵沒停用，只暫停一次）；縮圖暫停有沒有讓匯出變快；暫停後第二段縮圖有沒有重做完
+- 已知：「存好了但刪不掉 app 那份」下次開 app 會又列成還沒存，再存會有兩份
+- 還沒做：`device_test` 裡強制走 x264 的參數（7-6 打包前加）
 
 7-4 已做（2026-12-08，電腦 616 個測試通過、release 打包成功）：`lib/logic/trim.dart`、`lib/ui/trim_controller.dart`、`lib/media/video_keeper.dart`（R3 方法 1、2）、`lib/media/app_directory.dart`（R4 兩種）、只播剪點範圍、開 app 讀回。
 - R3 方法 3 已做（電腦 660 個測試通過、`VIDEO_KEEP=uri` 的 release 打包成功）：原生 `ContentVideos.kt`、`lib/media/content_videos.dart`、`content_uri_runner.dart`（FFmpeg 執行前把 content URI 換成 `saf:` 代號）；影片確定能用才保留權限
@@ -13,8 +18,7 @@
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-5 照計劃（匯出時要暫停第二段縮圖，現在 `thumbs_controller` 還沒有暫停功能）
-2. 電腦部分做完 → 7-6 裝機，請使用者在手機上看
+1. 7-6 裝機，請使用者在手機上看
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 

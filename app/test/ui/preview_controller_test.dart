@@ -233,14 +233,14 @@ void main() {
       final env = Env();
       await env.pick(pathA);
       await env.controller.togglePlay();
-      await env.controller.pauseForBackground();
+      await env.controller.pause();
       expect((env.state as PreviewReady).status.isPlaying, isFalse);
     });
 
     test('19. 沒在播時切到背景 → 不叫暫停', () async {
       final env = Env();
       await env.pick(pathA);
-      await env.controller.pauseForBackground();
+      await env.controller.pause();
       expect(env.players.last.calls, ['open']);
     });
   });
@@ -465,7 +465,7 @@ void main() {
       await env.pick(pathA);
       await env.controller.togglePlay();
       env.players.last.controlError = Exception('bg boom');
-      await env.controller.pauseForBackground();
+      await env.controller.pause();
       expectFailed(env.state, [pathA, 'bg boom']);
     });
 

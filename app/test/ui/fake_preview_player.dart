@@ -74,9 +74,13 @@ class FakePreviewPlayer extends ChangeNotifier implements PreviewPlayer {
     notifyListeners();
   }
 
+  /// 跳到某個毫秒時要等它放行。
+  final seekGates = <int, Completer<void>>{};
+
   @override
   Future<void> seekTo(Duration to) async {
     calls.add('seek ${to.inMilliseconds}');
+    if (seekGates[to.inMilliseconds] case final gate?) await gate.future;
     if (controlError case final e?) throw e;
     position = to;
     notifyListeners();

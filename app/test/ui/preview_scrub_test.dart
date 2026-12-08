@@ -214,7 +214,7 @@ void main() {
     await env.open(playing: true);
     await env.controller.startScrub();
     env.controller.scrubTo(ms(1000));
-    await env.controller.pauseForBackground();
+    await env.controller.pause();
     await env.controller.endScrub();
     expect(env.player.calls, isNot(contains('play')));
   });
@@ -228,7 +228,7 @@ void main() {
     env.controller.scrubTo(ms(1000));
     final done = env.controller.endScrub();
     await pumpEventQueue();
-    await env.controller.pauseForBackground();
+    await env.controller.pause();
     gate.complete();
     await done;
     expect(env.player.calls, isNot(contains('play')));

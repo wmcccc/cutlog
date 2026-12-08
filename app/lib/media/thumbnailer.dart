@@ -44,7 +44,13 @@ class ThumbnailCancelledException implements Exception {
 
 /// 一支影片的縮圖工作。兩個結果都要接（成功或錯誤）。
 class ThumbJob {
-  ThumbJob(this.coarse, this.fine, {required this._cancel});
+  ThumbJob(
+    this.coarse,
+    this.fine, {
+    required this._cancel,
+    required this._pause,
+    required this._resume,
+  });
 
   /// 第一段（每 4 秒 1 張）。
   final Future<ThumbSet> coarse;
@@ -56,6 +62,17 @@ class ThumbJob {
 
   /// 取消還在跑的部分。重複呼叫、做完後呼叫都不會出錯。
   Future<void> cancel() => _cancel();
+
+  final Future<void> Function() _pause;
+  final void Function() _resume;
+
+  /// 先不要做第二段（匯出時不搶 CPU）。第一段很短，照樣做完。
+  ///
+  /// FFmpeg 不能做到一半停著：正在做的第二段會停掉丟棄，[resume] 後重做。
+  /// 停不掉時丟 [ThumbnailException]。重複呼叫、做完後呼叫都不會出錯。
+  Future<void> pause() => _pause();
+
+  void resume() => _resume();
 }
 
 /// 用 FFmpeg（CPU 解碼）抽縮圖，兩段式。
@@ -87,7 +104,13 @@ class Thumbnailer {
       await prepared;
       return run.fine();
     });
-    return ThumbJob(coarse, fine, cancel: run.cancel);
+    return ThumbJob(
+      coarse,
+      fine,
+      cancel: run.cancel,
+      pause: run.pause,
+      resume: run.resume,
+    );
   }
 }
 
@@ -102,6 +125,13 @@ class _Run {
   bool _cancelled = false;
   final Set<FfmpegJob> _running = {};
   final List<String> _cancelErrors = [];
+
+  /// 暫停中才有；繼續（或取消）時完成。
+  Completer<void>? _gate;
+
+  /// 正在跑的第二段；[_fineStopped] 是它有沒有被暫停停掉。
+  FfmpegJob? _fineJob;
+  bool _fineStopped = false;
 
   String get _coarseDir => '$directory/coarse';
   String get _fineDir => '$directory/fine';
@@ -174,11 +204,7 @@ class _Run {
   }
 
   Future<ThumbSet> fine() async {
-    if (_cancelled) throw ThumbnailCancelledException(_cancelErrors);
     final part = Directory('$_fineDir.part');
-    await _create(part);
-    // 建資料夾的時候可能剛好被取消
-    if (_cancelled) await _throwCancelled(part);
     final args = [
       '-i',
       videoPath,
@@ -188,9 +214,32 @@ class _Run {
       '4',
       '${part.path}/f_%04d.jpg',
     ];
-    final problem = await _runFfmpeg(args, '第二段縮圖');
-    if (_cancelled) await _throwCancelled(part);
-    if (problem != null) await _fail(part, problem);
+    while (true) {
+      while (_gate != null) {
+        await _gate!.future;
+      }
+      if (_cancelled) throw ThumbnailCancelledException(_cancelErrors);
+      await _create(part);
+      // 建資料夾的時候可能剛好被取消或暫停
+      if (_cancelled) await _throwCancelled(part);
+      if (_gate != null) continue;
+
+      _fineStopped = false;
+      final problem = await _runFfmpeg(
+        args,
+        '第二段縮圖',
+        onStarted: (job) => _fineJob = job,
+      );
+      _fineJob = null;
+      if (_cancelled) await _throwCancelled(part);
+      if (!_fineStopped) {
+        if (problem != null) await _fail(part, problem);
+        break;
+      }
+      // 被暫停停掉的：就算回報成功也可能不完整，丟掉重做
+      final deleteError = await _delete(part);
+      if (deleteError != null) throw ThumbnailException(deleteError);
+    }
 
     final names = (await _names(part)).toList()..sort();
     if (names.isEmpty) await _fail(part, '第二段縮圖做出 0 張：$videoPath');
@@ -211,9 +260,30 @@ class _Run {
     );
   }
 
+  Future<void> pause() async {
+    if (_cancelled || _gate != null) return;
+    _gate = Completer<void>();
+    final job = _fineJob;
+    if (job == null) return;
+    // 要先記下：停下來的結果可能比 cancel 先回來
+    _fineStopped = true;
+    try {
+      await job.cancel();
+    } catch (e, st) {
+      _fineStopped = false;
+      throw ThumbnailException('停不下第二段縮圖（會跟匯出一起搶 CPU）\n$e\n$st');
+    }
+  }
+
+  void resume() {
+    _gate?.complete();
+    _gate = null;
+  }
+
   Future<void> cancel() async {
     if (_cancelled) return;
     _cancelled = true;
+    resume(); // 暫停中的要叫醒，才結束得了
     for (final job in _running.toList()) {
       try {
         await job.cancel();
@@ -224,7 +294,11 @@ class _Run {
   }
 
   /// 跑一個 FFmpeg；成功回傳 null，失敗回傳完整錯誤。取消的不算失敗。
-  Future<String?> _runFfmpeg(List<String> args, String what) async {
+  Future<String?> _runFfmpeg(
+    List<String> args,
+    String what, {
+    void Function(FfmpegJob job)? onStarted,
+  }) async {
     final command = args.join(' ');
     final FfmpegJob job;
     try {
@@ -233,6 +307,7 @@ class _Run {
       return '$what失敗：FFmpeg 無法啟動\n指令：$command\n$e\n$st';
     }
     _running.add(job);
+    onStarted?.call(job);
     try {
       final result = await job.result;
       if (_cancelled || result.cancelled || result.success) return null;

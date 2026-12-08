@@ -89,6 +89,9 @@ class PreviewController extends Notifier<PreviewState> {
   /// 是我們叫它播的、還沒停：播到剪點結尾要停下來。
   bool _rangePlaying = false;
 
+  /// 每要求暫停一次加 1；跳轉途中被要求暫停，跳完就不要播。
+  int _pauses = 0;
+
   @override
   PreviewState build() {
     ref.listen<ImportState>(importControllerProvider, (_, next) {
@@ -265,6 +268,7 @@ class PreviewController extends Notifier<PreviewState> {
     if (current is! PreviewReady || current.scrub != null) return;
     final player = current.player;
     final session = _session;
+    final pauses = _pauses;
     try {
       if (player.status.isPlaying) {
         _rangePlaying = false;
@@ -277,6 +281,7 @@ class PreviewController extends Notifier<PreviewState> {
         } else if (current.ended) {
           await player.seekTo(Duration.zero);
         }
+        if (pauses != _pauses) return;
         _rangePlaying = true;
         await player.play();
       }
@@ -330,6 +335,7 @@ class PreviewController extends Notifier<PreviewState> {
     _dragging = false;
     // 跳完之前又開始拖、或換了影片，這次就作廢
     bool stale() => !_isCurrent(session) || drag != _drag;
+    final pauses = _pauses;
     try {
       await player.seekTo(target);
       if (stale()) return;
@@ -342,8 +348,10 @@ class PreviewController extends Notifier<PreviewState> {
           await player.seekTo(range.start);
           if (stale()) return;
         }
-        _rangePlaying = true;
-        await player.play();
+        if (pauses == _pauses) {
+          _rangePlaying = true;
+          await player.play();
+        }
       }
     } catch (e, stack) {
       _fail(session, player, current.path, '拖動後跳轉失敗', e, stack);
@@ -364,8 +372,9 @@ class PreviewController extends Notifier<PreviewState> {
     );
   }
 
-  /// app 切到背景時呼叫：播放中就暫停，回來也不自動播。
-  Future<void> pauseForBackground() async {
+  /// app 切到背景、開始匯出時呼叫：播放中就暫停，之後也不自動播。
+  Future<void> pause() async {
+    _pauses++;
     _resume = false;
     _rangePlaying = false;
     final current = state;
@@ -376,7 +385,7 @@ class PreviewController extends Notifier<PreviewState> {
     try {
       await player.pause();
     } catch (e, stack) {
-      _fail(session, player, current.path, '切到背景時暫停失敗', e, stack);
+      _fail(session, player, current.path, '暫停失敗', e, stack);
     }
   }
 

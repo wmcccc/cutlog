@@ -1,0 +1,109 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:app/logic/clip.dart';
+import 'package:app/logic/export_command.dart';
+import 'package:app/media/exporter.dart';
+import 'package:app/media/gallery_saver.dart';
+import 'package:app/media/media_runner.dart';
+import 'package:app/ui/export_controller.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+
+/// 假匯出：什麼時候做完、結果是什麼，都由測試控制。
+class FakeExporter implements Exporter {
+  final calls = <String>[];
+  final clips = <Clip>[];
+  int cancelCalls = 0;
+  Object? cancelError;
+
+  /// 目前這次匯出；測試用 [succeed]／[fail] 讓它結束。
+  Completer<ExportResult>? pending;
+  String? _output;
+
+  @override
+  MediaRunner get runner => throw UnimplementedError();
+
+  @override
+  Future<ExportResult> export(
+    Clip clip, {
+    required String baseDirectory,
+    required String fileName,
+  }) {
+    calls.add('$baseDirectory $fileName');
+    clips.add(clip);
+    _output = '$baseDirectory/cutlog/$fileName';
+    return (pending = Completer<ExportResult>()).future;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancelCalls++;
+    if (cancelError case final e?) throw e;
+  }
+
+  /// 寫出成品並回報成功。
+  void succeed({String? hardwareFailure}) {
+    File(_output!)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('video data');
+    pending!.complete(
+      ExportResult(
+        outputPath: _output!,
+        encoderUsed: hardwareFailure == null
+            ? Encoder.hardware
+            : Encoder.software,
+        hardwareFailure: hardwareFailure,
+      ),
+    );
+  }
+
+  void fail(Object error) => pending!.completeError(error);
+
+  String get output => _output!;
+}
+
+/// 畫面測試用的假匯出控制：狀態直接指定，只記下按了什麼。
+class FakeExportController extends ExportController {
+  FakeExportController([this.initial = const ExportState(checked: true)]);
+
+  final ExportState initial;
+  final calls = <String>[];
+
+  @override
+  ExportState build() => initial;
+
+  void show(ExportState next) => state = next;
+
+  @override
+  Future<void> startupCheck() async => calls.add('check');
+
+  @override
+  Future<void> export() async => calls.add('export');
+
+  @override
+  Future<void> cancel() async => calls.add('cancel');
+
+  @override
+  Future<void> saveUnsaved(String path) async => calls.add('save $path');
+}
+
+/// 開整個 app 的測試用：不做真的開 app 檢查。
+Override fakeExport([FakeExportController? controller]) =>
+    exportControllerProvider.overrideWith(
+      () => controller ?? FakeExportController(),
+    );
+
+/// 假相簿。
+class FakeGalleryWriter implements GalleryWriter {
+  final saved = <String>[];
+  Object? error;
+  Completer<void>? gate;
+
+  @override
+  Future<String?> putVideo(String path, {required String album}) async {
+    await gate?.future;
+    if (error case final e?) throw e;
+    saved.add(path);
+    return 'content://media/${saved.length}';
+  }
+}

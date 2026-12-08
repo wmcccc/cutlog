@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'ui/export_controller.dart';
 import 'ui/import_controller.dart';
 import 'ui/import_page.dart';
 
@@ -17,7 +18,7 @@ class MainApp extends StatelessWidget {
   }
 }
 
-/// 開 app 時讀回上次的影片和剪點（只做一次）。
+/// 開 app 時讀回上次的影片和剪點、做匯出相關的檢查（只做一次）。
 class _Startup extends ConsumerStatefulWidget {
   const _Startup();
 
@@ -31,7 +32,9 @@ class _StartupState extends ConsumerState<_Startup> {
     super.initState();
     // 建畫面途中不能改狀態，等第一格畫完
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(importControllerProvider.notifier).restore();
+      if (!mounted) return;
+      ref.read(importControllerProvider.notifier).restore();
+      ref.read(exportControllerProvider.notifier).startupCheck();
     });
   }
 
