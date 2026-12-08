@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
 import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
 import 'fake_preview_player.dart';
+import 'fake_thumbs.dart';
 import 'fake_video_picker.dart';
 
 const pathA = '/data/a.mp4';
@@ -39,6 +41,8 @@ class Page {
           ),
         ),
         previewPlayerFactoryProvider.overrideWithValue(players.call),
+        thumbStoreProvider.overrideWithValue(FakeThumbStore()),
+        thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
       ],
       child: const MaterialApp(home: ImportPage()),
     ),

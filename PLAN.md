@@ -2,18 +2,19 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2 電腦部分完成（還沒上手機），下一個是 7-3（拖動預覽）。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2、7-3 電腦部分完成（都還沒上手機），下一個是 7-4（剪點與存檔、R3、R4）。
 
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-3：`lib/logic/thumb_index.dart`（36 測試）、`lib/media/thumbnailer.dart`（30 測試，先寫 `.part` 資料夾、做完才改名）已完成，全部 436 測試通過；縮圖 jpg 不加 `-pix_fmt`（使用者同意，規則已補）。下一個：R2 兩種縮圖位置 → 拖動軸 UI
-2. 7-4、7-5 照計劃；R3 三種、R4 兩種方法都做成可切換
+1. 7-4：照計劃（剪點按鈕、只播剪點範圍、存 drift、開 app 讀回；R3 三種、R4 兩種做成可切換）
+2. 7-5 照計劃（匯出時要暫停第二段縮圖，現在 `thumbs_controller` 還沒有暫停功能）
 3. 電腦部分做完 → 7-6 裝機，請使用者在手機上看
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
+- 縮圖位置實驗 R2 打包參數：`--dart-define=THUMB_STORE=temp`（預設，方法 1）／`cached`（方法 2）。方法 2 重選同一支影片不會命中快取（`image_picker` 每次給新路徑），「重開秒開」要等 7-4 存了路徑才量得到
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`
 - 手機現況（2026-12-08）：裝的是 7-1 的正式版（release）；測試檔已全部清掉（`Movies/cutlog-m3/`、`Movies/cutlog-m3-speed/`、`Movies/cutlog/`、`Pictures/cutlog/`、`Download/cutlog-m3-reinstall.apk`，含相簿紀錄）；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束

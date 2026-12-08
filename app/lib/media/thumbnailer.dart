@@ -42,7 +42,7 @@ class ThumbnailCancelledException implements Exception {
 
 /// 一支影片的縮圖工作。兩個結果都要接（成功或錯誤）。
 class ThumbJob {
-  ThumbJob._(this.coarse, this.fine, this._cancel);
+  ThumbJob(this.coarse, this.fine, {required this._cancel});
 
   /// 第一段（每 4 秒 1 張）。
   final Future<ThumbSet> coarse;
@@ -85,7 +85,7 @@ class Thumbnailer {
       await prepared;
       return run.fine();
     });
-    return ThumbJob._(coarse, fine, run.cancel);
+    return ThumbJob(coarse, fine, cancel: run.cancel);
   }
 }
 

@@ -1,10 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'import_controller.dart';
 import 'preview_controller.dart';
+import 'thumbs_controller.dart';
 
-/// 預覽區：畫面、播放按鈕、秒數。
+/// 預覽區：畫面、拖動軸、播放按鈕、秒數。
 class PreviewView extends ConsumerStatefulWidget {
   const PreviewView({super.key});
 
@@ -36,6 +39,8 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     final state = ref.watch(previewControllerProvider);
     final imported = ref.watch(importControllerProvider);
     final noAudio = imported is ImportLoaded && !imported.info.hasAudio;
+    // 一直看著它，選好影片就開始做縮圖
+    final thumbs = ref.watch(thumbsControllerProvider);
 
     return switch (state) {
       PreviewNone() => const SizedBox.shrink(),
@@ -50,10 +55,11 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
       PreviewReady() => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _video(context, state),
+          _video(context, state, thumbs),
           const SizedBox(height: 8),
+          _scrubBar(state),
           Text(
-            '${_seconds(state.status.position)} / '
+            '${_seconds(state.scrub ?? state.status.position)} / '
             '${_seconds(state.status.duration)} 秒',
           ),
           if (noAudio) const Text('這支影片沒有聲音'),
@@ -63,24 +69,99 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
                 : state.ended
                 ? '重播'
                 : '播放',
-            () => ref.read(previewControllerProvider.notifier).togglePlay(),
+            state.scrub != null
+                ? null
+                : () =>
+                      ref.read(previewControllerProvider.notifier).togglePlay(),
           ),
+          if (thumbs is ThumbsActive && thumbs.path == state.path)
+            for (final error in [...thumbs.errors, ...thumbs.warnings])
+              SelectableText(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
         ],
       ),
     };
   }
 
   /// 依影片比例顯示；高度最多畫面的 60%，直拍才不會把按鈕擠出畫面。
-  Widget _video(BuildContext context, PreviewReady state) {
+  Widget _video(BuildContext context, PreviewReady state, ThumbsState thumbs) {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.6;
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: AspectRatio(
           aspectRatio: state.aspectRatio,
-          child: state.player.buildView(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              state.player.buildView(),
+              // 拖動時用縮圖蓋住播放器畫面
+              if (state.scrub case final position?)
+                _scrubOverlay(state, thumbs, position),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _scrubOverlay(
+    PreviewReady state,
+    ThumbsState thumbs,
+    Duration position,
+  ) {
+    // 只用同一支影片的縮圖
+    final active = thumbs is ThumbsActive && thumbs.path == state.path
+        ? thumbs
+        : null;
+    final file = active?.fileAt(position);
+    if (file == null) {
+      final failed = active != null && active.errors.isNotEmpty;
+      return Align(
+        alignment: Alignment.topCenter,
+        child: ColoredBox(
+          color: Colors.black54,
+          child: Text(
+            failed ? '縮圖失敗' : '縮圖準備中',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      );
+    }
+    return ColoredBox(
+      color: Colors.black,
+      child: Image.file(
+        File(file),
+        key: const ValueKey('scrub-thumb'),
+        fit: BoxFit.contain,
+        // 換下一張時先留著上一張，不閃黑
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stack) => Center(
+          child: Text(
+            '縮圖讀不到：$file\n$error',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _scrubBar(PreviewReady state) {
+    final controller = ref.read(previewControllerProvider.notifier);
+    final end = state.status.duration.inMicroseconds.toDouble();
+    final position = (state.scrub ?? state.status.position).inMicroseconds
+        .toDouble();
+    final enabled = end > 0;
+    return Slider(
+      max: enabled ? end : 1,
+      value: enabled ? position.clamp(0, end) : 0,
+      onChangeStart: enabled ? (_) => controller.startScrub() : null,
+      onChanged: enabled
+          ? (v) => controller.scrubTo(Duration(microseconds: v.round()))
+          : null,
+      onChangeEnd: enabled ? (_) => controller.endScrub() : null,
     );
   }
 

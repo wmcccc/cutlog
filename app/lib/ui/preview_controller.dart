@@ -29,11 +29,15 @@ class PreviewReady extends PreviewState {
     required this.path,
     required this.player,
     required this.status,
+    this.scrub,
   });
 
   final String path;
   final PreviewPlayer player;
   final PreviewStatus status;
+
+  /// 正在拖動（或放手後還在跳轉）時的位置；平常是 null。
+  final Duration? scrub;
 
   /// 播到最後、停下來了。
   bool get ended =>
@@ -70,6 +74,15 @@ class PreviewController extends Notifier<PreviewState> {
 
   /// 目前跟著的匯入結果。按取消時匯入會放回同一個物件，這時不重開。
   ImportLoaded? _followed;
+
+  /// 每開始拖一次加 1；舊的跳轉回來時編號不同就什麼都不做。
+  int _drag = 0;
+
+  /// 手指還按著拖動軸。
+  bool _dragging = false;
+
+  /// 拖之前在播放，放手跳完要繼續播。
+  bool _resume = false;
 
   @override
   PreviewState build() {
@@ -174,7 +187,12 @@ class PreviewController extends Notifier<PreviewState> {
       );
       return;
     }
-    state = PreviewReady(path: current.path, player: player, status: status);
+    state = PreviewReady(
+      path: current.path,
+      player: player,
+      status: status,
+      scrub: current.scrub,
+    );
   }
 
   bool _isCurrent(int session) => ref.mounted && session == _session;
@@ -182,7 +200,7 @@ class PreviewController extends Notifier<PreviewState> {
   /// 播放中就暫停；暫停中就播放（播完了先跳回開頭）。
   Future<void> togglePlay() async {
     final current = state;
-    if (current is! PreviewReady) return;
+    if (current is! PreviewReady || current.scrub != null) return;
     final player = current.player;
     final session = _session;
     try {
@@ -197,8 +215,79 @@ class PreviewController extends Notifier<PreviewState> {
     }
   }
 
+  /// 手指按下拖動軸：播放中先暫停。
+  Future<void> startScrub() async {
+    final current = state;
+    if (current is! PreviewReady) return;
+    final player = current.player;
+    final session = _session;
+    _drag++;
+    _dragging = true;
+    final playing = player.status.isPlaying;
+    _resume = _resume || playing;
+    _setScrub(current.scrub ?? player.status.position);
+    if (!playing) return;
+    try {
+      await player.pause();
+    } catch (e, stack) {
+      _fail(session, player, current.path, '拖動前暫停失敗', e, stack);
+    }
+  }
+
+  /// 拖動中：只換位置（畫面顯示縮圖），不叫播放器跳。
+  void scrubTo(Duration position) {
+    final current = state;
+    if (!_dragging || current is! PreviewReady) return;
+    final end = current.status.duration;
+    _setScrub(
+      position < Duration.zero
+          ? Duration.zero
+          : position > end
+          ? end
+          : position,
+    );
+  }
+
+  /// 放手：跳過去，跳完才收掉縮圖。
+  Future<void> endScrub() async {
+    final current = state;
+    if (!_dragging || current is! PreviewReady) return;
+    final target = current.scrub!;
+    final player = current.player;
+    final session = _session;
+    final drag = _drag;
+    _dragging = false;
+    // 跳完之前又開始拖、或換了影片，這次就作廢
+    bool stale() => !_isCurrent(session) || drag != _drag;
+    try {
+      await player.seekTo(target);
+      if (stale()) return;
+      // 在結尾按播放，套件會跳回 0 秒，所以停在結尾
+      final resume = _resume && target < player.status.duration;
+      _resume = false;
+      if (resume) await player.play();
+    } catch (e, stack) {
+      _fail(session, player, current.path, '拖動後跳轉失敗', e, stack);
+      return;
+    }
+    if (stale()) return;
+    _setScrub(null);
+  }
+
+  void _setScrub(Duration? scrub) {
+    final current = state;
+    if (current is! PreviewReady) return;
+    state = PreviewReady(
+      path: current.path,
+      player: current.player,
+      status: current.player.status,
+      scrub: scrub,
+    );
+  }
+
   /// app 切到背景時呼叫：播放中就暫停，回來也不自動播。
   Future<void> pauseForBackground() async {
+    _resume = false;
     final current = state;
     if (current is! PreviewReady) return;
     final player = current.player;
@@ -227,6 +316,8 @@ class PreviewController extends Notifier<PreviewState> {
   }
 
   Future<void> _closeCurrent() async {
+    _dragging = false;
+    _resume = false;
     final old = _player;
     _player = null;
     if (old != null) await _closeQuietly(old);
