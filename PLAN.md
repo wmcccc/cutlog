@@ -7,7 +7,7 @@
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-3：先想齊案例 → `lib/logic/thumb_index.dart` 測試 → `lib/media/thumbnailer.dart` → 拖動軸 UI（R2 兩種方法都做、可切換）
+1. 7-3：`lib/logic/thumb_index.dart`（36 測試）、`lib/media/thumbnailer.dart`（30 測試，先寫 `.part` 資料夾、做完才改名）已完成，全部 436 測試通過；縮圖 jpg 不加 `-pix_fmt`（使用者同意，規則已補）。下一個：R2 兩種縮圖位置 → 拖動軸 UI
 2. 7-4、7-5 照計劃；R3 三種、R4 兩種方法都做成可切換
 3. 電腦部分做完 → 7-6 裝機，請使用者在手機上看
 
