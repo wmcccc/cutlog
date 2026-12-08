@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_video_picker.dart';
 import 'slow_probe_runner.dart';
+import 'fake_trim.dart';
 
 const pathA = '/data/a.mp4';
 const pathB = '/data/b.mp4';
@@ -26,6 +27,7 @@ FakeMediaRunner okRunner([String? json]) =>
     probeRunner((args) => okResult(args, json ?? probeJson()));
 
 List<Override> overridesFor(VideoPicker picker, MediaRunner runner) => [
+  ...trimOverrides(),
   videoPickerProvider.overrideWithValue(picker),
   mediaRunnerProvider.overrideWithValue(runner),
 ];

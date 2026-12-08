@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/frame_time.dart';
 import 'import_controller.dart';
 import 'preview_controller.dart';
 import 'thumbs_controller.dart';
+import 'trim_controller.dart';
 
 /// 預覽區：畫面、拖動軸、播放按鈕、秒數。
 class PreviewView extends ConsumerStatefulWidget {
@@ -41,6 +43,7 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     final noAudio = imported is ImportLoaded && !imported.info.hasAudio;
     // 一直看著它，選好影片就開始做縮圖
     final thumbs = ref.watch(thumbsControllerProvider);
+    final trim = ref.watch(trimControllerProvider);
 
     return switch (state) {
       PreviewNone() => const SizedBox.shrink(),
@@ -74,6 +77,8 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
                 : () =>
                       ref.read(previewControllerProvider.notifier).togglePlay(),
           ),
+          if (trim is TrimReady && trim.path == state.path)
+            ..._trimArea(context, state, trim, imported),
           if (thumbs is ThumbsActive && thumbs.path == state.path)
             for (final error in [...thumbs.errors, ...thumbs.warnings])
               SelectableText(
@@ -83,6 +88,60 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
         ],
       ),
     };
+  }
+
+  /// 剪點按鈕、目前的剪點、提示和錯誤。
+  List<Widget> _trimArea(
+    BuildContext context,
+    PreviewReady state,
+    TrimReady trim,
+    ImportState imported,
+  ) {
+    final controller = ref.read(trimControllerProvider.notifier);
+    // 拖動中（還沒跳到位）不能設，播放器的位置還是舊的
+    final enabled = state.scrub == null;
+    final position = state.status.position;
+    final playerSeconds = _seconds(state.status.duration);
+    final error = TextStyle(color: Theme.of(context).colorScheme.error);
+    return [
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.tonal(
+              onPressed: enabled ? () => controller.setStart(position) : null,
+              child: const Text('設為開頭'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: FilledButton.tonal(
+              onPressed: enabled ? () => controller.setEnd(position) : null,
+              child: const Text('設為結尾'),
+            ),
+          ),
+        ],
+      ),
+      Text(
+        '開頭：${frameToSeconds(trim.clip.start).toStringAsFixed(3)} 秒　'
+        '結尾：${frameToSeconds(trim.clip.end).toStringAsFixed(3)} 秒',
+      ),
+      if (trim.message case final message?) Text(message),
+      if (imported is ImportLoaded &&
+          (state.status.duration.inMicroseconds /
+                          Duration.microsecondsPerSecond -
+                      imported.info.videoSeconds)
+                  .abs() >
+              1)
+        Text(
+          '播放器的長度 $playerSeconds 秒，跟影片資訊 '
+          '${imported.info.videoSeconds.toStringAsFixed(3)} 秒差超過 1 秒；'
+          '剪點以影片資訊為準',
+          style: error,
+        ),
+      for (final problem in [trim.saveError, trim.warning].nonNulls)
+        SelectableText(problem, style: error),
+    ];
   }
 
   /// 依影片比例顯示；高度最多畫面的 60%，直拍才不會把按鈕擠出畫面。

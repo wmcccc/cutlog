@@ -2,12 +2,16 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2、7-3 電腦部分完成（都還沒上手機），下一個是 7-4（剪點與存檔、R3、R4）。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2、7-3 電腦部分完成；7-4 電腦部分只剩 R3 方法 3（都還沒上手機）。
+
+7-4 已做（2026-12-08，電腦 616 個測試通過、release 打包成功）：`lib/logic/trim.dart`、`lib/ui/trim_controller.dart`、`lib/media/video_keeper.dart`（R3 方法 1、2）、`lib/media/app_directory.dart`（R4 兩種）、只播剪點範圍、開 app 讀回。
+- 打包參數：`--dart-define=VIDEO_KEEP=move`（預設）／`cache`；`--dart-define=APP_DIR=path_provider`（預設）／`channel`
+- 7-6 手機要特別看：播放中按「設為開頭／結尾」差多少（播放位置每 0.1 秒才更新）；剪點結尾就是影片結尾時，播完有沒有停在開頭（播放器自己的「播完」處理可能蓋掉我們的跳轉）
 
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-4：照計劃（剪點按鈕、只播剪點範圍、存 drift、開 app 讀回；R3 三種、R4 兩種做成可切換）
+1. 7-4 剩下：R3 方法 3（自己寫原生選片拿 content URI；要改 `MainActivity.kt`、`export_command`、`ffmpeg_kit_runner`、`preview_player`；FFmpeg 讀 content URI 的 API 先查套件 3.0.0 的原始碼）
 2. 7-5 照計劃（匯出時要暫停第二段縮圖，現在 `thumbs_controller` 還沒有暫停功能）
 3. 電腦部分做完 → 7-6 裝機，請使用者在手機上看
 
@@ -25,7 +29,7 @@
 - [ ] 要決定：硬體編碼輸出的位元率只有原片的 72～95%（我們要求跟原片一樣，編碼器沒做到），SSIM 也比 x264 低一點（橫拍 0.977 對 0.987）；關係到「畫質不能變差」，之後看得出差別就改用 x264 crf18（但 60fps 橫拍 x264 慢約 6 倍）
 - [ ] 要決定：輸出檔的拍攝時間、機型等中繼資料全部沒跟著（只剩 encoder）；GPS 這幾支原片本來就沒有，沒驗到
 - [ ] 第 1 步骨架：小項 7（7-1 完成；7-2 電腦部分完成：`lib/media/preview_player.dart`、`lib/ui/preview_controller.dart`、`lib/ui/preview_view.dart`，電腦 370 個測試通過，手機還沒看）
-  - 7-4 要處理：`image_picker` 給的是 cache 裡的複本（例：`/data/user/0/com.cutlog.app/cache/<亂碼>/5092.mp4`，原檔名也沒了），剪點不能只記這個路徑
+  - R3 背景：`image_picker` 給的是 cache 裡的複本（例：`/data/user/0/com.cutlog.app/cache/<亂碼>/5092.mp4`，原檔名也沒了）
   - 小項 7 要補：app 啟動時 `AppDatabase()`（正式資料庫檔 `cutlog`）只能在手機上驗證；載入影片後要用 `validateClip` 檢查讀出的剪點（資料層不檢查，決定見下方已完成）
   - 小項 7（UI）：要決定正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`；`Directory.systemTemp` 在這支手機是 `/data/user/0/com.cutlog.app/code_cache`，系統可能清掉，不能用）；app 啟動時呼叫 `removeLeftovers()`（清存相簿的半成品）；匯出中按鈕要停用（避免連點）；抽縮圖（從小項 5 移過來）；app 啟動時呼叫「清殘留暫存檔」；改用 x264 時畫面要顯示硬體失敗原因
   - 匯出時原片的 GPS 位置會跟著複製到輸出檔，之後決定要不要清掉

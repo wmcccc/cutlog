@@ -12,6 +12,7 @@ class ImportPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(importControllerProvider);
     final loading = state is ImportLoading;
+    final notes = ref.watch(startupNotesProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('cutlog')),
@@ -28,6 +29,7 @@ class ImportPage extends ConsumerWidget {
                     : () => ref.read(importControllerProvider.notifier).pick(),
                 child: const Text('從相簿選影片'),
               ),
+              for (final note in notes) SelectableText(note),
               const SizedBox(height: 16),
               _StateView(state),
               const SizedBox(height: 16),

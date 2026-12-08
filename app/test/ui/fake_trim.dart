@@ -1,0 +1,80 @@
+import 'dart:async';
+
+import 'package:app/data/timeline_store.dart';
+import 'package:app/logic/clip.dart';
+import 'package:app/media/video_keeper.dart';
+import 'package:app/ui/import_controller.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+
+/// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
+class FakeTimelineStore implements TimelineStore {
+  /// 目前「資料庫裡」的內容；null 是從來沒存過。
+  List<Clip>? stored;
+
+  /// 每次真的存成功的內容，例：`/a.mp4 0-862`。
+  final saved = <String>[];
+
+  Object? loadError;
+  Object? saveError;
+
+  /// 不是 null 時，下一次 [save] 要等它放行。
+  Completer<void>? saveGate;
+
+  @override
+  Future<void> save(List<Clip> clips) async {
+    final gate = saveGate;
+    saveGate = null;
+    final error = saveError;
+    if (gate != null) await gate.future;
+    if (error != null) throw error;
+    stored = clips;
+    saved.add(clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
+  }
+
+  @override
+  Future<List<Clip>?> load() async {
+    if (loadError case final e?) throw e;
+    return stored;
+  }
+}
+
+/// 假的收檔器：預設原路徑照用。
+class FakeVideoKeeper implements VideoKeeper {
+  final kept = <String>[];
+  final released = <String>[];
+  String Function(String picked) rename = (p) => p;
+  Object? keepError;
+  String? releaseProblem;
+  List<String> leftoverFiles = const [];
+  Object? leftoverError;
+  String? askedInUse;
+
+  @override
+  Future<String> keep(String picked) async {
+    if (keepError case final e?) throw e;
+    kept.add(picked);
+    return rename(picked);
+  }
+
+  @override
+  Future<String?> release(String source) async {
+    released.add(source);
+    return releaseProblem;
+  }
+
+  @override
+  Future<List<String>> leftovers(String? inUse) async {
+    askedInUse = inUse;
+    if (leftoverError case final e?) throw e;
+    return leftoverFiles;
+  }
+}
+
+/// 測試不能開真的資料庫、不能搬真的檔案。
+List<Override> trimOverrides({
+  FakeTimelineStore? store,
+  FakeVideoKeeper? keeper,
+}) => [
+  timelineStoreProvider.overrideWithValue(store ?? FakeTimelineStore()),
+  videoKeeperProvider.overrideWithValue(keeper ?? FakeVideoKeeper()),
+];

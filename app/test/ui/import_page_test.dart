@@ -15,6 +15,7 @@ import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
 import 'fake_video_picker.dart';
 import 'slow_probe_runner.dart';
+import 'fake_trim.dart';
 
 const pathA = '/data/a.mp4';
 const buttonLabel = '從相簿選影片';
@@ -32,6 +33,7 @@ Future<void> showPage(
 ) => tester.pumpWidget(
   ProviderScope(
     overrides: [
+      ...trimOverrides(),
       videoPickerProvider.overrideWithValue(picker),
       mediaRunnerProvider.overrideWithValue(runner),
       // 電腦上不能真的播影片，一律用假播放器

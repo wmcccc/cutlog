@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_preview_player.dart';
 import 'fake_video_picker.dart';
+import 'fake_trim.dart';
 
 const pathA = '/data/a.mp4';
 const pathB = '/data/b.mp4';
@@ -25,6 +26,7 @@ class Env {
     );
     container = ProviderContainer.test(
       overrides: [
+        ...trimOverrides(),
         videoPickerProvider.overrideWithValue(picker),
         mediaRunnerProvider.overrideWithValue(runner),
         previewPlayerFactoryProvider.overrideWithValue(this.players.call),
@@ -349,6 +351,7 @@ void main() {
       final players = FakePlayerFactory();
       final c = ProviderContainer.test(
         overrides: [
+          ...trimOverrides(),
           importControllerProvider.overrideWithBuild(
             (ref, notifier) => ImportLoaded(
               path: pathA,

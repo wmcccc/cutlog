@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_preview_player.dart';
 import 'fake_video_picker.dart';
+import 'fake_trim.dart';
 
 const pathA = '/data/a.mp4';
 const pathB = '/data/b.mp4';
@@ -41,6 +42,7 @@ class Env {
   Env() {
     container = ProviderContainer.test(
       overrides: [
+        ...trimOverrides(),
         videoPickerProvider.overrideWithValue(
           FakeVideoPicker(() async => next),
         ),

@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/trim.dart';
 import '../media/preview_player.dart';
 import 'import_controller.dart';
+import 'trim_controller.dart';
 
 /// 預覽的狀態。
 sealed class PreviewState {
@@ -84,10 +86,18 @@ class PreviewController extends Notifier<PreviewState> {
   /// 拖之前在播放，放手跳完要繼續播。
   bool _resume = false;
 
+  /// 是我們叫它播的、還沒停：播到剪點結尾要停下來。
+  bool _rangePlaying = false;
+
   @override
   PreviewState build() {
     ref.listen<ImportState>(importControllerProvider, (_, next) {
       _follow(next);
+    });
+    // 播放中改了剪點，新的結尾可能已經過了
+    ref.listen<TrimState>(trimControllerProvider, (_, _) {
+      final player = _player;
+      if (player != null) _stopAtEnd(_session, player);
     });
     ref.onDispose(() {
       _session++;
@@ -159,6 +169,57 @@ class PreviewController extends Notifier<PreviewState> {
     _player = player;
     player.addListener(() => _onPlayerChanged(session, player));
     state = PreviewReady(path: path, player: player, status: status);
+
+    // 讀回的剪點開頭不是 0：停在開頭
+    final start = _range(path)?.start;
+    if (start != null && start > Duration.zero) {
+      try {
+        await player.seekTo(start);
+      } catch (e, stack) {
+        _fail(session, player, path, '跳到剪點開頭失敗', e, stack);
+      }
+    }
+  }
+
+  /// [path] 這支影片的剪點範圍；還沒有剪點是 null。
+  ({Duration start, Duration end})? _range(String path) {
+    final trim = ref.read(trimControllerProvider);
+    if (trim is! TrimReady || trim.path != path) return null;
+    return (
+      start: frameToDuration(trim.clip.start),
+      end: frameToDuration(trim.clip.end),
+    );
+  }
+
+  /// 位置不在剪點範圍裡（播放要從開頭開始）。
+  static bool _outside(
+    ({Duration start, Duration end}) range,
+    Duration position,
+  ) => position < range.start || position >= range.end;
+
+  /// 播到剪點結尾：暫停並跳回開頭。
+  void _stopAtEnd(int session, PreviewPlayer player) {
+    if (!_rangePlaying) return;
+    final current = state;
+    if (current is! PreviewReady || !identical(player, current.player)) return;
+    final range = _range(current.path);
+    if (range == null) return;
+    final status = player.status;
+    // 播放器的總長度可能比剪點結尾短一點，播到底就算到了
+    final end = status.duration > Duration.zero && status.duration < range.end
+        ? status.duration
+        : range.end;
+    if (status.position < end) return;
+    _rangePlaying = false;
+    unawaited(() async {
+      try {
+        await player.pause();
+        if (!_isCurrent(session)) return;
+        await player.seekTo(range.start);
+      } catch (e, stack) {
+        _fail(session, player, current.path, '播到剪點結尾時停不下來', e, stack);
+      }
+    }());
   }
 
   static String? _problemOf(PreviewStatus status) {
@@ -193,6 +254,7 @@ class PreviewController extends Notifier<PreviewState> {
       status: status,
       scrub: current.scrub,
     );
+    _stopAtEnd(session, player);
   }
 
   bool _isCurrent(int session) => ref.mounted && session == _session;
@@ -205,9 +267,17 @@ class PreviewController extends Notifier<PreviewState> {
     final session = _session;
     try {
       if (player.status.isPlaying) {
+        _rangePlaying = false;
         await player.pause();
       } else {
-        if (current.ended) await player.seekTo(Duration.zero);
+        final range = _range(current.path);
+        if (range != null &&
+            (current.ended || _outside(range, player.status.position))) {
+          await player.seekTo(range.start);
+        } else if (current.ended) {
+          await player.seekTo(Duration.zero);
+        }
+        _rangePlaying = true;
         await player.play();
       }
     } catch (e, stack) {
@@ -225,6 +295,7 @@ class PreviewController extends Notifier<PreviewState> {
     _dragging = true;
     final playing = player.status.isPlaying;
     _resume = _resume || playing;
+    _rangePlaying = false;
     _setScrub(current.scrub ?? player.status.position);
     if (!playing) return;
     try {
@@ -265,7 +336,15 @@ class PreviewController extends Notifier<PreviewState> {
       // 在結尾按播放，套件會跳回 0 秒，所以停在結尾
       final resume = _resume && target < player.status.duration;
       _resume = false;
-      if (resume) await player.play();
+      if (resume) {
+        final range = _range(current.path);
+        if (range != null && _outside(range, target)) {
+          await player.seekTo(range.start);
+          if (stale()) return;
+        }
+        _rangePlaying = true;
+        await player.play();
+      }
     } catch (e, stack) {
       _fail(session, player, current.path, '拖動後跳轉失敗', e, stack);
       return;
@@ -288,6 +367,7 @@ class PreviewController extends Notifier<PreviewState> {
   /// app 切到背景時呼叫：播放中就暫停，回來也不自動播。
   Future<void> pauseForBackground() async {
     _resume = false;
+    _rangePlaying = false;
     final current = state;
     if (current is! PreviewReady) return;
     final player = current.player;
@@ -318,6 +398,7 @@ class PreviewController extends Notifier<PreviewState> {
   Future<void> _closeCurrent() async {
     _dragging = false;
     _resume = false;
+    _rangePlaying = false;
     final old = _player;
     _player = null;
     if (old != null) await _closeQuietly(old);
