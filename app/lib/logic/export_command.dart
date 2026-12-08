@@ -78,8 +78,9 @@ void _checkOutputPath(String path, {required String input}) {
   if (path.contains('\u0000')) {
     throw ArgumentError('輸出路徑含有空字元，不能使用');
   }
-  if (!path.toLowerCase().endsWith('.mp4')) {
-    throw ArgumentError('輸出檔必須是 .mp4：$path');
+  // 只收小寫：存相簿那邊只認小寫 .mp4，大寫匯出了也存不進相簿
+  if (!path.endsWith('.mp4')) {
+    throw ArgumentError('輸出檔必須是 .mp4（副檔名只能小寫）：$path');
   }
   if (path == input) {
     throw ArgumentError('輸出不能跟原片是同一個檔案：$path');

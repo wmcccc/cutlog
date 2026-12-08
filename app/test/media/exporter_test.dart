@@ -247,6 +247,61 @@ void main() {
       );
     });
 
+    test('67. 點開頭的檔名：匯出時就擋掉（相簿看不到），說明原因，什麼都不做', () async {
+      final h = Harness();
+      for (final name in ['.hidden.mp4', '..a.mp4', '.中文.mp4', '. a.mp4']) {
+        await expectLater(
+          h.export(fileName: name),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.message.toString(),
+              'message',
+              allOf(contains('點開頭'), contains(name)),
+            ),
+          ),
+          reason: '檔名 "$name"',
+        );
+      }
+      expect(h.runner.ffmpegCalls, isEmpty);
+      expect(h.runner.probeCalls, isEmpty);
+      expect(Directory(h.cutlogDir).existsSync(), isFalse);
+    });
+
+    test('69. 副檔名不是小寫（.MP4 存不進相簿）：匯出時就擋掉，說明原因，什麼都不做', () async {
+      final h = Harness();
+      for (final name in ['a.MP4', 'a.Mp4', 'a.mP4', '影片.MP4']) {
+        await expectLater(
+          h.export(fileName: name),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.message.toString(),
+              'message',
+              allOf(contains('小寫'), contains(name)),
+            ),
+          ),
+          reason: '檔名 "$name"',
+        );
+      }
+      expect(h.runner.ffmpegCalls, isEmpty);
+      expect(h.runner.probeCalls, isEmpty);
+      expect(Directory(h.cutlogDir).existsSync(), isFalse);
+    });
+
+    test('70. 檔名本身有大寫、副檔名小寫：照常匯出', () async {
+      final h = Harness();
+      final result = await h.export(fileName: 'OUT.mp4');
+      expect(File(result.outputPath).existsSync(), isTrue);
+    });
+
+    test('68. 點在中間、或開頭是空白再接點：照常匯出', () async {
+      for (final name in ['我的.影片.mp4', 'a..b.mp4', ' .a.mp4']) {
+        final h = Harness();
+        final result = await h.export(fileName: name);
+        expect(result.outputPath, '${h.cutlogDir}/$name', reason: name);
+        expect(File(result.outputPath).existsSync(), isTrue, reason: name);
+      }
+    });
+
     test('12. 剪點超過影片長度：ClipException，不執行 FFmpeg', () async {
       final h = Harness(); // 影片 864 格
       await expectLater(
@@ -880,8 +935,9 @@ void main() {
       expect(Exporter.tempPathFor('/a b/我的.mp4'), '/a b/我的.cutlog-tmp.mp4');
     });
 
-    test('59. 副檔名大寫：暫存檔一律小寫的 .cutlog-tmp.mp4', () {
-      expect(Exporter.tempPathFor('/a/B.MP4'), '/a/B.cutlog-tmp.mp4');
+    test('59. 副檔名不是小寫：ArgumentError', () {
+      expect(() => Exporter.tempPathFor('/a/B.MP4'), throwsArgumentError);
+      expect(() => Exporter.tempPathFor('/a/b.Mp4'), throwsArgumentError);
     });
 
     test('60. 不是 .mp4、或本來就是暫存檔名：ArgumentError', () {

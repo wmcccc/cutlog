@@ -277,7 +277,7 @@ void main() {
       }
     });
 
-    test('24. 輸出不是 .mp4：報錯；大小寫不分', () {
+    test('24. 輸出不是小寫 .mp4：報錯（大寫 .MP4 存不進相簿，也擋）', () {
       for (final path in [
         '/data/out',
         '/data/out.txt',
@@ -288,7 +288,10 @@ void main() {
       ]) {
         expectArgError(() => build(0, 60, outputPath: path), ['.mp4']);
       }
-      for (final path in ['/data/out.mp4', '/data/OUT.MP4', '/data/Out.Mp4']) {
+      for (final path in ['/data/OUT.MP4', '/data/Out.Mp4', '/data/out.mP4']) {
+        expectArgError(() => build(0, 60, outputPath: path), ['小寫', path]);
+      }
+      for (final path in ['/data/out.mp4', '/data/OUT.mp4']) {
         expect(() => build(0, 60, outputPath: path), returnsNormally);
       }
     });
@@ -360,7 +363,7 @@ void main() {
       expect(messageOf(() => build(0, 60, outputPath: '  ')), '輸出路徑是空的');
       expect(
         messageOf(() => build(0, 60, outputPath: '/data/out.txt')),
-        '輸出檔必須是 .mp4：/data/out.txt',
+        '輸出檔必須是 .mp4（副檔名只能小寫）：/data/out.txt',
       );
       expect(
         messageOf(() => build(0, 60, outputPath: input)),

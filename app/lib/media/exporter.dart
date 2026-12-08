@@ -94,8 +94,8 @@ class Exporter {
 
   /// /a/b.mp4 → /a/b.cutlog-tmp.mp4
   static String tempPathFor(String outputPath) {
-    if (!outputPath.toLowerCase().endsWith('.mp4')) {
-      throw ArgumentError('輸出檔必須是 .mp4：$outputPath');
+    if (!outputPath.endsWith('.mp4')) {
+      throw ArgumentError('輸出檔必須是 .mp4（副檔名只能小寫）：$outputPath');
     }
     if (outputPath.endsWith(tempSuffix)) {
       throw ArgumentError('這已經是暫存檔名：$outputPath');
@@ -360,12 +360,16 @@ class Exporter {
     }
     if (name.contains('\u0000')) throw ArgumentError('檔名含有空字元，不能使用');
     if (name == '.' || name == '..') throw ArgumentError('檔名不合法：$name');
-    final lower = name.toLowerCase();
-    if (!lower.endsWith('.mp4') || lower == '.mp4') {
-      throw ArgumentError('檔名必須是「名稱.mp4」：$name');
+    // 只收小寫：存相簿那邊只認小寫 .mp4，大寫匯出了也存不進相簿
+    if (!name.endsWith('.mp4') || name == '.mp4') {
+      throw ArgumentError('檔名必須是「名稱.mp4」（副檔名只能小寫）：$name');
     }
     if (name.endsWith(tempSuffix)) {
       throw ArgumentError('$tempSuffix 結尾的檔名是暫存檔專用：$name');
+    }
+    // 系統把點開頭的檔案當隱藏檔：匯出得了，但存進相簿也看不到
+    if (name.startsWith('.')) {
+      throw ArgumentError('點開頭的檔名在相簿裡看不到：$name');
     }
   }
 
