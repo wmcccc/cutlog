@@ -11,13 +11,14 @@
 - 讀相簿權限 `READ_MEDIA_VIDEO`：查了官方文件，正式 app 不需要、手機自動測試需要；先留著，記在 `docs/tech-decisions.md` 已知限制，app 做完前再檢查（使用者決定，不上架 Google Play）
 - 已刪（使用者同意）：整個 `spike/`（結果已在 `docs/archive/`，要找舊程式看 git 紀錄）
 - 已升級（使用者同意）：`CLAUDE.md` 加 3 條（改檔用 Edit 工具、假資料照手機實測、驗證看實際結果）、`workflow.md` 加「刪檔用 `rm`」；手機相關的坑和原本在這裡的手機規則搬到 `docs/device-testing.md`「注意事項」
-- 還沒做：手機上的測試匯出
+- 已清（使用者同意）：手機 `Movies/cutlog/` 的 12 支測試匯出（含 1 支在垃圾桶）、`com.example.spike` 和 2 個安裝檔、cutlog 的 app 資料；清完開 app 是空白畫面、沒有殘留影片提示
+- 整理全部做完
 
-接下來：使用者看差異、commit，整理完把 `feat/01-skeleton` merge 到 `master`
+接下來：使用者 commit，把 `feat/01-skeleton` merge 到 `master`
 
 ## 手機
 規則、指令、注意事項見 `docs/device-testing.md`。
-- 手機現況（2026-12-09）：裝的是目前程式的正式版（預設參數）；目前剪點是 145 秒長片整段；`Movies/cutlog/` 有 12-08 的 11 支測試匯出（清掉前要問使用者），其中 `cutlog_20261208_232312.mp4` 被換成 1 秒版本；app 裡有一支沒用到的舊影片（開 app 會列出）；檔案管理的「安裝未知應用程式」可能開著
+- 手機現況（2026-12-09 清理後）：裝的是目前程式的正式版（預設參數），app 資料已清空（沒有剪點、沒有影片）；`Movies/cutlog/` 是空的；舊實驗 app `com.example.spike` 和它的安裝檔已刪；讀相簿權限被清資料一起收回，跑手機自動測試前要再 `pm grant`；檔案管理的「安裝未知應用程式」可能開著
 
 ## 待做
 - [ ] 背景匯出／背景存相簿（要前景服務 + 通知）：新需求，排進 roadmap 前要先討論；目前要開著 app
