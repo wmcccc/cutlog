@@ -5,14 +5,13 @@
 第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）、2（原生 MediaStore）、3（FFmpeg 直接寫 `Movies/`）的手機實測做完，含方法 2 強制關掉重測（結果見 spec 的 R1）。已決定採用方法 2（記在 `docs/tech-decisions.md`），`gal` 套件和它專用的程式、測試已移除，手機測試程式裡方法 3 的部分也已刪掉（舊程式在 commit `ad10e7d`）。匯出時就擋掉點開頭的檔名、副檔名不是小寫 `.mp4` 的檔名（跟存相簿一致；之前接受大寫是 AI 自己決定的，已改掉）。
 
 接下來照順序（每步先問使用者）：
-1. 清手機測試檔（見下方「手機現況」）
-2. 要問使用者：要不要把兩個坑記進 `ai-incidents.md`（解除安裝後 `adb install` 被 MIUI 自動取消 → 改 `adb push` 後手動安裝；半成品要等幾分鐘再查才能下結論）
+1. 要問使用者：要不要把兩個坑記進 `ai-incidents.md`（解除安裝後 `adb install` 被 MIUI 自動取消 → 改 `adb push` 後手動安裝；半成品要等幾分鐘再查才能下結論）
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`
-- 手機現況（2026-12-08）：裝的是方法 2 強制關掉測試版（打開會重跑、做 4GB 假檔，不要點開）；測試檔：`Movies/cutlog-m3/cutlog/` 24 個、`Movies/cutlog-m3-speed/` 3 支、`Download/cutlog-m3-reinstall.apk`；`Movies/cutlog/` 15 個（14 支舊的 + 1MB 假檔 `cutlog_kill_save.mp4`）、`Pictures/cutlog/` 14 支（之後沒再查）；檔案管理的「安裝未知應用程式」可能開著
+- 手機現況（2026-12-08）：裝的是方法 2 強制關掉測試版（打開會重跑、做 4GB 假檔，不要點開；之後裝正式版蓋過）；測試檔已全部清掉（`Movies/cutlog-m3/`、`Movies/cutlog-m3-speed/`、`Movies/cutlog/`、`Pictures/cutlog/`、`Download/cutlog-m3-reinstall.apk`，含相簿紀錄）；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
 - 正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`）還沒決定
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
