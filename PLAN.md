@@ -2,7 +2,7 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2～7-5 電腦部分完成。7-6 手機驗收進行中（正式版與 x264 備案已通過，剩 R2／R3）。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6、7-1 完成；7-2～7-5 電腦部分完成。7-6 手機驗收進行中（正式版與 x264 備案已通過；R2／R3 已定案，剩對 9 條驗收與整理）。
 
 7-5 已做（2026-12-08，電腦 743 個測試通過、release 打包成功）：`lib/logic/export_name.dart`、`lib/ui/export_controller.dart`、`export_view.dart`、開 app 檢查、匯出時暫停預覽和第二段縮圖。
 - 7-6 手機要特別看：匯出中取消；匯出時按播放會怎樣（播放鍵沒停用，只暫停一次）；縮圖暫停有沒有讓匯出變快；暫停後第二段縮圖有沒有重做完
@@ -18,30 +18,27 @@
 - 匯出時暫停第二段縮圖：量過，保留（數字見 `docs/tech-decisions.md`）；暫停後縮圖有重做完（每次 727 張）。量法：`device_test` 加 `--dart-define=PAUSE_ONLY=true`
 - R2／R3／R4 實驗（2026-12-08）：`device_test` 加 `--dart-define=STORE_ONLY=true`（`device_test/stores.dart`，分 3 階段，每次啟動跑一段）。R4 定方法 1（見 spec）。
   - R2 量到：145 秒片第一次做縮圖兩種都約 13.5 秒、31.4 MB；重開 app 方法 2 用 0.04 秒直接拿到，方法 1 要重做（14.6 秒）
-  - R3 量到（影片是自己複製模擬，不是真的選片器）：方法 1 搬檔不到 1 毫秒、暫存區沒殘留；重開後兩種都還在
+  - R2 定案方法 2（使用者，2026-12-08；數字見 spec）。程式預設值已改成 `cached`（驗收時確認重開秒出縮圖）
+  - R3 定案方法 1（使用者，2026-12-09；結果見 spec）。本來就是預設值，程式沒改
   - 沒量成：「清快取後」那段。`adb shell pm clear --cache-only` 卡超過 10 分鐘、沒清，原因沒查出
-  - R2 定案方法 2（使用者，2026-12-08；數字見 spec）。程式預設值已改成 `cached`（手機上裝的還是舊版，驗收時重裝確認重開秒出縮圖）
-  - R3 方法 3 沒量（要點選片器），等使用者有空在手機上選幾次片再量、再決定；方法 1 真正的代價是選片器先複製整支影片（多佔空間、時間沒量到）
-  - 手機已裝回正式版（2026-12-08，預設參數，裝完沒打開檢查）
-- 還沒做：(1) R3 使用者選 (2) 對 specs/01 的 9 條驗收、更新文件、移除沒採用的實驗程式（要同意）
+- 還沒做：對 specs/01 的 9 條驗收、更新文件、移除沒採用的實驗程式（要同意）
 
 7-4 已做（2026-12-08，電腦 616 個測試通過、release 打包成功）：`lib/logic/trim.dart`、`lib/ui/trim_controller.dart`、`lib/media/video_keeper.dart`（R3 方法 1、2）、`lib/media/app_directory.dart`（R4 兩種）、只播剪點範圍、開 app 讀回。
 - R3 方法 3 已做（電腦 660 個測試通過、`VIDEO_KEEP=uri` 的 release 打包成功）：原生 `ContentVideos.kt`、`lib/media/content_videos.dart`、`content_uri_runner.dart`（FFmpeg 執行前把 content URI 換成 `saf:` 代號）；影片確定能用才保留權限
 - 打包參數：`--dart-define=VIDEO_KEEP=move`（預設）／`cache`／`uri`；`--dart-define=APP_DIR=path_provider`（預設）／`channel`
 - 7-6 手機要特別看：播放中按「設為開頭／結尾」差多少（播放位置每 0.1 秒才更新）；剪點結尾就是影片結尾時，播完有沒有停在開頭（播放器自己的「播完」處理可能蓋掉我們的跳轉）
-- 7-6 方法 3 要特別看（電腦測不到原生部分）：選片、取消、播放、縮圖、匯出讀不讀得到；強制關掉、重開機後還在不在；原片刪掉／修剪後的錯誤訊息；換影片後舊權限有沒有放掉；雲端影片會不會很久
 
 **小項 7 的工作方式（使用者 2026-12-08 指定）**：使用者已同意完整計劃 `/home/ninaw/.claude/plans/stateful-wibbling-panda-of-f18f64d3-9011-48a7-8876-db8bf7d339ea.md`（7-2～7-6 全部案例、R2／R3／R4 實驗、5 個決定照計劃的建議）。照計劃連續做電腦部分（7-3 → 7-4 → 7-5），不用每小步停；要裝機、要選實驗方法、要加套件、同一錯誤修兩次沒好時才停。寫每塊測試前先把案例想到沒漏。
 
 接下來：
-1. 7-6 上面「還沒做」兩項；能自動做的 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器
+1. 7-6 上面「還沒做」那項；能自動做的 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
 - 分支：`feat/01-skeleton`（整步做完才 merge 到 `master`）
 - 縮圖位置實驗 R2 打包參數：`--dart-define=THUMB_STORE=cached`（預設，方法 2）／`temp`（方法 1，整理時刪）。方法 2 重選同一支影片不會命中快取（`image_picker` 每次給新路徑），「重開秒開」要等 7-4 存了路徑才量得到
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`
-- 手機現況（2026-12-08）：裝的是目前程式的正式版（預設參數）；`Movies/cutlog/` 有今天的測試匯出（清掉前要問使用者）；長片的剪點結尾被改成 10.117 秒；檔案管理的「安裝未知應用程式」可能開著
+- 手機現況（2026-12-09）：裝的是目前程式的正式版（預設參數）；目前剪點是 145 秒長片整段；`Movies/cutlog/` 有 12-08 的測試匯出（清掉前要問使用者），其中 `cutlog_20261208_232312.mp4` 被換成 1 秒版本；app 裡有一支沒用到的舊影片（開 app 會列出）；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
 
