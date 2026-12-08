@@ -4,6 +4,7 @@
 // 只測 P6（存到一半被關掉）：再加 --dart-define=P6_ONLY=true
 // 只測速度和切到背景（P15、P16）：再加 --dart-define=SPEED_ONLY=true
 // 只測空間不足（P14，要先把手機塞到只剩約 100MB）：--dart-define=SPACE_ONLY=true
+// 比較匯出時暫停第二段縮圖有沒有比較快：--dart-define=PAUSE_ONLY=true
 // 開正式 app 畫面、但匯出時硬體編碼一定失敗（看改用 x264 的畫面）：
 // --dart-define=FORCE_X264=true（不跑自動測試，上面幾個開關無效）
 // 存相簿一律用原生 MediaStore（存到 Movies/cutlog）。
@@ -22,6 +23,8 @@ import 'package:app/media/exporter.dart';
 import 'package:app/media/ffmpeg_kit_runner.dart';
 import 'package:app/media/gallery_saver.dart';
 import 'package:app/media/media_runner.dart';
+import 'package:app/media/thumbnailer.dart';
+import 'package:app/logic/thumb_index.dart';
 import 'package:app/media/video_info.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
@@ -39,6 +42,7 @@ const p6Only = bool.fromEnvironment('P6_ONLY');
 const speedOnly = bool.fromEnvironment('SPEED_ONLY');
 const spaceOnly = bool.fromEnvironment('SPACE_ONLY');
 const forceX264 = bool.fromEnvironment('FORCE_X264');
+const pauseOnly = bool.fromEnvironment('PAUSE_ONLY');
 
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
@@ -109,6 +113,10 @@ Future<void> _runAll() async {
     if (base == null) return;
     if (galleryOnly || p6Only || speedOnly || spaceOnly) {
       await _gallery(base);
+      return;
+    }
+    if (pauseOnly) {
+      await _pauseComparison(base);
       return;
     }
     if (await _leftoverCheck(base)) return;
@@ -1160,5 +1168,186 @@ Future<bool> _sameBytes(String a, String b) async {
   } finally {
     await first.close();
     await second.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 7-6：匯出時暫停第二段縮圖，有沒有比較快
+
+enum PauseMode {
+  paused('A 暫停縮圖（正式版做法）'),
+  together('B 不暫停'),
+  exportOnly('C 只匯出、不做縮圖');
+
+  const PauseMode(this.label);
+
+  final String label;
+}
+
+/// 每種做法跑幾次。
+const pauseRounds = 3;
+
+/// 第一段做完後多久按匯出（讓第二段先開始跑，像真人操作）。
+const pressExportAfter = Duration(seconds: 2);
+
+Future<void> _pauseComparison(String base) async {
+  final dir = Directory('$base/pause');
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+  dir.createSync(recursive: true);
+
+  final info = await readVideoInfo(runner, longVideo);
+  note('影片', _describeInfo(info));
+
+  var leftForeground = false;
+  final lifecycle = AppLifecycleListener(
+    onStateChange: (state) {
+      log('INFO app 狀態變成 ${state.name}');
+      if (state != AppLifecycleState.resumed) leftForeground = true;
+    },
+  );
+
+  final exportMs = {for (final m in PauseMode.values) m: <int>[]};
+  final bothMs = {for (final m in PauseMode.values) m: <int>[]};
+  final counts = <int>{};
+  try {
+    status.value = '熱身中（不算數）';
+    await _pauseRun(dir.path, info, PauseMode.exportOnly, '熱身');
+
+    for (var round = 0; round < pauseRounds; round++) {
+      // 每輪換順序，手機變熱不會只害到同一種
+      for (var k = 0; k < PauseMode.values.length; k++) {
+        final mode = PauseMode.values[(round + k) % PauseMode.values.length];
+        final name = '第 ${round + 1} 輪 ${mode.label}';
+        await Future<void>.delayed(const Duration(seconds: 10));
+        status.value = '$name\n請讓手機亮著、不要離開這個畫面';
+        leftForeground =
+            WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+        final run = await _pauseRun(dir.path, info, mode, name);
+        if (run == null) continue;
+        if (leftForeground) {
+          fail(name, '中途 app 離開畫面，這次的數字不算');
+          continue;
+        }
+        exportMs[mode]!.add(run.exportMs);
+        bothMs[mode]!.add(run.bothMs);
+        if (run.thumbs != null) counts.add(run.thumbs!);
+      }
+    }
+  } finally {
+    lifecycle.dispose();
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+  }
+
+  for (final mode in PauseMode.values) {
+    note(
+      '彙整 ${mode.label}',
+      '匯出 ${_summary(exportMs[mode]!)}\n'
+          '匯出和縮圖都做完 ${_summary(bothMs[mode]!)}',
+    );
+  }
+  final expected = info.videoSeconds * fineThumbsPerSecond;
+  if (counts.length == 1 && (counts.single - expected).abs() <= 1) {
+    pass(
+      '第二段縮圖每次張數一樣、數量正確',
+      '${counts.single} 張（應約 ${expected.toStringAsFixed(1)}）',
+    );
+  } else {
+    fail(
+      '第二段縮圖每次張數一樣、數量正確',
+      '出現過的張數 $counts，應約 ${expected.toStringAsFixed(1)}',
+    );
+  }
+}
+
+String _summary(List<int> ms) {
+  if (ms.isEmpty) return '沒有有效數字';
+  final sorted = [...ms]..sort();
+  return '中間值 ${sorted[sorted.length ~/ 2]} ms，各次 $ms';
+}
+
+/// 跑一次；失敗回傳 null（已經記成 FAIL）。時間都從「按匯出」起算。
+Future<({int exportMs, int bothMs, int? thumbs})?> _pauseRun(
+  String dir,
+  VideoInfo info,
+  PauseMode mode,
+  String name,
+) async {
+  ThumbJob? job;
+  try {
+    final watch = Stopwatch();
+    int? fineDoneMs;
+    Future<ThumbSet>? fine;
+    if (mode != PauseMode.exportOnly) {
+      job = Thumbnailer(runner).start(
+        videoPath: longVideo,
+        videoLength: Duration(
+          microseconds: (info.videoSeconds * Duration.microsecondsPerSecond)
+              .round(),
+        ),
+        directory: '$dir/thumbs',
+      );
+      var fineDone = false;
+      fine = job.fine.then((set) {
+        fineDone = true;
+        if (watch.isRunning) fineDoneMs = watch.elapsedMilliseconds;
+        return set;
+      });
+      // 先接住，免得第一段失敗時第二段的錯誤沒人收
+      unawaited(fine.then<void>((_) {}, onError: (Object _) {}));
+      await job.coarse;
+      await Future<void>.delayed(pressExportAfter);
+      if (fineDone) {
+        fail(name, '按匯出前第二段縮圖就做完了，比不出差別');
+        return null;
+      }
+    }
+
+    watch.start();
+    if (mode == PauseMode.paused) await job!.pause();
+    final result = await Exporter(runner).export(
+      Clip(file: longVideo, start: 0, end: info.lengthInFrames),
+      baseDirectory: dir,
+      fileName: 'pause.mp4',
+    );
+    final exportMs = watch.elapsedMilliseconds;
+    await File(result.outputPath).delete();
+    if (result.encoderUsed != Encoder.hardware) {
+      fail(name, '沒有用到硬體編碼，這次不算\n${result.hardwareFailure}');
+      return null;
+    }
+    if (mode == PauseMode.paused && fineDoneMs != null) {
+      fail(name, '暫停中第二段縮圖卻做完了（$fineDoneMs ms）');
+      return null;
+    }
+
+    if (mode == PauseMode.paused) job!.resume();
+    ThumbSet? set;
+    if (fine != null) {
+      set = await fine.timeout(const Duration(minutes: 5));
+      final empty = set.files
+          .where((f) => !File(f).existsSync() || File(f).lengthSync() == 0)
+          .toList();
+      if (empty.isNotEmpty) {
+        fail(name, '有 ${empty.length} 張縮圖不存在或是空的，例如 ${empty.first}');
+        return null;
+      }
+    }
+    final fineMs = fineDoneMs;
+    final bothMs = fineMs != null && fineMs > exportMs ? fineMs : exportMs;
+    note(
+      name,
+      '匯出 $exportMs ms'
+      '${fine == null ? '' : '，第二段縮圖在第 $fineMs ms 做完（${set!.files.length} 張）'}',
+    );
+    return (exportMs: exportMs, bothMs: bothMs, thumbs: set?.files.length);
+  } catch (e, stack) {
+    fail(name, '$e\n$stack');
+    return null;
+  } finally {
+    // 失敗時也要停乾淨，不能影響下一次
+    if (job != null) {
+      await job.cancel();
+      await job.fine.then<void>((_) {}, onError: (Object _) {});
+    }
   }
 }
