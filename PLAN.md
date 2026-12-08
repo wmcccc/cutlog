@@ -2,10 +2,10 @@
 
 只放進度。
 
-第 1 步骨架（`specs/01-skeleton.md`），小項 6：存相簿（R1）進行中。方法 1（`gal`）、2（原生 MediaStore）、3（FFmpeg 直接寫 `Movies/`）的手機實測做完，含方法 2 強制關掉重測（結果見 spec 的 R1）。已決定採用方法 2（記在 `docs/tech-decisions.md`），`gal` 套件和它專用的程式、測試已移除，手機測試程式裡方法 3 的部分也已刪掉（舊程式在 commit `ad10e7d`）。匯出時就擋掉點開頭的檔名、副檔名不是小寫 `.mp4` 的檔名（跟存相簿一致；之前接受大寫是 AI 自己決定的，已改掉）。
+第 1 步骨架（`specs/01-skeleton.md`）：小項 1～6 完成，下一個是小項 7（UI 層）。
 
 接下來照順序（每步先問使用者）：
-1. 要問使用者：要不要把兩個坑記進 `ai-incidents.md`（解除安裝後 `adb install` 被 MIUI 自動取消 → 改 `adb push` 後手動安裝；半成品要等幾分鐘再查才能下結論）
+1. 開始小項 7：先讀 spec 的小項 7 和 R2，說明現況、列計劃給使用者看
 
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件
 
@@ -13,22 +13,20 @@
 - 手機相簿測試打包參數：`--dart-define=GALLERY_ONLY=true`／`P6_ONLY=true`／`SPEED_ONLY=true`／`SPACE_ONLY=true`
 - 手機現況（2026-12-08）：裝的是方法 2 強制關掉測試版（打開會重跑、做 4GB 假檔，不要點開；之後裝正式版蓋過）；測試檔已全部清掉（`Movies/cutlog-m3/`、`Movies/cutlog-m3-speed/`、`Movies/cutlog/`、`Pictures/cutlog/`、`Download/cutlog-m3-reinstall.apk`，含相簿紀錄）；檔案管理的「安裝未知應用程式」可能開著
 - 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束
-- 正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`）還沒決定
 - 手機測試打包：`cd app && flutter build apk --release --target device_test/main.dart --target-platform android-arm64 --split-per-abi`，包名 `com.cutlog.app`；POCO 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝
-- `Directory.systemTemp` 在這支手機是 `/data/user/0/com.cutlog.app/code_cache`（不是 cache，系統可能清掉），小項 6／7 決定正式輸出位置時要注意
 
 ## 待做
 - [ ] 背景匯出／背景存相簿（要前景服務 + 通知）：新需求，排進 roadmap 前要先討論；目前要開著 app
 - [ ] 要決定：硬體編碼輸出的位元率只有原片的 72～95%（我們要求跟原片一樣，編碼器沒做到），SSIM 也比 x264 低一點（橫拍 0.977 對 0.987）；關係到「畫質不能變差」，之後看得出差別就改用 x264 crf18（但 60fps 橫拍 x264 慢約 6 倍）
 - [ ] 要決定：輸出檔的拍攝時間、機型等中繼資料全部沒跟著（只剩 encoder）；GPS 這幾支原片本來就沒有，沒驗到
-- [ ] 第 1 步骨架：小項 6～7
+- [ ] 第 1 步骨架：小項 7
   - 小項 7 要補：app 啟動時 `AppDatabase()`（正式資料庫檔 `cutlog`）只能在手機上驗證；載入影片後要用 `validateClip` 檢查讀出的剪點（資料層不檢查，決定見下方已完成）
-  - 小項 6（存相簿）：輸出到公開 Movies 資料夾時，相簿可能看到還沒寫完的暫存檔，要確認
-  - 小項 7（UI）：若採用方法 2，app 啟動時呼叫 `removeLeftovers()`；匯出中按鈕要停用（避免連點）；抽縮圖（從小項 5 移過來）；app 啟動時呼叫「清殘留暫存檔」；改用 x264 時畫面要顯示硬體失敗原因
+  - 小項 7（UI）：要決定正式的匯出資料夾（`gallery_saver` 的 `exportDirectory`；`Directory.systemTemp` 在這支手機是 `/data/user/0/com.cutlog.app/code_cache`，系統可能清掉，不能用）；app 啟動時呼叫 `removeLeftovers()`（清存相簿的半成品）；匯出中按鈕要停用（避免連點）；抽縮圖（從小項 5 移過來）；app 啟動時呼叫「清殘留暫存檔」；改用 x264 時畫面要顯示硬體失敗原因
   - 匯出時原片的 GPS 位置會跟著複製到輸出檔，之後決定要不要清掉
   - 還沒排進哪一項：輸出檔名產生函式（`cutlog_年月日_時分秒`，時間當參數傳入，測試不用等真實時間）；之後想讓使用者選輸出格式（要先改 `specs/product.md`、`specs/roadmap.md`，每種格式要各自實驗畫質）
 
 ## 已完成
+- [x] 第 1 步小項 6：存相簿（R1）。三種方法手機實測後採用方法 2：自己寫 Android 原生 MediaStore（`MediaStoreSaver.kt`、`MediaStoreGalleryWriter`），存到 `Movies/cutlog/`；強制關掉時半成品保持隱藏、下次開 app 清掉。移除套件 `gal`。匯出時就擋掉相簿存不進去的檔名（點開頭、副檔名不是小寫 `.mp4`）。電腦 275 個測試通過（2026-12-08）
 - [x] 第 1 步小項 5：媒體引擎層（FFmpeg 匯出 + ffprobe 驗證）。新增套件 `ffmpeg_kit_flutter_new_min_gpl`；`lib/media/`（`media_runner`、`video_info`、`exporter`、`ffmpeg_kit_runner`）；`export_command` 加編碼器參數。流程：寫暫存檔 → ffprobe 驗證 → 改名成正式檔、不覆蓋；硬體失敗自動改 x264 並保留硬體錯誤；取消不重跑。長度誤差允許 2 格（手機影片實際幀率如 60.024，會多收 1 格）。電腦 225 個測試通過；手機（POCO F7 Pro）測 7 種剪法 × 硬體／x264，另含取消、連續匯出 10 次、強制關掉後清暫存檔：通過 39、失敗 0（2026-12-07）
 - [x] 安裝 Flutter、Android 工具（WSL）（2026-11-26）
 - [x] git repo 與文件（2026-11-26）
