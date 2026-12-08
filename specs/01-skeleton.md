@@ -167,6 +167,11 @@
 | 1 | 官方套件 `path_provider`（原本就間接裝了，2026-12-08 使用者同意改成直接使用） | 路徑、程式碼量、好不好測 |
 | 2 | `MediaStoreSaver.kt` 的頻道多一個方法回傳 `filesDir` | 同上 |
 
+結果（2026-12-08，手機 release，`device_test` 加 `--dart-define=STORE_ONLY=true`）：
+- 兩種路徑一樣（`/data/user/0/com.cutlog.app/files`），強制關掉重開後也不變。
+- 各叫 20 次：方法 1 第一次 13 微秒、中間值 5 微秒；方法 2 第一次約 3.2 毫秒、中間值 25 微秒。
+- **採用方法 1**（使用者決定）：結果一樣，不用多維護 Android 原生程式。
+
 ### 小項（由內往外）
 1. 建立 `app/` 空專案和四層資料夾，`flutter analyze` 通過
 2. 邏輯層：時間軸片段 `{file, start, end}`（格數，單位見 `docs/tech-decisions.md`）、秒數與格數換算、剪點檢查（0 ≤ start < end ≤ 影片格數）、JSON 轉換

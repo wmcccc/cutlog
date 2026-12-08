@@ -5,6 +5,7 @@
 // 只測速度和切到背景（P15、P16）：再加 --dart-define=SPEED_ONLY=true
 // 只測空間不足（P14，要先把手機塞到只剩約 100MB）：--dart-define=SPACE_ONLY=true
 // 比較匯出時暫停第二段縮圖有沒有比較快：--dart-define=PAUSE_ONLY=true
+// 縮圖／影片放哪（R2、R3、R4，分三次啟動，見 stores.dart）：STORE_ONLY=true
 // 開正式 app 畫面、但匯出時硬體編碼一定失敗（看改用 x264 的畫面）：
 // --dart-define=FORCE_X264=true（不跑自動測試，上面幾個開關無效）
 // 存相簿一律用原生 MediaStore（存到 Movies/cutlog）。
@@ -31,6 +32,8 @@ import 'package:app/ui/import_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'stores.dart';
+
 const _root = '/storage/emulated/0';
 const landscape = '$_root/DCIM/Camera/VID_20261124_111521.mp4';
 const portrait = '$_root/DCIM/Camera/VID_20261126_064721.mp4';
@@ -43,6 +46,7 @@ const speedOnly = bool.fromEnvironment('SPEED_ONLY');
 const spaceOnly = bool.fromEnvironment('SPACE_ONLY');
 const forceX264 = bool.fromEnvironment('FORCE_X264');
 const pauseOnly = bool.fromEnvironment('PAUSE_ONLY');
+const storeOnly = bool.fromEnvironment('STORE_ONLY');
 
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
@@ -117,6 +121,10 @@ Future<void> _runAll() async {
     }
     if (pauseOnly) {
       await _pauseComparison(base);
+      return;
+    }
+    if (storeOnly) {
+      await storeExperiments();
       return;
     }
     if (await _leftoverCheck(base)) return;
