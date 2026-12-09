@@ -101,8 +101,14 @@ class FakeCameraPlatform extends CameraPlatform {
   }
 
   @override
-  Future<void> setZoomLevel(int cameraId, double zoom) =>
-      _run('zoom $cameraId $zoom');
+  Future<void> setZoomLevel(int cameraId, double zoom) async {
+    await _run('zoom $cameraId $zoom');
+    // 真的套件：變焦被取消時，不丟例外，而是把訊息塞進相機錯誤串流
+    if (zoomCancelledMessage case final message?) emitError(cameraId, message);
+  }
+
+  /// 設了就模擬「變焦被取消」：每次變焦都會送出這個錯誤訊息。
+  String? zoomCancelledMessage;
 
   @override
   Future<void> startVideoCapturing(VideoCaptureOptions options) =>

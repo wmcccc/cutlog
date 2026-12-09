@@ -233,8 +233,6 @@ class RecordingController extends Notifier<RecordingUiState> {
     unawaited(_applyZoom(zoom));
   }
 
-  void clearMessages() => state = state.copyWith(error: null, notice: null);
-
   // ── 狀態機 ────────────────────────────────────────────────
 
   /// 送一件事進狀態機，立刻更新狀態，再把要做的事做完。

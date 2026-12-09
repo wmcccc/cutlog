@@ -452,6 +452,72 @@ void main() {
       expect(session.isOpen, isTrue);
     });
 
+    // 手機實測（2026-12-09）：相機每次變焦要 196～288 ms 才回覆做完；等它做完
+    // 才送下一個，一秒只送得出 4～5 次，畫面一格一格跳、停手後還要再等約 0.4 秒。
+    // 所以每次都直接送，不等前一個：新的會取代舊的，套件把「舊的被取消」
+    // （OperationCanceledException）當成功回傳（camera_android_camerax 0.7.6+4
+    // CameraControlProxyApi.setZoomRatio）。
+    test('每次變焦都直接送，不等前一個做完', () async {
+      await session.open();
+      final gate = device.hold('zoom 2.0');
+      final first = session.setZoom(2);
+      await _settle();
+      final second = session.setZoom(3);
+      final third = session.setZoom(4);
+      await _settle();
+      expect(device.calls.where((c) => c.startsWith('zoom')), [
+        'zoom 2.0',
+        'zoom 3.0',
+        'zoom 4.0',
+      ], reason: '前一個還沒做完也要送');
+      await Future.wait([second, third]);
+      gate.complete();
+      await first;
+    });
+
+    test('變焦做到一半放開：回 1 倍最後送，不會被前面的蓋回去', () async {
+      await session.open();
+      final gate = device.hold('zoom 2.0');
+      final first = session.setZoom(2);
+      await _settle();
+      final pending = session.setZoom(6);
+      final reset = session.resetZoom();
+      await _settle();
+      expect(device.calls.where((c) => c.startsWith('zoom')), [
+        'zoom 2.0',
+        'zoom 6.0',
+        'zoom 1.0',
+      ]);
+      gate.complete();
+      await Future.wait([first, pending, reset]);
+    });
+
+    test('一個變焦失敗：錯誤只給它自己，其他的照樣送、照樣成功', () async {
+      await session.open();
+      final gate = device.hold('zoom 2.0');
+      device.errors['zoom 2.0'] = StateError('不能變焦');
+      final first = session.setZoom(2);
+      // 先接住，避免做完前被當成沒人處理的錯誤
+      final firstResult = expectLater(first, throwsStateError);
+      await _settle();
+      await session.setZoom(3);
+      gate.complete();
+      await firstResult;
+      expect(device.calls.where((c) => c.startsWith('zoom')), [
+        'zoom 2.0',
+        'zoom 3.0',
+      ]);
+    });
+
+    test('相機關掉後才來的變焦：不送', () async {
+      await session.open();
+      await session.setZoom(2);
+      await session.close();
+      await session.setZoom(6);
+      await session.resetZoom();
+      expect(device.calls.where((c) => c.startsWith('zoom')), ['zoom 2.0']);
+    });
+
     test('開著才拿得到畫面和變焦範圍', () async {
       expect(session.buildPreview, _sessionError);
       expect(() => session.minZoom, _sessionError);

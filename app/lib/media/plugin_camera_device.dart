@@ -5,6 +5,8 @@ library;
 import 'dart:async';
 
 import 'package:camera/camera.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart'
+    show CameraErrorEvent, CameraPlatform;
 import 'package:flutter/widgets.dart';
 
 import 'camera_device.dart';
@@ -95,18 +97,32 @@ class PluginCameraDevice implements CameraDevice {
 
 class _PluginCameraHandle implements CameraHandle {
   _PluginCameraHandle(this._controller, this.minZoom, this.maxZoom) {
-    _controller.addListener(_onValueChanged);
+    // 不用 `value.errorDescription`：套件只認第一個錯誤，
+    // 第一個若是「變焦被取消」，後面真的出錯就再也收不到
+    _errorSubscription = CameraPlatform.instance
+        .onCameraError(_controller.cameraId)
+        .listen(_onPlatformError);
   }
 
   final CameraController _controller;
   final _errors = StreamController<String>.broadcast();
+  StreamSubscription<CameraErrorEvent>? _errorSubscription;
   bool _reported = false;
 
-  /// 套件把錯誤放在 `value.errorDescription`；每次 value 變都會叫到這裡，
-  /// 所以只在第一次看到錯誤時通知。
-  void _onValueChanged() {
-    final description = _controller.value.errorDescription;
-    if (description == null || _reported) return;
+  /// 正在變焦的呼叫數。
+  int _zooming = 0;
+
+  /// 只在第一次看到錯誤時通知（相機出錯後會被關掉）。
+  void _onPlatformError(CameraErrorEvent event) {
+    final description = event.description;
+    if (_zooming > 0 && description.contains('CancellationException')) {
+      // 套件在變焦被取消時，不丟例外而是把它塞進錯誤串流（見 camera_android_camerax
+      // 的 setZoomLevel）。手機實測：錄影中放開手指，CameraX 重建工作階段時會取消
+      // 還在做的變焦，相機本身沒壞。只在變焦進行中才這樣處理，其他一律算出錯。
+      debugPrint('變焦被取消（不算相機出錯）：$description');
+      return;
+    }
+    if (_reported) return;
     _reported = true;
     _errors.add(description);
   }
@@ -121,7 +137,15 @@ class _PluginCameraHandle implements CameraHandle {
   final double maxZoom;
 
   @override
-  Future<void> setZoom(double zoom) => _controller.setZoomLevel(zoom);
+  Future<void> setZoom(double zoom) async {
+    _zooming++;
+    try {
+      await _controller.setZoomLevel(zoom);
+    } finally {
+      // 套件的錯誤通知晚一點才送到，所以多撐一個事件迴圈再算變焦結束
+      Timer.run(() => _zooming--);
+    }
+  }
 
   @override
   Future<void> startRecording() => _controller.startVideoRecording();
@@ -136,7 +160,7 @@ class _PluginCameraHandle implements CameraHandle {
   @override
   Future<void> close() async {
     // 先不聽：自己關相機時套件的狀態變化不算「相機出錯」
-    _controller.removeListener(_onValueChanged);
+    await _errorSubscription?.cancel();
     await _errors.close();
     await _controller.dispose();
   }

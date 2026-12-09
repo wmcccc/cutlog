@@ -129,15 +129,18 @@ class CameraSession {
     _watch(_handle!);
   });
 
-  /// 變焦不排隊：手指滑得快時，不能讓停止錄影等一長串變焦做完。
+  /// 變焦不跟其他動作排隊：手指滑得快時，不能讓停止錄影等一長串變焦做完。
+  /// 也不等前一個變焦做完：相機每次要約 0.2～0.3 秒才回覆（手機實測），
+  /// 等它就跟不上手指。新的會取代舊的，套件把「舊的被取消」當成功回傳。
   /// 相機沒開就不做事（手指還在滑、相機剛好被收走）。
   Future<void> setZoom(double zoom) async => _handle?.setZoom(zoom);
 
   /// 回到 1 倍（相機不支援 1 倍時取最接近的）。
+  /// 是最後送出的變焦，所以會取代還在做的，不會被它蓋回去。
   Future<void> resetZoom() async {
     final handle = _handle;
     if (handle == null) return;
-    await handle.setZoom(1.0.clamp(handle.minZoom, handle.maxZoom));
+    await setZoom(1.0.clamp(handle.minZoom, handle.maxZoom));
   }
 
   /// 相機即時畫面。

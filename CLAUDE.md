@@ -38,6 +38,7 @@
 - AI 改檔一律用 Edit／Write 工具，不用 shell（`sed`、`echo >`）改：IDE 開著的檔案會存檔衝突、舊版蓋掉新版。
 - 測試的假資料照手機實測的數字：影片長度、幀率不要假設是整數（手機實測幀率如 60.024）。
 - 不要手動編輯 `*.g.dart`、`*.freezed.dart`；需要時改原始檔再跑 build_runner。
+- widget 測試：拖動要分兩次 `moveBy`（第一下只讓 Flutter 認出在拖）；捲動或換頁後先 `pumpAndSettle` 再點；`PageView` 滑開的頁面還活著，不能用 `findsNothing` 判斷在不在螢幕上，改用位置判斷。
 - 用 `BuildContext` 跨 async 之前先檢查 `mounted`。
 - 套件版本以 `pubspec.lock` 為準；用到套件 API 時查該版本文件，不要憑記憶寫（可用 context7）。
 - FFmpeg 輸出影片一律加 `-pix_fmt yuv420p`（只限影片；jpg 縮圖不加，加了 FFmpeg 會拒絕輸出）；完成後用 `ffprobe` 驗證長度、解析度、旋轉資訊，並把結果貼給我看。

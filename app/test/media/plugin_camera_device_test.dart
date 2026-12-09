@@ -208,6 +208,48 @@ void main() {
       expect(messages, ['Camera disconnected']);
     });
 
+    // 手機實測：錄影中放開手指的瞬間，CameraX 重建工作階段，把還在做的變焦取消，
+    // 套件把它當成相機錯誤送出（真的相機其實沒壞）。
+    const cancelled =
+        'java.util.concurrent.CancellationException: Task was cancelled.';
+
+    test('變焦被取消：不算相機出錯', () async {
+      final messages = <String>[];
+      handle.errors.listen(messages.add);
+      platform.zoomCancelledMessage = cancelled;
+      await handle.setZoom(2);
+      await pumpEventQueue();
+      expect(messages, isEmpty);
+    });
+
+    test('變焦被取消之後，真的相機錯誤還是會通知', () async {
+      final messages = <String>[];
+      handle.errors.listen(messages.add);
+      platform.zoomCancelledMessage = cancelled;
+      await handle.setZoom(2);
+      await pumpEventQueue();
+      platform.emitError(1, 'Camera disconnected');
+      await pumpEventQueue();
+      expect(messages, ['Camera disconnected']);
+    });
+
+    test('沒有在變焦時收到「被取消」：照樣算相機出錯（不靠訊息文字蓋掉錯誤）', () async {
+      final messages = <String>[];
+      handle.errors.listen(messages.add);
+      platform.emitError(1, cancelled);
+      await pumpEventQueue();
+      expect(messages, [cancelled]);
+    });
+
+    test('變焦中收到別種錯誤：照樣算相機出錯', () async {
+      final messages = <String>[];
+      handle.errors.listen(messages.add);
+      platform.zoomCancelledMessage = 'Camera disconnected';
+      await handle.setZoom(2);
+      await pumpEventQueue();
+      expect(messages, ['Camera disconnected']);
+    });
+
     test('關掉之後的錯誤不通知', () async {
       final messages = <String>[];
       handle.errors.listen(messages.add);
