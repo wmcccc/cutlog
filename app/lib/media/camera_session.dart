@@ -90,6 +90,9 @@ class CameraSession {
       _inOrder(() async {
         final handle = _opened;
         if (_recording) throw const CameraSessionException('已經在錄影了');
+        // 還在做的回 1 倍可能被開始錄影取消（CameraX 重建工作階段）：做完也不算數。
+        // 已經確定在 1 倍的不受影響。
+        _zoomOrRecordCalls++;
         try {
           await handle.startRecording(orientation);
         } catch (_) {
@@ -136,15 +139,35 @@ class CameraSession {
   /// 也不等前一個變焦做完：相機每次要約 0.2～0.3 秒才回覆（手機實測），
   /// 等它就跟不上手指。新的會取代舊的，套件把「舊的被取消」當成功回傳。
   /// 相機沒開就不做事（手指還在滑、相機剛好被收走）。
-  Future<void> setZoom(double zoom) async => _handle?.setZoom(zoom);
+  Future<void> setZoom(double zoom) async {
+    _atResetZoom = null;
+    _zoomOrRecordCalls++;
+    await _handle?.setZoom(zoom);
+  }
 
   /// 回到 1 倍（相機不支援 1 倍時取最接近的）。
   /// 是最後送出的變焦，所以會取代還在做的，不會被它蓋回去。
+  ///
+  /// 已經確定在 1 倍就不送：相機每次要約 0.3 秒才回覆（手機實測），
+  /// 沒變焦的錄影放開後不用白等。
   Future<void> resetZoom() async {
     final handle = _handle;
     if (handle == null) return;
-    await setZoom(1.0.clamp(handle.minZoom, handle.maxZoom));
+    if (identical(_atResetZoom, handle)) return;
+    final call = ++_zoomOrRecordCalls;
+    await handle.setZoom(1.0.clamp(handle.minZoom, handle.maxZoom));
+    // 做完之前又變焦或開始錄影：相機可能取消了這次（套件照樣回報成功），不確定
+    if (call == _zoomOrRecordCalls && identical(_handle, handle)) {
+      _atResetZoom = handle;
+    }
   }
+
+  /// 確定停在 1 倍的相機：上一個送給它的變焦就是回 1 倍、做完了，
+  /// 之後沒再變焦、沒開始錄影。換鏡頭、重開都是新的相機，自然不算。
+  CameraHandle? _atResetZoom;
+
+  /// [setZoom]、[resetZoom]、[startRecording] 叫了幾次，用來看回 1 倍做完前有沒有別的事插進來。
+  int _zoomOrRecordCalls = 0;
 
   /// 相機即時畫面。
   Widget buildPreview() => _opened.buildPreview();

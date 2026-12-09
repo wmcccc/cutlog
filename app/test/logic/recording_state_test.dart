@@ -133,15 +133,64 @@ void main() {
       expectIgnored(saving, const Pressed(2));
     });
 
-    test('收檔中按住的手指，之後放開不會有任何作用', () {
+    // 2026-12-09 規則改了（使用者選 A）：以前收檔中按下直接丟掉
+    test('收檔中按下、收好時還按著：開始錄下一段；之後放開照常停', () {
       final (state, effects) = run([
         ...saving,
         const Pressed(2),
         const RecordingSaved(),
         const Released(2),
       ]);
+      expect(effects.where((t) => t == StartCamera), hasLength(2));
+      expect(state.phase, RecordingPhase.starting);
+      expect(state.stopReason, StopReason.released, reason: '一開始錄就馬上停');
+      final (end, more) = run([
+        ...saving,
+        const Pressed(2),
+        const RecordingSaved(),
+        const Released(2),
+        const RecordingStarted(),
+      ]);
+      expect(end.phase, RecordingPhase.stopping);
+      expect(more.where((t) => t == StopCamera), hasLength(2));
+    });
+
+    test('收檔中按下、收好前就放開：不開始錄', () {
+      final (state, effects) = run([
+        ...saving,
+        const Pressed(2),
+        const Released(2),
+        const RecordingSaved(),
+      ]);
       expect(state.phase, RecordingPhase.ready);
       expect(effects.where((t) => t == StartCamera), hasLength(1));
+    });
+
+    test('收檔中兩根手指先後按下：只記第一根；第一根放開後第二根不會補上', () {
+      final (state, effects) = run([
+        ...saving,
+        const Pressed(2),
+        const Pressed(3),
+        const Released(2),
+        const RecordingSaved(),
+      ]);
+      expect(state.phase, RecordingPhase.ready);
+      expect(effects.where((t) => t == StartCamera), hasLength(1));
+    });
+
+    test('60 秒到自動停、手指還按著時另一根按下：收好就用那根開始錄', () {
+      final (state, _) = run([
+        ...ready,
+        const Pressed(1),
+        const RecordingStarted(),
+        const TimeLimitReached(),
+        const Pressed(2),
+        const Released(1),
+        const RecordingStopped('/c/a.mp4'),
+        const RecordingSaved(),
+      ]);
+      expect(state.phase, RecordingPhase.starting);
+      expect(state.pointer, 2);
     });
 
     test('連按很多次，相機只被叫開始一次、停一次', () {

@@ -247,6 +247,102 @@ void main() {
       expect(r.state.zoom, 1.0);
       expect(r.camera.handles.last.zoom, 1.0);
     });
+
+    // 手機實測（2026-12-09）：放開後約 0.2 秒才收好檔，這時又按下會被丟掉，
+    // 連錄 4 段只錄到 2 段。使用者決定：記住，收好就開始錄（手指還按著才錄）。
+    group('13a. 放開後還在收檔就又按下', () {
+      test('手指一直按著 → 收好上一段就開始錄下一段，兩段都存下', () async {
+        final r = Rig();
+        await r.open();
+        await r.press(1);
+        final gate = r.camera.hold('stop');
+        await r.release(1);
+        expect(r.state.phase, RecordingPhase.stopping);
+        await r.press(2);
+        expect(r.camera.calls.where((c) => c == 'start'), hasLength(1));
+        gate.complete();
+        await pumpEventQueue();
+        expect(r.camera.calls.where((c) => c == 'start'), hasLength(2));
+        expect(r.state.phase, RecordingPhase.recording);
+        expect(r.store.stored, hasLength(1));
+        r.keeper.rename = (_) => '/videos/rec_2.mp4';
+        await r.release(2);
+        expect(r.state.phase, RecordingPhase.ready);
+        expect(r.store.stored!.map((c) => c.file), [
+          keptPath,
+          '/videos/rec_2.mp4',
+        ]);
+      });
+
+      test('收好之前手指就放開 → 不開始錄', () async {
+        final r = Rig();
+        await r.open();
+        await r.press(1);
+        final gate = r.camera.hold('stop');
+        await r.release(1);
+        await r.press(2);
+        await r.release(2);
+        gate.complete();
+        await pumpEventQueue();
+        expect(r.camera.calls.where((c) => c == 'start'), hasLength(1));
+        expect(r.state.phase, RecordingPhase.ready);
+        expect(r.store.stored, hasLength(1));
+      });
+
+      test('上一段變焦過 → 先送回 1 倍，再開始錄', () async {
+        final r = Rig();
+        await r.open();
+        await r.press(1);
+        r.controller.dragZoom(150, fullDistance: 300);
+        await pumpEventQueue();
+        final gate = r.camera.hold('stop');
+        await r.release(1);
+        await r.press(2);
+        gate.complete();
+        await pumpEventQueue();
+        final calls = r.camera.calls;
+        expect(
+          calls.lastIndexOf('zoom 1.0'),
+          lessThan(calls.lastIndexOf('start')),
+        );
+        expect(r.state.phase, RecordingPhase.recording);
+        expect(r.state.zoom, 1.0);
+        await r.release(2);
+      });
+
+      test('上一段存不進去 → 錯誤照樣顯示，下一段照樣開始錄', () async {
+        final r = Rig();
+        await r.open();
+        await r.press(1);
+        final gate = r.camera.hold('stop');
+        await r.release(1);
+        await r.press(2);
+        r.probeNoVideo = true;
+        gate.complete();
+        await pumpEventQueue();
+        expectError(r.state, ['讀不了錄好的影片']);
+        expect(r.state.phase, RecordingPhase.recording);
+        r.probeNoVideo = false;
+        await r.release(2);
+        expect(r.store.stored, hasLength(1));
+      });
+
+      test('等收檔時被中斷（切背景）→ 上一段照存，不開始錄', () async {
+        final r = Rig();
+        await r.open();
+        await r.press(1);
+        final gate = r.camera.hold('stop');
+        await r.release(1);
+        await r.press(2);
+        final interrupted = r.controller.interrupt();
+        gate.complete();
+        await interrupted;
+        await pumpEventQueue();
+        expect(r.camera.calls.where((c) => c == 'start'), hasLength(1));
+        expect(r.state.phase, RecordingPhase.notReady);
+        expect(r.store.stored, hasLength(1));
+      });
+    });
   });
 
   group('C. 太短的片段', () {

@@ -514,6 +514,141 @@ void main() {
       ]);
     });
 
+    // 手機實測（2026-12-09）：回 1 倍要 281～323 ms。沒變焦的錄影，放開後
+    // 相機本來就在 1 倍，不用再叫一次（PLAN 小項 7 回報第 3 項，做法 A）。
+    // 只有「上一個送出的就是回 1 倍、而且做完了、之後沒再變焦或開始錄影」
+    // 才確定在 1 倍；其他情況都不確定，照送。
+    group('已經在 1 倍就不再叫相機回 1 倍', () {
+      List<String> zooms() =>
+          device.calls.where((c) => c.startsWith('zoom')).toList();
+
+      test('回過 1 倍、之後沒變焦：再叫回 1 倍不送', () async {
+        await session.open();
+        await session.resetZoom();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0']);
+      });
+
+      test('剛打開的相機：第一次照送（不知道相機在幾倍）', () async {
+        await session.open();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0']);
+      });
+
+      test('沒變焦錄一段：放開後不送', () async {
+        await session.open();
+        await session.resetZoom();
+        await session.startRecording(_up);
+        await session.stopRecording();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0']);
+      });
+
+      test('錄影中變焦過：放開後照送', () async {
+        await session.open();
+        await session.resetZoom();
+        await session.startRecording(_up);
+        await session.setZoom(3);
+        await session.stopRecording();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 3.0', 'zoom 1.0']);
+      });
+
+      test('變焦後又滑回 1 倍：照送（中途的變焦可能被相機取消）', () async {
+        await session.open();
+        await session.resetZoom();
+        await session.setZoom(2);
+        await session.setZoom(1);
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 2.0', 'zoom 1.0', 'zoom 1.0']);
+      });
+
+      test('回 1 倍失敗：下次照送', () async {
+        await session.open();
+        device.errors['zoom 1.0'] = StateError('不能變焦');
+        await expectLater(session.resetZoom(), throwsStateError);
+        device.errors.remove('zoom 1.0');
+        await session.resetZoom();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0']);
+      });
+
+      test('回 1 倍還沒做完就又變焦：做完也不算在 1 倍，下次照送', () async {
+        await session.open();
+        final gate = device.hold('zoom 1.0');
+        final reset = session.resetZoom();
+        await _settle();
+        final zooming = session.setZoom(4);
+        gate.complete();
+        await Future.wait([reset, zooming]);
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 4.0', 'zoom 1.0']);
+      });
+
+      test('回 1 倍還沒做完就開始錄影：不算在 1 倍（可能被相機取消），下次照送', () async {
+        await session.open();
+        final gate = device.hold('zoom 1.0');
+        final reset = session.resetZoom();
+        await _settle();
+        await session.startRecording(_up);
+        gate.complete();
+        await reset;
+        await session.stopRecording();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0']);
+      });
+
+      test('換鏡頭後：照送', () async {
+        await session.open();
+        await session.resetZoom();
+        await session.switchLens();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0']);
+      });
+
+      test('關掉再打開：照送', () async {
+        await session.open();
+        await session.resetZoom();
+        await session.close();
+        await session.open();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0']);
+      });
+
+      test('相機自己出錯、重開後：照送', () async {
+        await session.open();
+        await session.resetZoom();
+        device.handles.single.emitError('相機壞了');
+        await _settle();
+        expect(session.isOpen, isFalse);
+        await session.open();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0']);
+      });
+
+      test('相機不支援 1 倍：回到 1.5 倍後，再叫也不送', () async {
+        device.zoomRanges[CameraLens.back] = (1.5, 8.0);
+        await session.open();
+        await session.resetZoom();
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.5']);
+      });
+
+      test('兩個回 1 倍同時在做：第二個照送（第一個還沒確定做完）', () async {
+        await session.open();
+        final gate = device.hold('zoom 1.0');
+        final first = session.resetZoom();
+        await _settle();
+        final second = session.resetZoom();
+        await _settle();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0']);
+        gate.complete();
+        await Future.wait([first, second]);
+        await session.resetZoom();
+        expect(zooms(), ['zoom 1.0', 'zoom 1.0'], reason: '做完之後就不送了');
+      });
+    });
+
     test('相機關掉後才來的變焦：不送', () async {
       await session.open();
       await session.setZoom(2);

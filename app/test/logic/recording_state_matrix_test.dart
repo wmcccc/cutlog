@@ -9,11 +9,13 @@ RecordingState s(
   int? pointer,
   StopReason? reason,
   bool cam = true,
+  int? queued,
 }) => RecordingState(
   phase: phase,
   pointer: pointer,
   stopReason: reason,
   cameraAvailable: cam,
+  queuedPointer: queued,
 );
 
 const p = RecordingPhase.values;
@@ -56,6 +58,20 @@ final savingNoCamera = s(
   cam: false,
 );
 
+// 放開後還在收檔時，又有手指按下（第 2 根）：記住，收好就開始錄
+final stoppingQueued = s(
+  RecordingPhase.stopping,
+  pointer: 1,
+  reason: StopReason.released,
+  queued: 2,
+);
+final savingQueued = s(
+  RecordingPhase.saving,
+  pointer: 1,
+  reason: StopReason.released,
+  queued: 2,
+);
+
 final states = <String, RecordingState>{
   '還沒準備好': notReady,
   '可以錄': ready,
@@ -68,12 +84,15 @@ final states = <String, RecordingState>{
   '停止中（已中斷）': stoppingInterrupted,
   '收檔中': saving,
   '收檔中（相機被收走）': savingNoCamera,
+  '停止中（又按下）': stoppingQueued,
+  '收檔中（又按下）': savingQueued,
 };
 
 const events = <String, RecordingEvent>{
   '相機好了': CameraReady(),
   '第 1 根手指按下': Pressed(1),
   '第 2 根手指按下': Pressed(2),
+  '第 3 根手指按下': Pressed(3),
   '第 1 根手指放開': Released(1),
   '第 2 根手指放開': Released(2),
   '相機回報開始錄': RecordingStarted(),
@@ -97,6 +116,7 @@ Map<String, Map<String, Expect>> table() => {
   '可以錄': {
     '第 1 根手指按下': (starting, [StartCamera]),
     '第 2 根手指按下': (s(RecordingPhase.starting, pointer: 2), [StartCamera]),
+    '第 3 根手指按下': (s(RecordingPhase.starting, pointer: 3), [StartCamera]),
     '中斷': (notReady, []),
     '按切換鏡頭': (switching, [SwitchCamera]),
     '相機出錯': (notReady, [ShowError]),
@@ -135,6 +155,16 @@ Map<String, Map<String, Expect>> table() => {
     '相機出錯': (notReady, [CancelLimitTimer, ShowError]),
   },
   '停止中': {
+    '第 2 根手指按下': (stoppingQueued, []),
+    '第 3 根手指按下': (
+      s(
+        RecordingPhase.stopping,
+        pointer: 1,
+        reason: StopReason.released,
+        queued: 3,
+      ),
+      [],
+    ),
     '中斷': (
       s(
         RecordingPhase.stopping,
@@ -164,6 +194,16 @@ Map<String, Map<String, Expect>> table() => {
     '相機出錯': (notReady, [ShowError]),
   },
   '收檔中': {
+    '第 2 根手指按下': (savingQueued, []),
+    '第 3 根手指按下': (
+      s(
+        RecordingPhase.saving,
+        pointer: 1,
+        reason: StopReason.released,
+        queued: 3,
+      ),
+      [],
+    ),
     '中斷': (savingNoCamera, []),
     '收檔完成': (ready, [ResetZoom]),
     '收檔失敗': (ready, [ShowError, ResetZoom]),
@@ -173,6 +213,33 @@ Map<String, Map<String, Expect>> table() => {
     '相機好了': (saving, []),
     '收檔完成': (notReady, []),
     '收檔失敗': (notReady, [ShowError]),
+    '相機出錯': (savingNoCamera, [ShowError]),
+  },
+  '停止中（又按下）': {
+    '第 2 根手指放開': (stopping, []),
+    // 被收走相機就不會再開始錄：忘掉這次按下
+    '中斷': (
+      s(
+        RecordingPhase.stopping,
+        pointer: 1,
+        reason: StopReason.released,
+        cam: false,
+      ),
+      [],
+    ),
+    '相機回報停好': (savingQueued, [SaveRecording]),
+    '相機出錯': (notReady, [ShowError]),
+  },
+  '收檔中（又按下）': {
+    '第 2 根手指放開': (saving, []),
+    '中斷': (savingNoCamera, []),
+    // 回 1 倍先送、再開始錄（每段都從 1 倍開始）
+    '收檔完成': (s(RecordingPhase.starting, pointer: 2), [ResetZoom, StartCamera]),
+    // 上一段的錯誤照樣顯示，新的一段照樣開始錄
+    '收檔失敗': (
+      s(RecordingPhase.starting, pointer: 2),
+      [ShowError, ResetZoom, StartCamera],
+    ),
     '相機出錯': (savingNoCamera, [ShowError]),
   },
 };
@@ -198,6 +265,11 @@ void main() {
           expect(next.phase, wantState.phase, reason: 'phase');
           expect(next.pointer, wantState.pointer, reason: 'pointer');
           expect(next.stopReason, wantState.stopReason, reason: 'stopReason');
+          expect(
+            next.queuedPointer,
+            wantState.queuedPointer,
+            reason: 'queuedPointer',
+          );
           expect(
             next.cameraAvailable,
             wantState.cameraAvailable,

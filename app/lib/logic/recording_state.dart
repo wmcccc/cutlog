@@ -21,6 +21,7 @@ class RecordingState {
     this.pointer,
     this.stopReason,
     this.cameraAvailable = false,
+    this.queuedPointer,
   });
 
   final RecordingPhase phase;
@@ -33,6 +34,10 @@ class RecordingState {
 
   /// 相機現在能不能用（中斷時會被收走，但手上的檔案還要收完）。
   final bool cameraAvailable;
+
+  /// 上一段還在停止、收檔時又按下的手指：收好檔還按著就開始錄下一段，
+  /// 先放開就忘掉（手機實測收檔約 0.2 秒，這時按下以前會被丟掉）。
+  final int? queuedPointer;
 
   /// 切換鏡頭鈕能不能按。
   bool get canSwitchCamera => phase == RecordingPhase.ready;
@@ -150,13 +155,47 @@ const Duration recordingLimit = Duration(seconds: 60);
     phase: camera ? RecordingPhase.ready : RecordingPhase.notReady,
     cameraAvailable: camera,
   );
-  RecordingState to(RecordingPhase next, {StopReason? reason, bool? camera}) =>
-      RecordingState(
-        phase: next,
-        pointer: state.pointer,
-        stopReason: reason ?? state.stopReason,
-        cameraAvailable: camera ?? state.cameraAvailable,
+  RecordingState to(
+    RecordingPhase next, {
+    StopReason? reason,
+    bool? camera,
+    int? queued,
+    bool forgetQueued = false,
+  }) {
+    final cameraAvailable = camera ?? state.cameraAvailable;
+    return RecordingState(
+      phase: next,
+      pointer: state.pointer,
+      stopReason: reason ?? state.stopReason,
+      cameraAvailable: cameraAvailable,
+      // 相機被收走就不會再開始錄：一起忘掉
+      queuedPointer: forgetQueued || !cameraAvailable
+          ? null
+          : queued ?? state.queuedPointer,
+    );
+  }
+
+  /// 收好檔之後：有手指在等就直接開始錄下一段，不然回到可以錄。
+  /// 兩種都先叫相機回 1 倍（每段都從 1 倍開始）。
+  (RecordingState, List<RecordingEffect>) afterSave(
+    List<RecordingEffect> before,
+  ) {
+    final queued = state.queuedPointer;
+    if (state.cameraAvailable && queued != null) {
+      return (
+        RecordingState(
+          phase: RecordingPhase.starting,
+          pointer: queued,
+          cameraAvailable: true,
+        ),
+        [...before, const ResetZoom(), const StartCamera()],
       );
+    }
+    return (
+      idle(camera: state.cameraAvailable),
+      [...before, if (state.cameraAvailable) const ResetZoom()],
+    );
+  }
 
   switch (event) {
     case CameraReady():
@@ -171,6 +210,14 @@ const Duration recordingLimit = Duration(seconds: 60);
       };
 
     case Pressed(:final pointer):
+      // 上一段還在收：記住這根手指（已經有一根在等、相機被收走就不理）
+      if ((phase == RecordingPhase.stopping ||
+              phase == RecordingPhase.saving) &&
+          state.cameraAvailable &&
+          state.queuedPointer == null &&
+          pointer != state.pointer) {
+        return (to(phase, queued: pointer), const []);
+      }
       if (phase != RecordingPhase.ready) return ignore();
       return (
         RecordingState(
@@ -182,6 +229,10 @@ const Duration recordingLimit = Duration(seconds: 60);
       );
 
     case Released(:final pointer):
+      // 等著錄的手指還沒等到就放開：忘掉
+      if (pointer == state.queuedPointer) {
+        return (to(phase, forgetQueued: true), const []);
+      }
       if (pointer != state.pointer) return ignore();
       if (phase == RecordingPhase.starting && state.stopReason == null) {
         return (to(phase, reason: StopReason.released), const []);
@@ -241,17 +292,11 @@ const Duration recordingLimit = Duration(seconds: 60);
     // 不靠「新開的相機剛好是 1 倍」這種假設
     case RecordingSaved():
       if (phase != RecordingPhase.saving) return ignore();
-      return (
-        idle(camera: state.cameraAvailable),
-        [if (state.cameraAvailable) const ResetZoom()],
-      );
+      return afterSave(const []);
 
     case SaveFailed(:final message):
       if (phase != RecordingPhase.saving) return ignore();
-      return (
-        idle(camera: state.cameraAvailable),
-        [ShowError(message), if (state.cameraAvailable) const ResetZoom()],
-      );
+      return afterSave([ShowError(message)]);
 
     case SwitchRequested():
       if (!state.canSwitchCamera) return ignore();
