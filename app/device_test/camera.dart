@@ -2,6 +2,8 @@
 // 打包：flutter build apk --release --target device_test/camera.dart
 // 畫面上按「錄後鏡頭」或「錄前鏡頭」，四組設定各錄 8 秒。
 // 影片存到 Movies/cutlog-r1/，ffprobe 結果印在 logcat，每行開頭是 CUTLOG_CAM。
+// 相機底層看 pubspec：有 camera_android 就是 Camera2，沒有就是 CameraX；
+// 實際用的是哪個，看 log 的 IMPL 那行和影片檔名。
 // ignore_for_file: avoid_print
 
 import 'dart:io';
@@ -12,6 +14,7 @@ import 'package:app/media/ffmpeg_kit_runner.dart';
 import 'package:app/media/gallery_saver.dart';
 import 'package:app/media/plugin_camera_device.dart';
 import 'package:camera/camera.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/material.dart';
 
 const album = 'cutlog-r1';
@@ -64,7 +67,12 @@ class _CameraExperimentState extends State<CameraExperiment> {
     _logCameras();
   }
 
+  /// 實際註冊到的相機底層：`AndroidCamera` 是 Camera2，
+  /// `AndroidCameraCameraX` 是 CameraX。release 版類別名稱沒有混淆。
+  String get _impl => '${CameraPlatform.instance.runtimeType}';
+
   Future<void> _logCameras() async {
+    log('IMPL $_impl');
     try {
       for (final c in await availableCameras()) {
         log('CAMERA ${c.name} ${c.lensDirection.name} ${c.sensorOrientation}°');
@@ -83,7 +91,8 @@ class _CameraExperimentState extends State<CameraExperiment> {
     setState(() => _busy = true);
     var failed = 0;
     for (final MapEntry(key: name, value: settings) in configs.entries) {
-      final label = '${lens.name}-$name';
+      final api = _impl == 'AndroidCamera' ? 'camera2' : 'camerax';
+      final label = '$api-${lens.name}-$name';
       try {
         await _record(label, lens, settings);
       } catch (e, stack) {
