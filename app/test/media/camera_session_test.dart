@@ -1,0 +1,463 @@
+import 'package:app/media/camera_device.dart';
+import 'package:app/media/camera_session.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_camera_device.dart';
+
+final _sessionError = throwsA(isA<CameraSessionException>());
+
+/// 讓排隊中的事做到卡住或做完為止。
+Future<void> _settle() => Future<void>.delayed(Duration.zero);
+
+void main() {
+  late FakeCameraDevice device;
+  late CameraSession session;
+
+  setUp(() {
+    device = FakeCameraDevice();
+    session = CameraSession(device);
+  });
+
+  group('打開和關掉', () {
+    test('一開始是關著的', () {
+      expect(session.isOpen, isFalse);
+      expect(session.isRecording, isFalse);
+      expect(device.calls, isEmpty);
+    });
+
+    test('預設開後鏡頭', () async {
+      await session.open();
+      expect(session.isOpen, isTrue);
+      expect(session.lens, CameraLens.back);
+      expect(device.calls, ['lenses', 'open back']);
+    });
+
+    test('只有前鏡頭就開前鏡頭，而且不能切換', () async {
+      device.available = {CameraLens.front};
+      await session.open();
+      expect(session.lens, CameraLens.front);
+      expect(session.canSwitchLens, isFalse);
+    });
+
+    test('沒有任何鏡頭：丟錯誤', () async {
+      device.available = {};
+      await expectLater(session.open(), _sessionError);
+      expect(session.isOpen, isFalse);
+    });
+
+    test('已經開著再叫一次不會開第二個', () async {
+      await session.open();
+      await session.open();
+      expect(device.handles, hasLength(1));
+    });
+
+    test('同時叫兩次只開一個', () async {
+      await Future.wait([session.open(), session.open()]);
+      expect(device.handles, hasLength(1));
+    });
+
+    test('查鏡頭失敗：原本的錯誤丟出來，之後可以再試', () async {
+      device.errors['lenses'] = StateError('查不到');
+      await expectLater(session.open(), throwsStateError);
+      device.errors.clear();
+      await session.open();
+      expect(session.isOpen, isTrue);
+    });
+
+    test('打開失敗（例如沒權限）：丟原本的錯誤，之後可以再試', () async {
+      device.errors['open back'] = StateError('沒有相機權限');
+      await expectLater(session.open(), throwsStateError);
+      expect(session.isOpen, isFalse);
+      device.errors.clear();
+      await session.open();
+      expect(session.isOpen, isTrue);
+    });
+
+    test('關掉', () async {
+      await session.open();
+      await session.close();
+      expect(session.isOpen, isFalse);
+      expect(device.openHandles, isEmpty);
+    });
+
+    test('沒開就關、關兩次都沒事', () async {
+      await session.close();
+      await session.open();
+      await session.close();
+      await session.close();
+      expect(device.calls.where((c) => c == 'close back'), hasLength(1));
+    });
+
+    test('還在打開中就要關：打開完馬上關掉，不漏掉', () async {
+      final gate = device.hold('open back');
+      final opening = session.open();
+      final closing = session.close();
+      await _settle();
+      gate.complete();
+      await Future.wait([opening, closing]);
+      expect(session.isOpen, isFalse);
+      expect(device.openHandles, isEmpty);
+    });
+
+    test('還在關掉中就要開：舊的關完才開新的', () async {
+      await session.open();
+      final gate = device.hold('close back');
+      final closing = session.close();
+      final opening = session.open();
+      await _settle();
+      expect(device.handles, hasLength(1));
+      gate.complete();
+      await Future.wait([closing, opening]);
+      expect(session.isOpen, isTrue);
+      expect(device.openHandles, hasLength(1));
+    });
+
+    test('關掉失敗：丟錯誤、當作已經關了，之後可以重開', () async {
+      await session.open();
+      device.errors['close back'] = StateError('關不掉');
+      await expectLater(session.close(), throwsStateError);
+      expect(session.isOpen, isFalse);
+      device.errors.clear();
+      await session.open();
+      expect(session.isOpen, isTrue);
+    });
+  });
+
+  group('錄影', () {
+    test('開始、停止、拿到檔案', () async {
+      await session.open();
+      await session.startRecording();
+      expect(session.isRecording, isTrue);
+      expect(await session.stopRecording(), '/cache/REC1.mp4');
+      expect(session.isRecording, isFalse);
+      expect(session.isOpen, isTrue);
+    });
+
+    test('連續錄兩段，檔案不同', () async {
+      await session.open();
+      await session.startRecording();
+      final first = await session.stopRecording();
+      await session.startRecording();
+      expect(await session.stopRecording(), isNot(first));
+    });
+
+    test('沒開相機就開始錄：丟錯誤', () async {
+      await expectLater(session.startRecording(), _sessionError);
+    });
+
+    test('已經在錄又開始：丟錯誤，原本那段繼續錄', () async {
+      await session.open();
+      await session.startRecording();
+      await expectLater(session.startRecording(), _sessionError);
+      expect(session.isRecording, isTrue);
+      expect(session.isOpen, isTrue);
+    });
+
+    test('沒在錄就停止：丟錯誤，相機留著', () async {
+      await session.open();
+      await expectLater(session.stopRecording(), _sessionError);
+      expect(session.isOpen, isTrue);
+    });
+
+    test('開始失敗：丟原本的錯誤，把壞掉的相機關掉', () async {
+      await session.open();
+      device.errors['start'] = StateError('空間不夠');
+      await expectLater(session.startRecording(), throwsStateError);
+      expect(session.isRecording, isFalse);
+      expect(session.isOpen, isFalse);
+      expect(device.openHandles, isEmpty);
+    });
+
+    test('開始失敗、關掉也失敗：丟的是開始的錯誤', () async {
+      await session.open();
+      device.errors['start'] = StateError('空間不夠');
+      device.errors['close back'] = ArgumentError('關不掉');
+      await expectLater(session.startRecording(), throwsStateError);
+      expect(session.isOpen, isFalse);
+    });
+
+    test('停止失敗：丟原本的錯誤，把壞掉的相機關掉', () async {
+      await session.open();
+      await session.startRecording();
+      device.errors['stop'] = StateError('停不下來');
+      await expectLater(session.stopRecording(), throwsStateError);
+      expect(session.isRecording, isFalse);
+      expect(session.isOpen, isFalse);
+    });
+
+    test('停止後拿到空白路徑：丟錯誤', () async {
+      await session.open();
+      await session.startRecording();
+      device.nextPath = '  ';
+      await expectLater(session.stopRecording(), _sessionError);
+      expect(session.isRecording, isFalse);
+      expect(session.isOpen, isFalse);
+    });
+
+    test('還在開始中就叫停止：等開始完再停', () async {
+      await session.open();
+      final gate = device.hold('start');
+      final starting = session.startRecording();
+      final stopping = session.stopRecording();
+      await _settle();
+      expect(device.calls, isNot(contains('stop')));
+      gate.complete();
+      await starting;
+      expect(await stopping, '/cache/REC1.mp4');
+    });
+
+    test('停止還沒做完就叫開始：等停完才開始下一段', () async {
+      await session.open();
+      await session.startRecording();
+      final gate = device.hold('stop');
+      final stopping = session.stopRecording();
+      final starting = session.startRecording();
+      await _settle();
+      expect(device.calls.where((c) => c == 'start'), hasLength(1));
+      gate.complete();
+      await Future.wait([stopping, starting]);
+      expect(session.isRecording, isTrue);
+    });
+  });
+
+  group('錄影中被要求關掉（中斷）：先收檔再關', () {
+    test('錄影中關掉：相機留到停止之後，檔案拿得到', () async {
+      await session.open();
+      await session.startRecording();
+      await session.close();
+      expect(device.openHandles, hasLength(1));
+      expect(await session.stopRecording(), '/cache/REC1.mp4');
+      expect(session.isOpen, isFalse);
+      expect(device.openHandles, isEmpty);
+      expect(device.calls.sublist(device.calls.length - 2), [
+        'stop',
+        'close back',
+      ]);
+    });
+
+    test('開始中關掉：一樣等停止之後才關', () async {
+      await session.open();
+      final gate = device.hold('start');
+      final starting = session.startRecording();
+      final closing = session.close();
+      gate.complete();
+      await Future.wait([starting, closing]);
+      expect(device.openHandles, hasLength(1));
+      await session.stopRecording();
+      expect(device.openHandles, isEmpty);
+    });
+
+    test('停止中關掉：停完就關', () async {
+      await session.open();
+      await session.startRecording();
+      final gate = device.hold('stop');
+      final stopping = session.stopRecording();
+      final closing = session.close();
+      gate.complete();
+      expect(await stopping, '/cache/REC1.mp4');
+      await closing;
+      expect(session.isOpen, isFalse);
+    });
+
+    test('收完檔之前又回到前景（open）：取消關掉，相機留著', () async {
+      await session.open();
+      await session.startRecording();
+      await session.close();
+      await session.open();
+      await session.stopRecording();
+      expect(session.isOpen, isTrue);
+      expect(device.handles, hasLength(1));
+    });
+
+    test('延後關掉只算這一次：下一段停止後相機照常開著', () async {
+      await session.open();
+      await session.startRecording();
+      await session.close();
+      await session.stopRecording();
+      await session.open();
+      await session.startRecording();
+      await session.stopRecording();
+      expect(session.isOpen, isTrue);
+    });
+
+    test('延後關掉時停止失敗：相機只關一次', () async {
+      await session.open();
+      await session.startRecording();
+      await session.close();
+      device.errors['stop'] = StateError('相機被收走');
+      await expectLater(session.stopRecording(), throwsStateError);
+      expect(device.openHandles, isEmpty);
+      expect(device.calls.where((c) => c == 'close back'), hasLength(1));
+    });
+
+    test('收完檔後關相機失敗：檔案照樣交出來', () async {
+      await session.open();
+      await session.startRecording();
+      await session.close();
+      device.errors['close back'] = StateError('關不掉');
+      expect(await session.stopRecording(), '/cache/REC1.mp4');
+      expect(session.isOpen, isFalse);
+    });
+
+    test('開始中關掉、開始又失敗：相機關掉', () async {
+      await session.open();
+      final gate = device.hold('start');
+      device.errors['start'] = StateError('相機被收走');
+      final starting = expectLater(session.startRecording(), throwsStateError);
+      final closing = session.close();
+      gate.complete();
+      await Future.wait([starting, closing]);
+      expect(device.openHandles, isEmpty);
+    });
+  });
+
+  group('切換鏡頭', () {
+    test('後 → 前 → 後；先關舊的再開新的', () async {
+      await session.open();
+      expect(session.canSwitchLens, isTrue);
+      await session.switchLens();
+      expect(session.lens, CameraLens.front);
+      expect(device.calls.sublist(2), ['close back', 'open front']);
+      await session.switchLens();
+      expect(session.lens, CameraLens.back);
+      expect(device.openHandles, hasLength(1));
+    });
+
+    test('變焦範圍跟著鏡頭換', () async {
+      await session.open();
+      expect((session.minZoom, session.maxZoom), (1.0, 8.0));
+      await session.switchLens();
+      expect((session.minZoom, session.maxZoom), (1.0, 2.0));
+    });
+
+    test('關掉再開，還是上次選的鏡頭', () async {
+      await session.open();
+      await session.switchLens();
+      await session.close();
+      await session.open();
+      expect(session.lens, CameraLens.front);
+    });
+
+    test('只有一個鏡頭：丟錯誤，相機留著', () async {
+      device.available = {CameraLens.back};
+      await session.open();
+      await expectLater(session.switchLens(), _sessionError);
+      expect(session.isOpen, isTrue);
+    });
+
+    test('沒開相機就切換：丟錯誤', () async {
+      await expectLater(session.switchLens(), _sessionError);
+    });
+
+    test('錄影中切換：丟錯誤，繼續錄', () async {
+      await session.open();
+      await session.startRecording();
+      await expectLater(session.switchLens(), _sessionError);
+      expect(session.isRecording, isTrue);
+      expect(session.lens, CameraLens.back);
+    });
+
+    test('另一個鏡頭打不開：丟錯誤；重開回到原本的鏡頭', () async {
+      await session.open();
+      device.errors['open front'] = StateError('前鏡頭壞了');
+      await expectLater(session.switchLens(), throwsStateError);
+      expect(session.isOpen, isFalse);
+      expect(session.lens, CameraLens.back);
+      await session.open();
+      expect(session.lens, CameraLens.back);
+      expect(session.isOpen, isTrue);
+    });
+
+    test('關舊鏡頭失敗：丟錯誤，不去開新的', () async {
+      await session.open();
+      device.errors['close back'] = StateError('關不掉');
+      await expectLater(session.switchLens(), throwsStateError);
+      expect(session.isOpen, isFalse);
+      expect(device.calls, isNot(contains('open front')));
+    });
+
+    test('切換中就要錄：等換好才開始', () async {
+      await session.open();
+      final gate = device.hold('open front');
+      final switching = session.switchLens();
+      final starting = session.startRecording();
+      await _settle();
+      expect(device.calls, isNot(contains('start')));
+      gate.complete();
+      await Future.wait([switching, starting]);
+      expect(session.lens, CameraLens.front);
+      expect(session.isRecording, isTrue);
+    });
+
+    test('切換中就要關：換好後關掉', () async {
+      await session.open();
+      final gate = device.hold('open front');
+      final switching = session.switchLens();
+      final closing = session.close();
+      gate.complete();
+      await Future.wait([switching, closing]);
+      expect(device.openHandles, isEmpty);
+    });
+
+    test('連按兩次切換：依序做完，回到後鏡頭', () async {
+      await session.open();
+      await Future.wait([session.switchLens(), session.switchLens()]);
+      expect(session.lens, CameraLens.back);
+      expect(device.openHandles, hasLength(1));
+    });
+  });
+
+  group('變焦和畫面', () {
+    test('錄影中也能變焦', () async {
+      await session.open();
+      await session.startRecording();
+      await session.setZoom(3.5);
+      expect(device.handles.single.zoom, 3.5);
+    });
+
+    test('變焦卡住不會擋住停止錄影', () async {
+      await session.open();
+      await session.startRecording();
+      final gate = device.hold('zoom 2.0');
+      final zooming = session.setZoom(2);
+      expect(await session.stopRecording(), '/cache/REC1.mp4');
+      gate.complete();
+      await zooming;
+    });
+
+    test('回到 1 倍', () async {
+      await session.open();
+      await session.setZoom(4);
+      await session.resetZoom();
+      expect(device.handles.single.zoom, 1.0);
+    });
+
+    test('相機不支援 1 倍：回到最接近的倍數', () async {
+      device.zoomRanges[CameraLens.back] = (1.5, 8.0);
+      await session.open();
+      await session.resetZoom();
+      expect(device.handles.single.zoom, 1.5);
+    });
+
+    test('相機沒開時變焦：不做事（手指還在滑、相機剛被收走）', () async {
+      await session.setZoom(3);
+      await session.resetZoom();
+      expect(device.calls, isEmpty);
+    });
+
+    test('變焦失敗：丟錯誤，相機留著', () async {
+      await session.open();
+      device.errors['zoom 3.0'] = StateError('不能變焦');
+      await expectLater(session.setZoom(3), throwsStateError);
+      expect(session.isOpen, isTrue);
+    });
+
+    test('開著才拿得到畫面和變焦範圍', () async {
+      expect(session.buildPreview, _sessionError);
+      expect(() => session.minZoom, _sessionError);
+      expect(() => session.maxZoom, _sessionError);
+      await session.open();
+      expect(session.buildPreview(), isNotNull);
+    });
+  });
+}

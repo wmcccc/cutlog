@@ -10,8 +10,10 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 進度（2026-12-09，目標：下午 code review 前做完小項 1、2，時間夠做小項 3 前半）：
 - [x] 小項 1 邏輯層：`lib/logic/recording_state.dart`（錄影鈕狀態機，143 格完整表格測試）、`zoom.dart`（滑動距離 → 倍數）、`recorded_clip.dart`（少於 10 格丟掉）、`timeline.dart`（加一段、改一段）
 - [x] 小項 2 資料層：`TimelineStore.append`、`replaceAt`（讀 + 改 + 寫在同一個交易，同時加 20 段一段不少；第 1 步的舊資料照樣讀）
-- 電腦 917 個測試全部通過，`flutter analyze` 沒有問題（2026-12-09）
-- [ ] 下一步：小項 3 前半，相機的「介面 + 假的相機」（電腦上測，不裝手機）。注意：狀態機規定「每次回到可以錄都叫相機回 1 倍」，接相機時要照做
+- [x] 小項 3 前半：相機介面 `lib/media/camera_device.dart`、順序規則 `camera_session.dart`（錄影中被要求關相機 → 收完檔才關；出錯就關掉、下次重開）、假相機 `test/media/fake_camera_device.dart`
+- 電腦 967 個測試全部通過，`flutter analyze` 沒有問題（2026-12-09）
+- [ ] 下一步：小項 3 後半，加 `camera` 套件、寫真的相機（照 `CameraDevice`），手機上量 R1、R3、R7（要裝手機）。注意：狀態機規定「每次回到可以錄都叫相機回 1 倍」，接的時候叫 `resetZoom`
+- [ ] 待使用者確認（我先暫定）：開相機預設後鏡頭、重開 app 不記得上次的鏡頭；切換鏡頭時另一個打不開 → 顯示錯誤，重開回原本的鏡頭
 
 ## 手機
 規則、指令、注意事項見 `docs/device-testing.md`。

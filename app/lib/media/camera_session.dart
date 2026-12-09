@@ -1,0 +1,152 @@
+/// 管理「現在開著哪個鏡頭、有沒有在錄」，並守住順序規則：
+///
+/// - 開、關、開始、停止、切換一次只做一件，照叫的順序排隊。
+/// - 錄影中被要求關掉（來電、切到背景）：等停止、拿到檔案後才真的關。
+/// - 任何一步出錯就把相機關掉，下次 [CameraSession.open] 重新開一個乾淨的。
+library;
+
+import 'package:flutter/widgets.dart';
+
+import 'camera_device.dart';
+
+/// 呼叫的順序不對，或相機回報的東西不能用。
+class CameraSessionException implements Exception {
+  const CameraSessionException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class CameraSession {
+  CameraSession(this._device);
+
+  final CameraDevice _device;
+
+  CameraHandle? _handle;
+  CameraLens _lens = CameraLens.back;
+  Set<CameraLens> _lenses = const {};
+  bool _recording = false;
+  bool _closeAfterStop = false;
+
+  /// 排隊中的最後一件事。
+  Future<void> _last = Future<void>.value();
+
+  bool get isOpen => _handle != null;
+  bool get isRecording => _recording;
+
+  /// 現在（或下次打開時）用的鏡頭。
+  CameraLens get lens => _lens;
+  bool get canSwitchLens => _lenses.length > 1;
+
+  double get minZoom => _opened.minZoom;
+  double get maxZoom => _opened.maxZoom;
+
+  CameraHandle get _opened =>
+      _handle ?? (throw const CameraSessionException('相機還沒打開'));
+
+  Future<T> _inOrder<T>(Future<T> Function() action) {
+    final result = _last.then((_) => action());
+    // 錯誤交給呼叫的人；排隊的下一件事照常做
+    _last = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// 打開相機；已經開著就不做事。收檔前叫的話，取消原本要做的關閉。
+  Future<void> open() => _inOrder(() async {
+    _closeAfterStop = false;
+    if (_handle != null) return;
+    _lenses = await _device.lenses();
+    if (_lenses.isEmpty) {
+      throw const CameraSessionException('這支手機找不到任何相機');
+    }
+    final lens = _lenses.contains(_lens) ? _lens : _lenses.first;
+    _handle = await _device.open(lens);
+    _lens = lens;
+  });
+
+  /// 關掉相機。錄影中的話，等 [stopRecording] 拿到檔案後才關。
+  Future<void> close() => _inOrder(() async {
+    if (_recording) {
+      _closeAfterStop = true;
+      return;
+    }
+    await _release();
+  });
+
+  Future<void> startRecording() => _inOrder(() async {
+    final handle = _opened;
+    if (_recording) throw const CameraSessionException('已經在錄影了');
+    try {
+      await handle.startRecording();
+    } catch (_) {
+      await _releaseAfterFailure();
+      rethrow;
+    }
+    _recording = true;
+  });
+
+  /// 停止錄影，回傳錄好的檔案路徑。
+  Future<String> stopRecording() => _inOrder(() async {
+    if (!_recording) throw const CameraSessionException('沒有在錄影');
+    final String path;
+    try {
+      path = await _opened.stopRecording();
+      if (path.trim().isEmpty) {
+        throw const CameraSessionException('停止錄影後沒有拿到檔案路徑');
+      }
+    } catch (_) {
+      await _releaseAfterFailure();
+      rethrow;
+    }
+    _recording = false;
+    // 檔案已經到手，關相機失敗不能讓它弄丟
+    if (_closeAfterStop) await _releaseAfterFailure();
+    return path;
+  });
+
+  /// 換另一個鏡頭。新的打不開時，[lens] 維持原本的，重開會回到它。
+  Future<void> switchLens() => _inOrder(() async {
+    _opened;
+    if (_recording) throw const CameraSessionException('錄影中不能切換鏡頭');
+    if (!canSwitchLens) {
+      throw const CameraSessionException('這支手機只有一個鏡頭');
+    }
+    final next = _lens == CameraLens.back ? CameraLens.front : CameraLens.back;
+    await _release();
+    _handle = await _device.open(next);
+    _lens = next;
+  });
+
+  /// 變焦不排隊：手指滑得快時，不能讓停止錄影等一長串變焦做完。
+  /// 相機沒開就不做事（手指還在滑、相機剛好被收走）。
+  Future<void> setZoom(double zoom) async => _handle?.setZoom(zoom);
+
+  /// 回到 1 倍（相機不支援 1 倍時取最接近的）。
+  Future<void> resetZoom() async {
+    final handle = _handle;
+    if (handle == null) return;
+    await handle.setZoom(1.0.clamp(handle.minZoom, handle.maxZoom));
+  }
+
+  /// 相機即時畫面。
+  Widget buildPreview() => _opened.buildPreview();
+
+  Future<void> _release() async {
+    final handle = _handle;
+    _handle = null;
+    _recording = false;
+    _closeAfterStop = false;
+    await handle?.close();
+  }
+
+  /// 已經有更重要的結果（原本的錯誤或錄好的檔案）要交出去時用：
+  /// 關相機的錯誤只記錄，不蓋掉它。
+  Future<void> _releaseAfterFailure() async {
+    try {
+      await _release();
+    } catch (error, stack) {
+      debugPrint('關相機失敗：$error\n$stack');
+    }
+  }
+}
