@@ -1,0 +1,42 @@
+# 手機裝機與測試
+
+裝機、測試前才讀這份。測試手機：POCO F7 Pro（24117RK2CG）、Android 16；效能一律用 release 模式。
+
+## 連線
+- 手機接 Windows，從 WSL 呼叫 **Windows 版 adb**：`/mnt/c/Users/ninaw/platform-tools/adb.exe`，**一定要加 `-P 5038`**（不然會被轉到 WSL 的 adb，看不到手機，見 `ai-incidents.md`）。
+- 不要 `usbipd attach`（傳大檔會卡住）；接過的話先 `usbipd detach --busid 5-1`。
+
+## 指令範本
+```bash
+# 打包（只打 arm64，約 38MB；手機測試版加 --target device_test/main.dart）
+cd app && flutter build apk --release --target-platform android-arm64 --split-per-abi
+cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk /mnt/c/Users/ninaw/Downloads/cutlog.apk
+
+# 安裝、授權（手機測試要）、啟動、讀日誌
+cd /mnt/c/Users/ninaw/platform-tools
+./adb.exe -P 5038 install -r 'C:\Users\ninaw\Downloads\cutlog.apk'
+./adb.exe -P 5038 shell pm grant com.cutlog.app android.permission.READ_MEDIA_VIDEO
+./adb.exe -P 5038 shell monkey -p com.cutlog.app -c android.intent.category.LAUNCHER 1
+./adb.exe -P 5038 logcat -d -s flutter
+```
+- 手機測試版（`device_test`）的 `--dart-define`：`FORCE_X264`、`GALLERY_ONLY`、`P6_ONLY`（都是 `=true`；不加就跑匯出的自動測試）。
+
+## 注意事項
+- 能自動做的測試 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器。
+- 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件。
+- 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝。
+- 解除安裝後重裝，`adb install` 可能被 MIUI 自動取消 → 先 `adb push` 把 apk 放到手機，再在手機上手動安裝。
+- 打包卡在 Gradle lock：多半是 VSCode 的 Gradle／Java 擴充佔住，查出 PID、問過使用者再結束。
+- 讀日誌反覆用 `logcat -d -s flutter` 查：不要 `logcat | tr` 邊收邊過濾（文字會被囤住、晚很久才出來），只看 app 的日誌（不然會比對到 adb 指令自己的日誌）；時機類測試用手機時間戳確認。
+- shell 用 `until` 迴圈等條件時，`done` 之後明確 `return 0`（不然回傳的是迴圈內最後一個指令的結果）。
+- 查存相簿的半成品：等幾分鐘再下結論，查的時候加 `?includePending=1`，隱藏的半成品才看得到。
+
+## 測試影片
+- app 要讀的測試影片放相簿資料夾（位置見下表），**不能放 `Android/data/<app>/`**（Permission denied，見 `ai-incidents.md`）；`AndroidManifest.xml` 要有 `READ_MEDIA_VIDEO`。
+
+| 名稱 | 位置 | 規格 |
+|---|---|---|
+| 橫拍短片 `VID_20261124_111521.mp4` | DCIM/Camera | 1920×1080、60fps、14.4 秒、無旋轉 |
+| 直拍短片 `VID_20261126_064721.mp4` | DCIM/Camera | 1920×1080、30fps、10.2 秒、旋轉 -90° |
+| 長片 `lv_0_20261108163133.mp4`（使用者說的「11/8 那支」） | DCIM/Camera | 1920×1080、145 秒、129MB、關鍵格約每 3 秒 1 個 |
+| `VID_20240304_154405.mp4`（AI 自己挑的，非使用者指定） | Pictures/Gallery/owner/我/ | 1920×1080、160 秒、94MB、關鍵格約每秒 1 個 |

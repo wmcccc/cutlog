@@ -1,0 +1,184 @@
+import 'dart:async';
+
+import 'package:app/data/timeline_store.dart';
+import 'package:app/logic/clip.dart';
+import 'package:app/logic/timeline.dart';
+import 'package:app/media/cover_maker.dart';
+import 'package:app/media/media_runner.dart';
+import 'package:app/media/video_keeper.dart';
+import 'package:app/ui/covers_controller.dart';
+import 'package:app/ui/import_controller.dart';
+import 'package:app/ui/phone_orientation.dart';
+import 'package:app/ui/timeline_controller.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+
+import '../media/fake_phone_orientation.dart';
+
+/// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
+class FakeTimelineStore implements TimelineStore {
+  /// 目前「資料庫裡」的內容；null 是從來沒存過。
+  List<Clip>? stored;
+
+  /// 每次真的存成功的內容，例：`/a.mp4 0-862`。
+  final saved = <String>[];
+
+  Object? loadError;
+  Object? saveError;
+
+  /// 不是 null 時，下一次 [save] 要等它放行。
+  Completer<void>? saveGate;
+
+  @override
+  Future<void> save(List<Clip> clips) async {
+    final gate = saveGate;
+    saveGate = null;
+    final error = saveError;
+    if (gate != null) await gate.future;
+    if (error != null) throw error;
+    stored = clips;
+    saved.add(clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
+  }
+
+  @override
+  Future<List<Clip>?> load() async {
+    if (loadError case final e?) throw e;
+    return stored;
+  }
+
+  @override
+  Future<List<Clip>> append(Clip clip) async {
+    final changed = appendClip(await load() ?? const [], clip);
+    await save(changed);
+    return changed;
+  }
+
+  @override
+  Future<List<Clip>> appendAll(List<Clip> added) async {
+    final changed = [...await load() ?? const <Clip>[], ...added];
+    await save(changed);
+    return changed;
+  }
+
+  @override
+  Future<List<Clip>> replaceAt(int index, Clip clip) async {
+    final changed = replaceClip(await load() ?? const [], index, clip);
+    await save(changed);
+    return changed;
+  }
+}
+
+/// 假的收檔器：預設原路徑照用。
+class FakeVideoKeeper implements VideoKeeper {
+  final kept = <String>[];
+  final released = <String>[];
+  String Function(String picked) rename = (p) => p;
+  Object? keepError;
+  String? releaseProblem;
+  List<String> leftoverFiles = const [];
+  Object? leftoverError;
+  String? askedInUse;
+  List<String> orphans = const [];
+  Object? orphanError;
+  Set<String>? orphanAsked;
+
+  /// 不是 null 時，列錄影要等它放行（測「卡住」）。
+  Completer<void>? orphanGate;
+
+  @override
+  Future<String> keep(String picked) async {
+    if (keepError case final e?) throw e;
+    kept.add(picked);
+    return rename(picked);
+  }
+
+  @override
+  Future<String> keepRecording(String recorded) async {
+    if (keepError case final e?) throw e;
+    kept.add(recorded);
+    return rename(recorded);
+  }
+
+  @override
+  Future<List<String>> orphanRecordings(Set<String> inUse) async {
+    orphanAsked = inUse;
+    if (orphanError case final e?) throw e;
+    if (orphanGate case final gate?) await gate.future;
+    return orphans;
+  }
+
+  @override
+  Future<String?> release(String source) async {
+    released.add(source);
+    return releaseProblem;
+  }
+
+  @override
+  Future<List<String>> leftovers(String? inUse) async {
+    askedInUse = inUse;
+    if (leftoverError case final e?) throw e;
+    return leftoverFiles;
+  }
+}
+
+/// 假的封面製作：記下做了哪些，不碰檔案和 FFmpeg。
+class FakeCoverMaker implements CoverMaker {
+  final made = <String>[];
+  final removedFor = <List<String>>[];
+
+  /// 檔名（[CoverMaker.nameFor]）→ 要丟的錯誤。
+  final errors = <String, Object>{};
+  List<String> removeFailures = const [];
+
+  @override
+  MediaRunner get runner => throw UnimplementedError();
+
+  @override
+  Future<String> Function() get baseDirectory => throw UnimplementedError();
+
+  @override
+  Future<String> pathFor(Clip clip) async =>
+      '/covers/${CoverMaker.nameFor(clip)}';
+
+  @override
+  Future<CoverResult> make(Clip clip) async {
+    final name = CoverMaker.nameFor(clip);
+    made.add(name);
+    if (errors[name] case final e?) throw e;
+    return CoverResult('/covers/$name');
+  }
+
+  @override
+  Future<List<String>> removeUnused(Iterable<Clip> clips) async {
+    removedFor.add([for (final c in clips) CoverMaker.nameFor(c)]);
+    return removeFailures;
+  }
+}
+
+/// 一開始就當作「時間軸已經讀完、沒有片段」的時間軸控制器
+/// （正式版開 app 時要先讀完、整理完才能錄影、匯入）。
+class ReadyTimelineController extends TimelineController {
+  @override
+  TimelineState build() => const TimelineState(loaded: true);
+}
+
+/// 測試不能開真的資料庫、不能搬真的檔案。
+List<Override> trimOverrides({
+  FakeTimelineStore? store,
+  FakeVideoKeeper? keeper,
+  FakeCoverMaker? covers,
+
+  /// 錄影控制器一建好就聽手機方向；不給就用一個不會送角度的假感應器。
+  FakePhoneOrientation? orientation,
+
+  /// false：用真的時間軸控制器（要自己 load／startup 才算讀完）。
+  bool readyTimeline = true,
+}) => [
+  coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
+  phoneOrientationSourceProvider.overrideWithValue(
+    orientation ?? FakePhoneOrientation(),
+  ),
+  if (readyTimeline)
+    timelineControllerProvider.overrideWith(ReadyTimelineController.new),
+  timelineStoreProvider.overrideWithValue(store ?? FakeTimelineStore()),
+  videoKeeperProvider.overrideWithValue(keeper ?? FakeVideoKeeper()),
+];

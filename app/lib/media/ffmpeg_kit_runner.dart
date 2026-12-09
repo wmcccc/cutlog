@@ -1,0 +1,61 @@
+import 'dart:async';
+
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_session.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffprobe_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/session.dart';
+
+import 'media_runner.dart';
+
+/// 真的呼叫 FFmpeg／ffprobe（ffmpeg_kit_flutter_new_min_gpl 3.0.0）。只能在手機上跑。
+class FfmpegKitRunner implements MediaRunner {
+  /// 非同步執行時，紀錄可能比「結束」晚送到；讀紀錄時最多等這麼久（毫秒）。
+  static const _logWaitMs = 5000;
+
+  @override
+  FfmpegJob startFfmpeg(List<String> arguments) {
+    final args = List<String>.of(arguments);
+    final finished = Completer<FFmpegSession>();
+    final started = FFmpegKit.executeWithArgumentsAsync(args, (session) {
+      if (!finished.isCompleted) finished.complete(session);
+    });
+
+    Future<MediaResult> waitResult() async {
+      await started; // 啟動失敗時，例外從這裡往上丟
+      return _toResult(args, await finished.future);
+    }
+
+    return FfmpegJob(
+      result: waitResult(),
+      cancel: () async {
+        final id = (await started).getSessionId();
+        if (id != null) await FFmpegKit.cancel(id);
+      },
+    );
+  }
+
+  @override
+  Future<MediaResult> runFfprobe(List<String> arguments) async {
+    final args = List<String>.of(arguments);
+    final session = await FFprobeKit.executeWithArguments(args);
+    return _toResult(args, session);
+  }
+
+  static Future<MediaResult> _toResult(
+    List<String> args,
+    Session session,
+  ) async {
+    final code = await session.getReturnCode();
+    final logs = await session.getAllLogsAsString(_logWaitMs) ?? '';
+    // 套件本身出例外（不是 FFmpeg 回報失敗）時，回傳碼是 null，原因在 stack trace
+    final stack = code == null ? await session.getFailStackTrace() : null;
+    return MediaResult(
+      arguments: args,
+      returnCode: code?.getValue(),
+      success: ReturnCode.isSuccess(code),
+      cancelled: ReturnCode.isCancel(code),
+      output: stack == null ? logs : '$logs\n套件錯誤：\n$stack',
+    );
+  }
+}
