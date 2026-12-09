@@ -66,8 +66,19 @@ class CoverMaker {
     }
 
     final part = '$folder/${name.substring(0, name.length - 4)}$_partSuffix';
+    // 不用 -y 覆蓋：FFmpeg 在 app 裡執行，-y 會一直留著，之後匯出的 -n 就衝突
+    // （「both -y and -n supplied」）。上次做一半的自己先刪；一次只做一張，不會刪到別人的。
+    try {
+      final type = await FileSystemEntity.type(part, followLinks: false);
+      if (type == FileSystemEntityType.file) {
+        await File(part).delete();
+      } else if (type != FileSystemEntityType.notFound) {
+        throw CoverException('刪不掉上次做一半的封面：$part 不是檔案（$type）');
+      }
+    } on FileSystemException catch (e) {
+      throw CoverException('刪不掉上次做一半的封面：$part\n${_describe(e)}');
+    }
     final args = [
-      '-y',
       '-ss',
       frameToSeconds(clip.start).toStringAsFixed(6),
       '-i',

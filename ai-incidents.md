@@ -29,3 +29,5 @@
 - 橫向 `ListView` 加了一段之後，`position.maxScrollExtent` 要等下一次捲動才更新，馬上 `animateTo(clamp(…, maxScrollExtent))` 會停在舊的盡頭 → 用片段數 × 格寬自己算可捲到哪裡。
 - Riverpod 3：沒人 `listen`／`watch` 的 provider 會被暫停，它聽的廣播串流（例：方向感應器）在暫停時送來的值直接丟掉 → 測試裡用 `container.listen` 模擬「畫面一直看著」。
 - 變焦反應慢：`setZoomLevel` 要等相機真的套用（手機約 0.2～0.3 秒）才回覆，等它做完再送下一個就跟不上手指 → 每次直接送、不等；套件把「被新的取代」當成功。
+- 做過封面（FFmpeg `-y`）之後匯出（`-n`）失敗：「Error, both -y and -n supplied」，硬體和 x264 都失敗；重開 app 同一段就成功 → FFmpeg 套件在 app 裡執行，`-y`／`-n` 留在全域變數不歸零；所有 FFmpeg 指令都不要用 `-y`，要覆蓋就自己先刪檔（封面已改，2026-12-09）。
+- adb 讀感應器：`dumpsys sensorservice` 的加速度計數值是即時的，但 AI 寫的解析程式讀成空字串、還自己按了 2 次錄影 → 要靠人轉手機的測試，請使用者用手指錄、錄時比手指數字標記第幾段，AI 只做檢查。

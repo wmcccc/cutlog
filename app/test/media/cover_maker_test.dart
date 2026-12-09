@@ -49,6 +49,52 @@ void main() {
     expect(args, containsAll(['-frames:v', '1']));
   });
 
+  test('封面指令不加 -y：FFmpeg 在 app 裡執行，-y 會留著，害之後匯出的 -n 衝突', () async {
+    await maker().make(clip);
+    expect(runner.ffmpegCalls.single, isNot(contains('-y')));
+  });
+
+  group('上次做一半留下的 .part.jpg', () {
+    String part() => '${dir.path}/covers/rec_100@12.part.jpg';
+
+    test('先刪掉再做（不靠 -y 覆蓋）', () async {
+      await Directory('${dir.path}/covers').create();
+      await File(part()).writeAsBytes([9, 9]);
+      final r = FakeMediaRunner(
+        onFfmpeg: (args, control) async {
+          // 跟真的 FFmpeg 一樣：沒有 -y 時輸出檔已存在就失敗
+          if (!args.contains('-y') && File(args.last).existsSync()) {
+            return failedResult(args, output: 'File exists');
+          }
+          await File(args.last).writeAsBytes([1, 2, 3]);
+          return okResult(args);
+        },
+        onProbe: (args) => throw StateError('不該用 ffprobe'),
+      );
+
+      final result = await CoverMaker(r, () async => dir.path).make(clip);
+
+      expect(File(result.path).readAsBytesSync(), [1, 2, 3]);
+      expect(File(part()).existsSync(), isFalse);
+    });
+
+    test('刪不掉（同名的是資料夾）：完整錯誤、不叫 FFmpeg', () async {
+      await Directory(part()).create(recursive: true);
+
+      await expectLater(
+        maker().make(clip),
+        throwsA(
+          isA<CoverException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('刪不掉'), contains(part())),
+          ),
+        ),
+      );
+      expect(runner.ffmpegCalls, isEmpty);
+    });
+  });
+
   test('89. 封面放 covers/，不是拖動縮圖的資料夾', () async {
     final result = await maker().make(clip);
     expect(result.path, contains('/covers/'));
