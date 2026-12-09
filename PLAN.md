@@ -11,8 +11,14 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 - [x] 小項 1 邏輯層：`lib/logic/recording_state.dart`（錄影鈕狀態機，143 格完整表格測試）、`zoom.dart`（滑動距離 → 倍數）、`recorded_clip.dart`（少於 10 格丟掉）、`timeline.dart`（加一段、改一段）
 - [x] 小項 2 資料層：`TimelineStore.append`、`replaceAt`（讀 + 改 + 寫在同一個交易，同時加 20 段一段不少；第 1 步的舊資料照樣讀）
 - [x] 小項 3 前半：相機介面 `lib/media/camera_device.dart`、順序規則 `camera_session.dart`（錄影中被要求關相機 → 收完檔才關；出錯就關掉、下次重開）、假相機 `test/media/fake_camera_device.dart`
-- 電腦 967 個測試全部通過，`flutter analyze` 沒有問題（2026-12-09）
-- [ ] 下一步：小項 3 後半，加 `camera` 套件、寫真的相機（照 `CameraDevice`），手機上量 R1、R3、R7（要裝手機）。注意：狀態機規定「每次回到可以錄都叫相機回 1 倍」，接的時候叫 `resetZoom`
+- [x] 小項 3 後半（電腦部分）：加 `camera` 0.12.2、真的相機 `lib/media/plugin_camera_device.dart`（用假的套件底層測）、手機實驗程式 `device_test/camera.dart`（R1、R7）
+- 電腦 986 個測試全部通過，`flutter analyze` 沒有問題（2026-12-09）
+- [ ] 下一步：裝手機跑 `device_test/camera.dart`（release apk 打包好了），看 R1、R7 結果 → 使用者決定錄影設定 → 再量 R3
+- 之後接畫面時注意（看原始碼得知，手機上沒驗過）：
+  - 狀態機規定「每次回到可以錄都叫相機回 1 倍」，接的時候叫 `resetZoom`
+  - `CameraDevice` 介面還收不到「錄到一半相機自己出錯」的通知，小項 5 要補
+  - 停止錄影時套件若回報錯誤（例：空間不夠），拿不到檔案路徑；跟「中斷後已錄到的部分要留下」可能衝突，要實測
+  - 套件的暫存影片放在 app 快取區（小項 4 清殘留檔時用）
 
 ## 手機
 規則、指令、注意事項見 `docs/device-testing.md`。

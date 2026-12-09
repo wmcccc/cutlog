@@ -39,6 +39,7 @@
 | 套件 | 用途 | 跟已決定技術的關係 |
 |---|---|---|
 | `camera` | 相機預覽、錄影 | 已決定（`docs/tech-decisions.md`） |
+| `camera_platform_interface`（只在測試用） | 用假的套件底層，在電腦上測「真的相機」程式 | `camera` 本來就帶著它，不重疊、不增加 app 大小 |
 
 - `camera` 從 0.11.0 起，Android 底層預設是 `camera_android_camerax`（CameraX），也可以改回舊的 `camera_android`（Camera2）（[changelog](https://pub.dev/packages/camera/changelog)）。這兩個算同一個套件的兩種底層，R1 都要試。
 - 加套件時查 `pubspec.lock` 鎖定的版本的文件，CameraX 版的「已知限制」要讀過（[camera_android_camerax](https://pub.dev/packages/camera_android_camerax)）。
@@ -98,6 +99,7 @@
 前鏡頭：每個方法都用前鏡頭再做一次（鏡像見 R7）。
 
 **R3：按下到開始錄的延遲**（小項 3）
+方法 2 在 Android 上等於方法 1：鎖定版本 `camera_android_camerax` 0.7.6+4 的 `prepareForVideoRecording` 什麼都不做（看過原始碼，2026-12-09）。
 量法（先全部列出，挑能用的）：
 - 量法 a：日誌記時間（按下 → 錄影開始的回報 → 放開 → 停止的回報）
 - 量法 b：按住的時間跟錄出來的檔案長度比

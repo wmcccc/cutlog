@@ -7,6 +7,7 @@ environment:
   sdk: ^3.13.7
 
 dependencies:
+  camera: ^0.12.2
   drift: ^2.35.4
   drift_flutter: ^0.3.1
   ffmpeg_kit_flutter_new_min_gpl: ^3.0.0
@@ -23,6 +24,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   drift_dev: ^2.35.3
   build_runner: ^2.17.1
+  camera_platform_interface: ^2.15.1
 
 flutter:
   uses-material-design: true
