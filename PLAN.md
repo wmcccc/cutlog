@@ -13,7 +13,6 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 - [x] 小項 3 前半：相機介面 `lib/media/camera_device.dart`、順序規則 `camera_session.dart`（錄影中被要求關相機 → 收完檔才關；出錯就關掉、下次重開）、假相機 `test/media/fake_camera_device.dart`
 - 電腦 967 個測試全部通過，`flutter analyze` 沒有問題（2026-12-09）
 - [ ] 下一步：小項 3 後半，加 `camera` 套件、寫真的相機（照 `CameraDevice`），手機上量 R1、R3、R7（要裝手機）。注意：狀態機規定「每次回到可以錄都叫相機回 1 倍」，接的時候叫 `resetZoom`
-- [ ] 待使用者確認（我先暫定）：開相機預設後鏡頭、重開 app 不記得上次的鏡頭；切換鏡頭時另一個打不開 → 顯示錯誤，重開回原本的鏡頭
 
 ## 手機
 規則、指令、注意事項見 `docs/device-testing.md`。
