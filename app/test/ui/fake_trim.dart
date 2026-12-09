@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/timeline.dart';
 import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -35,6 +36,20 @@ class FakeTimelineStore implements TimelineStore {
   Future<List<Clip>?> load() async {
     if (loadError case final e?) throw e;
     return stored;
+  }
+
+  @override
+  Future<List<Clip>> append(Clip clip) async {
+    final changed = appendClip(await load() ?? const [], clip);
+    await save(changed);
+    return changed;
+  }
+
+  @override
+  Future<List<Clip>> replaceAt(int index, Clip clip) async {
+    final changed = replaceClip(await load() ?? const [], index, clip);
+    await save(changed);
+    return changed;
   }
 }
 

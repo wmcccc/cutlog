@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 
 import '../logic/clip.dart';
+import '../logic/timeline.dart';
 import '../logic/timeline_json.dart';
 import 'app_database.dart';
 
@@ -23,6 +24,24 @@ class TimelineStore {
           .insertOnConflictUpdate(
             TimelinesCompanion.insert(id: const Value(_rowId), json: json),
           );
+    });
+  }
+
+  /// 加一段到最後面，回傳加完的時間軸。讀和寫在同一個交易裡，
+  /// 同時加好幾段也不會互相蓋掉；舊資料讀不懂時丟錯，不覆蓋。
+  Future<List<Clip>> append(Clip clip) =>
+      _change((clips) => appendClip(clips, clip));
+
+  /// 改第 [index] 段的剪點（規則見 [replaceClip]），回傳改完的時間軸。
+  Future<List<Clip>> replaceAt(int index, Clip clip) =>
+      _change((clips) => replaceClip(clips, index, clip));
+
+  /// 讀出 → 改 → 寫回，整個包在一個交易裡。
+  Future<List<Clip>> _change(List<Clip> Function(List<Clip>) change) {
+    return _db.transaction(() async {
+      final changed = change(await load() ?? const []);
+      await save(changed);
+      return changed;
     });
   }
 

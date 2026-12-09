@@ -117,6 +117,88 @@ void main() {
       );
     });
 
+    test('時間軸存成空的之後加一段：變成只有這一段', () async {
+      await store.save([]);
+      expectSame(await store.append(clipB), [clipB]);
+    });
+
+    test('從來沒存過時加一段：變成只有這一段', () async {
+      expectSame(await store.append(clipA), [clipA]);
+      expectSame(await store.load(), [clipA]);
+    });
+
+    test('第 1 步存的 1 段舊資料，加一段後兩段都在', () async {
+      // 第 1 步實際寫進資料庫的樣子
+      await db.customStatement('''INSERT INTO timelines (id, json) VALUES
+        (1, '[{"file":"/sdcard/Movies/a.mp4","start":0,"end":120}]')''');
+      await store.append(clipB);
+      expectSame(await store.load(), [clipA, clipB]);
+    });
+
+    test('同時加很多段（沒有互相等）：一段都不能少', () async {
+      await Future.wait([for (var i = 0; i < 20; i++) store.append(clipA)]);
+      expect(await store.load(), hasLength(20));
+    });
+
+    test('舊資料壞掉時加一段：丟錯，壞資料原樣保留、不覆蓋', () async {
+      await store.save([clipA]);
+      await db.customStatement("UPDATE timelines SET json = '[{'");
+      await expectLater(
+        store.append(clipB),
+        throwsA(isA<TimelineFormatException>()),
+      );
+      final row = await db.select(db.timelines).getSingle();
+      expect(row.json, '[{');
+    });
+
+    test('加一段寫到一半失敗：丟錯，舊的時間軸不變', () async {
+      await store.save([clipA]);
+      await db.customStatement('''
+        CREATE TRIGGER fail_insert BEFORE INSERT ON timelines
+        BEGIN SELECT RAISE(ABORT, '故意失敗'); END
+      ''');
+      await db.customStatement('''
+        CREATE TRIGGER fail_update BEFORE UPDATE ON timelines
+        BEGIN SELECT RAISE(ABORT, '故意失敗'); END
+      ''');
+      await expectLater(store.append(clipB), throwsA(anything));
+      expectSame(await store.load(), [clipA]);
+    });
+
+    test('改其中一段的剪點，其他段不變', () async {
+      await store.save([clipA, clipB]);
+      const trimmed = Clip(file: '/sdcard/Movies/b.mp4', start: 90, end: 200);
+      expectSame(await store.replaceAt(1, trimmed), [clipA, trimmed]);
+      expectSame(await store.load(), [clipA, trimmed]);
+    });
+
+    test('改不存在的段、別支影片、從來沒存過：丟錯，資料不變', () async {
+      await expectLater(
+        store.replaceAt(0, clipA),
+        throwsA(isA<ClipException>()),
+      );
+      expect(await store.load(), isNull);
+      await store.save([clipA]);
+      for (final index in [-1, 1]) {
+        await expectLater(
+          store.replaceAt(index, clipA),
+          throwsA(isA<ClipException>()),
+        );
+      }
+      await expectLater(
+        store.replaceAt(0, clipB),
+        throwsA(isA<ClipException>()),
+      );
+      expectSame(await store.load(), [clipA]);
+    });
+
+    test('改剪點的同時又加一段：兩個結果都在', () async {
+      await store.save([clipA]);
+      const trimmed = Clip(file: '/sdcard/Movies/a.mp4', start: 5, end: 50);
+      await Future.wait([store.replaceAt(0, trimmed), store.append(clipB)]);
+      expectSame(await store.load(), [trimmed, clipB]);
+    });
+
     test('資料庫裡的欄位型別不對，讀取時丟錯並指出第幾段', () async {
       await store.save([clipA]);
       await db.customStatement(
@@ -151,6 +233,19 @@ void main() {
 
       final first = AppDatabase(NativeDatabase(file));
       await TimelineStore(first).save([clipA, clipB]);
+      await first.close();
+
+      final second = AppDatabase(NativeDatabase(file));
+      addTearDown(second.close);
+      expectSame(await TimelineStore(second).load(), [clipA, clipB]);
+    });
+
+    test('加一段、關閉、重新打開，所有段都還在', () async {
+      final file = File('${dir.path}/cutlog.sqlite');
+
+      final first = AppDatabase(NativeDatabase(file));
+      await TimelineStore(first).append(clipA);
+      await TimelineStore(first).append(clipB);
       await first.close();
 
       final second = AppDatabase(NativeDatabase(file));
