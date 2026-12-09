@@ -72,6 +72,16 @@ class FakeVideoKeeper implements VideoKeeper {
   }
 
   @override
+  Future<String> keepRecording(String recorded) async {
+    if (keepError case final e?) throw e;
+    kept.add(recorded);
+    return rename(recorded);
+  }
+
+  @override
+  Future<List<String>> orphanRecordings(Set<String> inUse) async => const [];
+
+  @override
   Future<String?> release(String source) async {
     released.add(source);
     return releaseProblem;
