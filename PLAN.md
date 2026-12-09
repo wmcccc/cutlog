@@ -21,7 +21,17 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 - [x] 使用者定案 R3：做法 1（按下才開始錄）；上限：按下 → 第一格 ≤ 0.5 秒、放開 → 收好檔 ≤ 0.2 秒（已寫進 spec 驗收條件）
 - [x] 使用者定案（product-decisions 第 35 題）：已搬進 `videos/`、沒存進時間軸的錄影（`rec_` 開頭）開 app 時自動加回時間軸；匯入的（`video_` 開頭）照舊只列出
 - [x] 小項 4（電腦部分）：`VideoKeeper.keepRecording`（搬成 `rec_<微秒>.mp4`）、`orphanRecordings`（列出沒用到的 `rec_`）；`lib/media/recording_leftovers.dart`（刪快取區相機留下的 `REC*.mp4`）；`lib/logic/recover_recordings.dart`（哪些要加回、照錄影先後）。電腦 1015 個測試通過、`flutter analyze` 沒問題（2026-12-09）
-- [ ] 下一步：小項 5（拍攝頁）
+- 小項 5 拆成 5a～5f（2026-12-09，使用者同意）：5a 錄影控制器 → 5b 拍攝頁畫面 → 5c 錄到一半相機自己出錯的通知 → 5d 中斷（背景、關螢幕）→ 5e 左右滑兩頁 + 開 app 清相機殘留 → 5f 權限（要問使用者）；之後手機實驗 R2、R4、R5、R6、R8
+- [x] 5a 錄影控制器：`lib/ui/recording_controller.dart`（串起狀態機、相機、收檔、ffprobe 讀長度、60 秒計時、時間軸），35 個測試；電腦全部 1050 個測試通過、`flutter analyze` 沒問題（2026-12-09）。「錄影被中斷，已存下 N 秒」的提示文字已寫但還沒測（5d 補）
+- [x] 5b 拍攝頁畫面 `lib/ui/camera_page.dart`（相機畫面、按住錄、滑出按鈕繼續錄、上下滑變焦、切換鏡頭、「0:12 / 1:00」、完整錯誤可選取、重試鈕）
+- [x] 5c 相機錄到一半自己出錯：`CameraHandle.errors`／`CameraSession.errors`，出錯就關相機、通知畫面（錄到一半的檔案拿不到）
+- [x] 5d 中斷：`RecordingController.interrupt()`／`resume()`，頁面用 lifecycle 呼叫；錄影中先收檔再關相機，存下並提示「錄影被中斷，已存下 N 秒」
+- [x] 5e 左右滑兩頁 `lib/ui/home_shell.dart`（剪輯頁左、拍攝頁右，開 app 先看到拍攝頁）：錄影中、匯出中鎖住；滑到拍攝頁剪輯預覽停播；開 app 先清相機殘留（`deleteCameraLeftovers(getTemporaryDirectory)`）才開相機，清不掉的原因顯示在剪輯頁上方
+- [x] 5f 權限：缺相機／麥克風分開說明、怎麼到設定打開；對話框造成的 inactive 不重問，離開 app 回來才重開；修掉「權限對話框把剛開好的相機關掉」
+- 5a～5f 電腦：1108 個測試全過、`flutter analyze` 沒問題（2026-12-09）。**都還沒在手機上試過**
+- [ ] 下一步（要手機）：裝上手機試小項 5，做 R2 方向、R4 按住錄 vs 滑頁、R5 縮圖搶效能、R6 離開拍攝頁相機開著或關掉（現在做成一直開著 = 方法 2）、R8 變焦手感（現在做成方法 1：線性、每次移動就設一次、滑 300 像素到最大倍數）；也要確認：前鏡頭畫面是鏡像但錄出來不是、權限對話框流程、錄影中切背景。選了不再詢問時的畫面也要看
+- [ ] 不用手機可先做：小項 6（剪輯頁列出多段、點一段進預覽／剪點／匯出、匯入改成加到最後面；R9 縮圖要量）。要大改 `import_controller` 的「只有一支影片」假設，開做前要進 Plan Mode
+- 已知缺口：開 app 清相機殘留失敗的原因只顯示在剪輯頁（拍攝頁看不到）；`ImportController.restore` 遇到時間軸有 2 段以上還是會報錯，所以現在錄兩段後重開 app，剪輯頁會顯示「目前只支援 1 段」（小項 6 解決）
 - 小項 4 還沒接上（接的時候注意）：
   - 小項 5：錄完 `stopVideoRecording` 拿到檔案 → `keepRecording`；開 app 時、**相機打開前**呼叫 `deleteCameraLeftovers(快取資料夾)`，失敗要顯示
   - 小項 6：開 app 時 `orphanRecordings` → 每支用 ffprobe 讀 → `planRecovery` → 加到時間軸最後面並提示；問題顯示出來。現在開 app 只要資料庫超過 1 段就報錯，要等剪輯頁支援多段才接

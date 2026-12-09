@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
+import 'fake_camera_app.dart';
 import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
@@ -42,11 +43,13 @@ Future<void> openApp(
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         fakeExport(export),
         ...trimOverrides(),
+        ...cameraOverrides(),
       ],
       child: const MainApp(),
     ),
   );
   await tester.pumpAndSettle();
+  await openEditorPage(tester);
 }
 
 Finder button(String label) => find.widgetWithText(FilledButton, label);
@@ -192,14 +195,19 @@ void main() {
   });
 
   testWidgets('忙的時候清單上的按鈕停用', (tester) async {
+    // 匯出中不能滑頁，所以先在可以滑的狀態滑到剪輯頁，再變成忙碌
     await openApp(
       tester,
-      initial: const ExportState(
+      initial: const ExportState(checked: true, unsaved: [output]),
+    );
+    export.show(
+      const ExportState(
         checked: true,
         phase: ExportPhase.saving,
         unsaved: [output],
       ),
     );
+    await tester.pump();
     expect(enabled(tester, '存進相簿'), isFalse);
   });
 }

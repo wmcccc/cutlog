@@ -18,3 +18,7 @@
 - 測試用 `pumpEventQueue()` 等真的檔案操作（建／刪資料夾），還沒做完就檢查，測試卡住 → 改成輪詢條件（`waitFor`），最多等 5 秒。
 - AI 用 `git rm` 刪檔，順便把刪除放進暫存區（違反「AI 不 git add」）→ 刪檔用 `rm`；放進去了就 `git reset -q -- <檔案>` 退回。
 - widget 測試裡 `gesture.moveBy` 一次移到底，拖動軸的值沒更新 → 第一下移動只讓 Flutter 認出在拖，要分兩次移動。
+- Android 跳權限對話框時 app 會變 `inactive`；若「inactive 就關相機」，會在使用者按允許的瞬間把剛開好的相機關掉（畫面卻以為好了），拒絕後回來還會重問一直跳 → 開相機途中被中斷就不算開好；缺權限時，只有真的離開過 app（hidden／paused）回來才重開。
+- 測試用 `ValueKey('camera:$lens')`，列舉放進字串會變 `camera:CameraLens.back` → 用 `lens.name`。
+- `PageView` 把滑開的頁面留著（keep alive）時，`find...findsNothing` 找得到它 → 用位置判斷在不在螢幕上；捲動動畫還沒停時點不到東西，要先 `pumpAndSettle`。
+- AI 用 `sed -i` 改測試檔（違反「改檔用 Edit／Write」）→ 一律用 Edit。

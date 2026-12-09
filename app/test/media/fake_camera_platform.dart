@@ -78,6 +78,10 @@ class FakeCameraPlatform extends CameraPlatform {
   @override
   Stream<CameraErrorEvent> onCameraError(int cameraId) => _cameraErrors.stream;
 
+  /// 模擬相機自己出錯（例：被別的 app 搶走、鏡頭斷線）。
+  void emitError(int cameraId, String description) =>
+      _cameraErrors.add(CameraErrorEvent(cameraId, description));
+
   @override
   Stream<DeviceOrientationChangedEvent> onDeviceOrientationChanged() =>
       Stream.value(

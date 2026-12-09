@@ -40,6 +40,50 @@ void main() {
     });
   });
 
+  group('沒權限', () {
+    test('相機權限被拒 → CameraPermissionException(camera)，保留套件原本的訊息', () async {
+      platform.errors['initialize'] = CameraException(
+        'CameraAccessDenied',
+        'Camera access permission was denied.',
+      );
+      await expectLater(
+        device().open(CameraLens.back),
+        throwsA(
+          isA<CameraPermissionException>()
+              .having((e) => e.missing, 'missing', CameraPermission.camera)
+              .having(
+                (e) => e.message,
+                'message',
+                contains('Camera access permission was denied.'),
+              ),
+        ),
+      );
+      expect(platform.calls.last, startsWith('dispose'), reason: '打不開要把相機收乾淨');
+    });
+
+    test('麥克風權限被拒 → CameraPermissionException(microphone)', () async {
+      platform.errors['initialize'] = CameraException(
+        'AudioAccessDenied',
+        'Audio access permission was denied.',
+      );
+      await expectLater(
+        device().open(CameraLens.back),
+        throwsA(
+          isA<CameraPermissionException>().having(
+            (e) => e.missing,
+            'missing',
+            CameraPermission.microphone,
+          ),
+        ),
+      );
+    });
+
+    test('別的錯誤碼 → 原樣丟出，不當成權限問題', () async {
+      platform.errors['initialize'] = CameraException('x', '別的問題');
+      await expectLater(device().open(CameraLens.back), cameraError('x'));
+    });
+  });
+
   group('打開', () {
     test('同方向有好幾個鏡頭時，用清單裡第一個', () async {
       platform.cameras = [
@@ -91,9 +135,19 @@ void main() {
     });
 
     for (final code in ['CameraAccessDenied', 'AudioAccessDenied']) {
-      test('沒權限（$code）：錯誤代碼保留', () async {
+      // 權限錯誤改成 CameraPermissionException（見上面「沒權限」），錯誤代碼和訊息還在
+      test('沒權限（$code）：在建立相機時被拒，錯誤代碼和訊息保留在訊息裡', () async {
         platform.errors['create'] = CameraException(code, '被拒絕');
-        await expectLater(device().open(CameraLens.back), cameraError(code));
+        await expectLater(
+          device().open(CameraLens.back),
+          throwsA(
+            isA<CameraPermissionException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains(code), contains('被拒絕')),
+            ),
+          ),
+        );
       });
     }
 
@@ -141,6 +195,26 @@ void main() {
     test('關掉', () async {
       await handle.close();
       expect(platform.calls.last, 'dispose 1');
+    });
+
+    test('相機自己出錯：把套件的錯誤描述交出來，只通知一次', () async {
+      final messages = <String>[];
+      handle.errors.listen(messages.add);
+      platform.emitError(1, 'Camera disconnected');
+      await pumpEventQueue();
+      // 出錯之後的別的狀態變化（例：開始錄影）不能讓同一個錯誤再通知一次
+      await handle.startRecording();
+      await pumpEventQueue();
+      expect(messages, ['Camera disconnected']);
+    });
+
+    test('關掉之後的錯誤不通知', () async {
+      final messages = <String>[];
+      handle.errors.listen(messages.add);
+      await handle.close();
+      platform.emitError(1, '關掉後才出錯');
+      await pumpEventQueue();
+      expect(messages, isEmpty);
     });
   });
 }

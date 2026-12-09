@@ -7,6 +7,23 @@ import 'package:flutter/widgets.dart';
 /// 後鏡頭或前鏡頭。
 enum CameraLens { back, front }
 
+/// 錄影需要的兩個權限。
+enum CameraPermission { camera, microphone }
+
+/// 打不開相機是因為沒有權限。套件一次只回報第一個缺的（相機優先）。
+/// 使用者選過「不再詢問」時系統不會再跳對話框、直接回報拒絕，這裡分辨不出來。
+class CameraPermissionException implements Exception {
+  const CameraPermissionException(this.missing, this.message);
+
+  final CameraPermission missing;
+
+  /// 套件原本的錯誤訊息。
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 abstract class CameraDevice {
   /// 手機上有哪些鏡頭。
   Future<Set<CameraLens>> lenses();
@@ -19,6 +36,10 @@ abstract class CameraDevice {
 abstract class CameraHandle {
   double get minZoom;
   double get maxZoom;
+
+  /// 相機自己出錯（例：被別的 app 搶走、鏡頭斷線）時，送出完整的錯誤描述。
+  /// 自己叫 [close] 之後不會再送。
+  Stream<String> get errors;
 
   Future<void> setZoom(double zoom);
   Future<void> startRecording();

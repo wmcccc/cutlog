@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ui/export_controller.dart';
 import 'ui/import_controller.dart';
-import 'ui/import_page.dart';
+import 'ui/home_shell.dart';
 
 void main() {
   runApp(const ProviderScope(child: MainApp()));
@@ -27,6 +27,9 @@ class _Startup extends ConsumerStatefulWidget {
 }
 
 class _StartupState extends ConsumerState<_Startup> {
+  /// 相機留下的半成品清完了（失敗也算做完，原因會顯示在剪輯頁上方）。
+  bool _cameraCleaned = false;
+
   @override
   void initState() {
     super.initState();
@@ -35,9 +38,25 @@ class _StartupState extends ConsumerState<_Startup> {
       if (!mounted) return;
       ref.read(importControllerProvider.notifier).restore();
       ref.read(exportControllerProvider.notifier).startupCheck();
+      _cleanCameraLeftovers();
     });
   }
 
+  /// 要在相機打開之前做完，不然可能刪到正在錄的檔案。
+  Future<void> _cleanCameraLeftovers() async {
+    final notes = ref.read(startupNotesProvider.notifier);
+    final clean = ref.read(cameraLeftoverCleanerProvider);
+    try {
+      final report = await clean();
+      if (report.failures.isNotEmpty && mounted) {
+        notes.add('清不掉相機留下的半成品\n${report.failures.join('\n')}');
+      }
+    } catch (e, stack) {
+      if (mounted) notes.add('清相機留下的半成品失敗\n$e\n$stack');
+    }
+    if (mounted) setState(() => _cameraCleaned = true);
+  }
+
   @override
-  Widget build(BuildContext context) => const ImportPage();
+  Widget build(BuildContext context) => HomeShell(cameraReady: _cameraCleaned);
 }

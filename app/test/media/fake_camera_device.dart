@@ -69,6 +69,14 @@ class FakeCameraHandle implements CameraHandle {
   bool closed = false;
   double zoom = 1;
 
+  final _errors = StreamController<String>.broadcast();
+
+  @override
+  Stream<String> get errors => _errors.stream;
+
+  /// 模擬相機錄到一半自己出錯。
+  void emitError(String message) => _errors.add(message);
+
   @override
   double get minZoom => device.zoomRanges[lens]!.$1;
 
@@ -96,7 +104,8 @@ class FakeCameraHandle implements CameraHandle {
   }
 
   @override
-  Widget buildPreview() => SizedBox.expand(key: ValueKey('camera:$lens'));
+  Widget buildPreview() =>
+      SizedBox.expand(key: ValueKey('camera:${lens.name}'));
 
   @override
   Future<void> close() async {

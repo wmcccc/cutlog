@@ -5,6 +5,8 @@
 /// - 任何一步出錯就把相機關掉，下次 [CameraSession.open] 重新開一個乾淨的。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import 'camera_device.dart';
@@ -28,6 +30,13 @@ class CameraSession {
   Set<CameraLens> _lenses = const {};
   bool _recording = false;
   bool _closeAfterStop = false;
+
+  final _errors = StreamController<String>.broadcast();
+  StreamSubscription<String>? _errorSubscription;
+
+  /// 相機自己出錯（不是我們叫它做的事失敗）。送出時相機已經關掉了，
+  /// 錄到一半的檔案拿不到；再 [open] 就是乾淨的新相機。
+  Stream<String> get errors => _errors.stream;
 
   /// 排隊中的最後一件事。
   Future<void> _last = Future<void>.value();
@@ -63,6 +72,7 @@ class CameraSession {
     final lens = _lenses.contains(_lens) ? _lens : _lenses.first;
     _handle = await _device.open(lens);
     _lens = lens;
+    _watch(_handle!);
   });
 
   /// 關掉相機。錄影中的話，等 [stopRecording] 拿到檔案後才關。
@@ -116,6 +126,7 @@ class CameraSession {
     await _release();
     _handle = await _device.open(next);
     _lens = next;
+    _watch(_handle!);
   });
 
   /// 變焦不排隊：手指滑得快時，不能讓停止錄影等一長串變焦做完。
@@ -132,7 +143,23 @@ class CameraSession {
   /// 相機即時畫面。
   Widget buildPreview() => _opened.buildPreview();
 
+  void _watch(CameraHandle handle) {
+    _errorSubscription = handle.errors.listen((message) {
+      // 已經換掉或關掉的相機，晚到的錯誤不理
+      if (!identical(_handle, handle)) return;
+      unawaited(_failWith(message));
+    });
+  }
+
+  /// 相機自己出錯：先關掉，再通知（通知時 [isOpen] 已經是 false）。
+  Future<void> _failWith(String message) async {
+    await _releaseAfterFailure();
+    _errors.add(message);
+  }
+
   Future<void> _release() async {
+    unawaited(_errorSubscription?.cancel());
+    _errorSubscription = null;
     final handle = _handle;
     _handle = null;
     _recording = false;

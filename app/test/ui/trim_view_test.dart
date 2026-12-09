@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
+import 'fake_camera_app.dart';
 import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
@@ -45,11 +46,13 @@ Future<void> openApp(
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(store: store, keeper: keeper),
         fakeExport(),
+        ...cameraOverrides(),
       ],
       child: const MainApp(),
     ),
   );
   await tester.pumpAndSettle();
+  await openEditorPage(tester);
 }
 
 Future<void> tap(WidgetTester tester, String label) async {

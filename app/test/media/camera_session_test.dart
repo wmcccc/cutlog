@@ -460,4 +460,76 @@ void main() {
       expect(session.buildPreview(), isNotNull);
     });
   });
+
+  group('相機自己出錯', () {
+    test('錄影中出錯：通知出去、相機關掉、不再算在錄影', () async {
+      final messages = <String>[];
+      session.errors.listen(messages.add);
+      await session.open();
+      await session.startRecording();
+      device.handles.single.emitError('鏡頭被別的 app 搶走');
+      await _settle();
+
+      expect(messages, ['鏡頭被別的 app 搶走']);
+      expect(session.isOpen, isFalse);
+      expect(session.isRecording, isFalse);
+      expect(device.handles.single.closed, isTrue);
+    });
+
+    test('出錯之後可以重開，用新的相機', () async {
+      session.errors.listen((_) {});
+      await session.open();
+      device.handles.single.emitError('壞了');
+      await _settle();
+      await session.open();
+      expect(session.isOpen, isTrue);
+      expect(device.handles, hasLength(2));
+      expect(device.openHandles, hasLength(1));
+    });
+
+    test('出錯時關相機也失敗：照樣通知，不丟未處理的錯誤', () async {
+      final messages = <String>[];
+      session.errors.listen(messages.add);
+      await session.open();
+      device.errors['close back'] = StateError('關不掉');
+      device.handles.single.emitError('壞了');
+      await _settle();
+      expect(messages, ['壞了']);
+      expect(session.isOpen, isFalse);
+    });
+
+    test('切換鏡頭後，舊鏡頭的錯誤不再理會；新鏡頭的錯誤照常通知', () async {
+      final messages = <String>[];
+      session.errors.listen(messages.add);
+      await session.open();
+      final oldHandle = device.handles.single;
+      await session.switchLens();
+      oldHandle.emitError('舊的出錯');
+      await _settle();
+      expect(messages, isEmpty);
+      expect(session.isOpen, isTrue);
+
+      device.handles.last.emitError('新的出錯');
+      await _settle();
+      expect(messages, ['新的出錯']);
+    });
+
+    test('自己關掉之後才出的錯：不通知', () async {
+      final messages = <String>[];
+      session.errors.listen(messages.add);
+      await session.open();
+      final handle = device.handles.single;
+      await session.close();
+      handle.emitError('關掉後才出錯');
+      await _settle();
+      expect(messages, isEmpty);
+    });
+
+    test('沒有人在聽時出錯：相機照樣關掉，不丟錯', () async {
+      await session.open();
+      device.handles.single.emitError('壞了');
+      await _settle();
+      expect(session.isOpen, isFalse);
+    });
+  });
 }

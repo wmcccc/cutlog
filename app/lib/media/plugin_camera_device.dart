@@ -2,6 +2,8 @@
 /// 這裡只負責把呼叫轉給套件；順序、中斷的規則在 `camera_session.dart`。
 library;
 
+import 'dart:async';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 
@@ -66,11 +68,25 @@ class PluginCameraDevice implements CameraDevice {
         await controller.getMinZoomLevel(),
         await controller.getMaxZoomLevel(),
       );
-    } catch (_) {
+    } catch (error) {
       try {
         await controller.dispose();
-      } catch (error, stack) {
-        debugPrint('關相機失敗：$error\n$stack');
+      } catch (disposeError, stack) {
+        debugPrint('關相機失敗：$disposeError\n$stack');
+      }
+      if (error is CameraException) {
+        // 錯誤碼見 camera_android_camerax 的 CameraPermissionsManager
+        final missing = switch (error.code) {
+          'CameraAccessDenied' => CameraPermission.camera,
+          'AudioAccessDenied' => CameraPermission.microphone,
+          _ => null,
+        };
+        if (missing != null) {
+          throw CameraPermissionException(
+            missing,
+            '${error.code}：${error.description}',
+          );
+        }
       }
       rethrow;
     }
@@ -78,9 +94,25 @@ class PluginCameraDevice implements CameraDevice {
 }
 
 class _PluginCameraHandle implements CameraHandle {
-  _PluginCameraHandle(this._controller, this.minZoom, this.maxZoom);
+  _PluginCameraHandle(this._controller, this.minZoom, this.maxZoom) {
+    _controller.addListener(_onValueChanged);
+  }
 
   final CameraController _controller;
+  final _errors = StreamController<String>.broadcast();
+  bool _reported = false;
+
+  /// 套件把錯誤放在 `value.errorDescription`；每次 value 變都會叫到這裡，
+  /// 所以只在第一次看到錯誤時通知。
+  void _onValueChanged() {
+    final description = _controller.value.errorDescription;
+    if (description == null || _reported) return;
+    _reported = true;
+    _errors.add(description);
+  }
+
+  @override
+  Stream<String> get errors => _errors.stream;
 
   @override
   final double minZoom;
@@ -102,5 +134,10 @@ class _PluginCameraHandle implements CameraHandle {
   Widget buildPreview() => CameraPreview(_controller);
 
   @override
-  Future<void> close() => _controller.dispose();
+  Future<void> close() async {
+    // 先不聽：自己關相機時套件的狀態變化不算「相機出錯」
+    _controller.removeListener(_onValueChanged);
+    await _errors.close();
+    await _controller.dispose();
+  }
 }
