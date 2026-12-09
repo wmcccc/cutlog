@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:camera/camera.dart' show ResolutionPreset;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
@@ -19,6 +20,7 @@ import '../media/plugin_camera_device.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
 import 'import_controller.dart';
+import 'phone_orientation.dart';
 import 'timeline_controller.dart';
 
 /// 錄影設定：CameraX、1080p、30fps、預設位元率（R1 定案，`specs/02-recording.md`）。
@@ -123,6 +125,8 @@ class RecordingController extends Notifier<RecordingUiState> {
       unawaited(_dispatch(CameraFailed('相機出錯：$message')));
     });
     ref.onDispose(subscription.cancel);
+    // 一開始就聽手機方向，按下錄影時才拿得到（不靠畫面有沒有在聽）
+    ref.listen(phoneOrientationProvider, (_, _) {});
     return const RecordingUiState();
   }
 
@@ -289,8 +293,13 @@ class RecordingController extends Notifier<RecordingUiState> {
   // ── 相機動作 ─────────────────────────────────────────────
 
   Future<void> _startRecording() async {
+    // 按下這一刻手機怎麼拿，整段就照這個方向（錄到一半轉手機不會變，跟手機內建相機一樣）。
+    // 還沒收到感應器的角度、或讀不到感應器（拍攝頁會顯示錯誤）時當直拿。
+    final orientation =
+        ref.read(phoneOrientationProvider).value ??
+        DeviceOrientation.portraitUp;
     try {
-      await _session.startRecording();
+      await _session.startRecording(orientation);
     } catch (e, stack) {
       await _dispatch(CameraFailed(_describe('開始錄影失敗', e, stack)));
       return;

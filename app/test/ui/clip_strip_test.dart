@@ -101,9 +101,9 @@ void main() {
   });
 
   group('空的、壞的', () {
-    testWidgets('22. 0 段：提示滑到拍攝頁或匯入', (tester) async {
+    testWidgets('22. 0 段：提示回拍攝頁或匯入', (tester) async {
       await show(tester);
-      expect(find.textContaining('滑到拍攝頁開始拍，或從相簿匯入'), findsOneWidget);
+      expect(find.textContaining('回拍攝頁開始拍，或從相簿匯入'), findsOneWidget);
       expect(cell(0), findsNothing);
     });
 

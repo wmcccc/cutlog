@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter/widgets.dart';
 
 import 'camera_device.dart';
@@ -84,17 +85,19 @@ class CameraSession {
     await _release();
   });
 
-  Future<void> startRecording() => _inOrder(() async {
-    final handle = _opened;
-    if (_recording) throw const CameraSessionException('已經在錄影了');
-    try {
-      await handle.startRecording();
-    } catch (_) {
-      await _releaseAfterFailure();
-      rethrow;
-    }
-    _recording = true;
-  });
+  /// [orientation]：按下時手機實際怎麼拿（見 [CameraHandle.startRecording]）。
+  Future<void> startRecording(DeviceOrientation orientation) =>
+      _inOrder(() async {
+        final handle = _opened;
+        if (_recording) throw const CameraSessionException('已經在錄影了');
+        try {
+          await handle.startRecording(orientation);
+        } catch (_) {
+          await _releaseAfterFailure();
+          rethrow;
+        }
+        _recording = true;
+      });
 
   /// 停止錄影，回傳錄好的檔案路徑。
   Future<String> stopRecording() => _inOrder(() async {

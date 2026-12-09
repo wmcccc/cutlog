@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:camera_platform_interface/camera_platform_interface.dart'
     show CameraErrorEvent, CameraPlatform;
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter/widgets.dart';
 
 import 'camera_device.dart';
@@ -148,14 +149,25 @@ class _PluginCameraHandle implements CameraHandle {
   }
 
   @override
-  Future<void> startRecording() => _controller.startVideoRecording();
+  Future<void> startRecording(DeviceOrientation orientation) async {
+    // 套件看「畫面方向」決定影片怎麼轉；拍攝頁固定直向，它會一直以為是直拿，
+    // 所以每次開始前把手機實際方向鎖給它（camera_android_camerax 0.7.6+4 原始碼）
+    await _controller.lockCaptureOrientation(orientation);
+    await _controller.startVideoRecording();
+  }
 
   @override
   Future<String> stopRecording() async =>
       (await _controller.stopVideoRecording()).path;
 
+  /// 不用套件的 `CameraPreview`：它在錄影中照鎖定的方向轉畫面，
+  /// 拍攝頁固定直向時橫拿錄影會把畫面轉歪。拍攝頁永遠是直的，
+  /// 所以照直向的長寬比放相機畫面（感應器的轉正交給 Android 端的套件做）。
   @override
-  Widget buildPreview() => CameraPreview(_controller);
+  Widget buildPreview() => AspectRatio(
+    aspectRatio: 1 / _controller.value.aspectRatio,
+    child: _controller.buildPreview(),
+  );
 
   @override
   Future<void> close() async {

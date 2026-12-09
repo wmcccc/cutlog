@@ -1,10 +1,12 @@
 import 'package:app/media/camera_device.dart';
 import 'package:app/media/camera_session.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_camera_device.dart';
 
 final _sessionError = throwsA(isA<CameraSessionException>());
+const _up = DeviceOrientation.portraitUp;
 
 /// 讓排隊中的事做到卡住或做完為止。
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
@@ -126,7 +128,7 @@ void main() {
   group('錄影', () {
     test('開始、停止、拿到檔案', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       expect(session.isRecording, isTrue);
       expect(await session.stopRecording(), '/cache/REC1.mp4');
       expect(session.isRecording, isFalse);
@@ -135,20 +137,20 @@ void main() {
 
     test('連續錄兩段，檔案不同', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       final first = await session.stopRecording();
-      await session.startRecording();
+      await session.startRecording(_up);
       expect(await session.stopRecording(), isNot(first));
     });
 
     test('沒開相機就開始錄：丟錯誤', () async {
-      await expectLater(session.startRecording(), _sessionError);
+      await expectLater(session.startRecording(_up), _sessionError);
     });
 
     test('已經在錄又開始：丟錯誤，原本那段繼續錄', () async {
       await session.open();
-      await session.startRecording();
-      await expectLater(session.startRecording(), _sessionError);
+      await session.startRecording(_up);
+      await expectLater(session.startRecording(_up), _sessionError);
       expect(session.isRecording, isTrue);
       expect(session.isOpen, isTrue);
     });
@@ -162,7 +164,7 @@ void main() {
     test('開始失敗：丟原本的錯誤，把壞掉的相機關掉', () async {
       await session.open();
       device.errors['start'] = StateError('空間不夠');
-      await expectLater(session.startRecording(), throwsStateError);
+      await expectLater(session.startRecording(_up), throwsStateError);
       expect(session.isRecording, isFalse);
       expect(session.isOpen, isFalse);
       expect(device.openHandles, isEmpty);
@@ -172,13 +174,13 @@ void main() {
       await session.open();
       device.errors['start'] = StateError('空間不夠');
       device.errors['close back'] = ArgumentError('關不掉');
-      await expectLater(session.startRecording(), throwsStateError);
+      await expectLater(session.startRecording(_up), throwsStateError);
       expect(session.isOpen, isFalse);
     });
 
     test('停止失敗：丟原本的錯誤，把壞掉的相機關掉', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       device.errors['stop'] = StateError('停不下來');
       await expectLater(session.stopRecording(), throwsStateError);
       expect(session.isRecording, isFalse);
@@ -187,7 +189,7 @@ void main() {
 
     test('停止後拿到空白路徑：丟錯誤', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       device.nextPath = '  ';
       await expectLater(session.stopRecording(), _sessionError);
       expect(session.isRecording, isFalse);
@@ -197,7 +199,7 @@ void main() {
     test('還在開始中就叫停止：等開始完再停', () async {
       await session.open();
       final gate = device.hold('start');
-      final starting = session.startRecording();
+      final starting = session.startRecording(_up);
       final stopping = session.stopRecording();
       await _settle();
       expect(device.calls, isNot(contains('stop')));
@@ -208,10 +210,10 @@ void main() {
 
     test('停止還沒做完就叫開始：等停完才開始下一段', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       final gate = device.hold('stop');
       final stopping = session.stopRecording();
-      final starting = session.startRecording();
+      final starting = session.startRecording(_up);
       await _settle();
       expect(device.calls.where((c) => c == 'start'), hasLength(1));
       gate.complete();
@@ -223,7 +225,7 @@ void main() {
   group('錄影中被要求關掉（中斷）：先收檔再關', () {
     test('錄影中關掉：相機留到停止之後，檔案拿得到', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.close();
       expect(device.openHandles, hasLength(1));
       expect(await session.stopRecording(), '/cache/REC1.mp4');
@@ -238,7 +240,7 @@ void main() {
     test('開始中關掉：一樣等停止之後才關', () async {
       await session.open();
       final gate = device.hold('start');
-      final starting = session.startRecording();
+      final starting = session.startRecording(_up);
       final closing = session.close();
       gate.complete();
       await Future.wait([starting, closing]);
@@ -249,7 +251,7 @@ void main() {
 
     test('停止中關掉：停完就關', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       final gate = device.hold('stop');
       final stopping = session.stopRecording();
       final closing = session.close();
@@ -261,7 +263,7 @@ void main() {
 
     test('收完檔之前又回到前景（open）：取消關掉，相機留著', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.close();
       await session.open();
       await session.stopRecording();
@@ -271,18 +273,18 @@ void main() {
 
     test('延後關掉只算這一次：下一段停止後相機照常開著', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.close();
       await session.stopRecording();
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.stopRecording();
       expect(session.isOpen, isTrue);
     });
 
     test('延後關掉時停止失敗：相機只關一次', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.close();
       device.errors['stop'] = StateError('相機被收走');
       await expectLater(session.stopRecording(), throwsStateError);
@@ -292,7 +294,7 @@ void main() {
 
     test('收完檔後關相機失敗：檔案照樣交出來', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.close();
       device.errors['close back'] = StateError('關不掉');
       expect(await session.stopRecording(), '/cache/REC1.mp4');
@@ -303,7 +305,10 @@ void main() {
       await session.open();
       final gate = device.hold('start');
       device.errors['start'] = StateError('相機被收走');
-      final starting = expectLater(session.startRecording(), throwsStateError);
+      final starting = expectLater(
+        session.startRecording(_up),
+        throwsStateError,
+      );
       final closing = session.close();
       gate.complete();
       await Future.wait([starting, closing]);
@@ -351,7 +356,7 @@ void main() {
 
     test('錄影中切換：丟錯誤，繼續錄', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await expectLater(session.switchLens(), _sessionError);
       expect(session.isRecording, isTrue);
       expect(session.lens, CameraLens.back);
@@ -380,7 +385,7 @@ void main() {
       await session.open();
       final gate = device.hold('open front');
       final switching = session.switchLens();
-      final starting = session.startRecording();
+      final starting = session.startRecording(_up);
       await _settle();
       expect(device.calls, isNot(contains('start')));
       gate.complete();
@@ -410,14 +415,14 @@ void main() {
   group('變焦和畫面', () {
     test('錄影中也能變焦', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       await session.setZoom(3.5);
       expect(device.handles.single.zoom, 3.5);
     });
 
     test('變焦卡住不會擋住停止錄影', () async {
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       final gate = device.hold('zoom 2.0');
       final zooming = session.setZoom(2);
       expect(await session.stopRecording(), '/cache/REC1.mp4');
@@ -532,7 +537,7 @@ void main() {
       final messages = <String>[];
       session.errors.listen(messages.add);
       await session.open();
-      await session.startRecording();
+      await session.startRecording(_up);
       device.handles.single.emitError('鏡頭被別的 app 搶走');
       await _settle();
 

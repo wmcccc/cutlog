@@ -195,7 +195,7 @@ void main() {
   });
 
   testWidgets('忙的時候清單上的按鈕停用', (tester) async {
-    // 匯出中不能滑頁，所以先在可以滑的狀態滑到剪輯頁，再變成忙碌
+    // 匯出中不能換頁，所以先在可以換的狀態進剪輯頁，再變成忙碌
     await openApp(
       tester,
       initial: const ExportState(checked: true, unsaved: [output]),

@@ -6,11 +6,13 @@ import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/recording_controller.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_camera_device.dart';
 import '../media/fake_media_runner.dart';
+import '../media/fake_phone_orientation.dart';
 import 'fake_trim.dart';
 
 class PageRig {
@@ -25,7 +27,7 @@ class PageRig {
 
   Widget get app => ProviderScope(
     overrides: [
-      ...trimOverrides(store: store, keeper: keeper),
+      ...trimOverrides(store: store, keeper: keeper, orientation: orientation),
       mediaRunnerProvider.overrideWithValue(
         FakeMediaRunner(
           onFfmpeg: (args, control) async => throw StateError('不該執行 FFmpeg'),
@@ -36,6 +38,8 @@ class PageRig {
     ],
     child: const MaterialApp(home: Scaffold(body: CameraPage())),
   );
+
+  final orientation = FakePhoneOrientation();
 }
 
 Future<void> settle(WidgetTester tester) async {
@@ -280,5 +284,100 @@ void main() {
     await settle(tester);
     expect(find.text('錄影中'), findsNothing);
     expect(r.camera.calls.where((c) => c == 'start'), hasLength(1));
+  });
+
+  group('13. 手機橫拿：版面不動，圖示和短字原地轉正（像手機內建相機）', () {
+    double turnsOf(WidgetTester tester, Finder finder) => tester
+        .widget<AnimatedRotation>(
+          find
+              .ancestor(of: finder, matching: find.byType(AnimatedRotation))
+              .first,
+        )
+        .turns;
+
+    final switchIcon = find.byIcon(Icons.cameraswitch);
+    final editorIcon = find.byIcon(Icons.video_library);
+
+    testWidgets('a. 直拿不轉；往右轉、往左轉、倒拿各轉到對的角度', (tester) async {
+      final r = PageRig();
+      await tester.pumpWidget(r.app);
+      await settle(tester);
+      expect(turnsOf(tester, switchIcon), 0);
+      expect(turnsOf(tester, editorIcon), 0);
+
+      for (final (degrees, turns) in [
+        (90, -0.25),
+        (180, 0.5),
+        (270, 0.25),
+        (0, 0.0),
+      ]) {
+        r.orientation.emit(degrees);
+        await settle(tester);
+        expect(turnsOf(tester, switchIcon), turns, reason: '$degrees 度');
+        expect(turnsOf(tester, editorIcon), turns, reason: '$degrees 度');
+      }
+    });
+
+    testWidgets('b. 錄影鈕和兩個按鈕的位置不變', (tester) async {
+      final r = PageRig();
+      await tester.pumpWidget(r.app);
+      await settle(tester);
+      final before = [
+        tester.getCenter(recordButton),
+        tester.getCenter(switchButton),
+        tester.getCenter(find.byKey(const ValueKey('open-editor'))),
+      ];
+      r.orientation.emit(270);
+      await tester.pumpAndSettle();
+      expect([
+        tester.getCenter(recordButton),
+        tester.getCenter(switchButton),
+        tester.getCenter(find.byKey(const ValueKey('open-editor'))),
+      ], before);
+    });
+
+    testWidgets('c. 錄影中的字（錄影中、秒數）也轉正', (tester) async {
+      final r = PageRig();
+      await tester.pumpWidget(r.app);
+      await settle(tester);
+      r.orientation.emit(90);
+      await settle(tester);
+      final finger = await tester.startGesture(tester.getCenter(recordButton));
+      await settle(tester);
+      expect(turnsOf(tester, find.text('錄影中')), -0.25);
+      expect(turnsOf(tester, find.textContaining('/ 1:00')), -0.25);
+      await finger.up();
+      await settle(tester);
+    });
+
+    testWidgets('d. 左轉橫拿按下：相機收到左轉', (tester) async {
+      final r = PageRig();
+      await tester.pumpWidget(r.app);
+      await settle(tester);
+      r.orientation.emit(270);
+      await settle(tester);
+      final finger = await tester.startGesture(tester.getCenter(recordButton));
+      await settle(tester);
+      await finger.up();
+      await settle(tester);
+      expect(r.camera.startOrientations, [DeviceOrientation.landscapeLeft]);
+    });
+
+    testWidgets('e. 讀不到感應器：顯示完整錯誤，照樣可以錄', (tester) async {
+      final r = PageRig();
+      await tester.pumpWidget(r.app);
+      await settle(tester);
+      r.orientation.fail(StateError('no_sensor：這支手機讀不到方向感應器'));
+      await settle(tester);
+      expect(find.textContaining('讀不到手機方向'), findsOneWidget);
+      expect(find.textContaining('no_sensor：這支手機讀不到方向感應器'), findsOneWidget);
+
+      final finger = await tester.startGesture(tester.getCenter(recordButton));
+      await settle(tester);
+      expect(find.text('錄影中'), findsOneWidget);
+      await finger.up();
+      await settle(tester);
+      expect(r.camera.startOrientations, [DeviceOrientation.portraitUp]);
+    });
   });
 }

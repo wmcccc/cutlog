@@ -6,13 +6,16 @@ import 'package:app/logic/recording_state.dart';
 import 'package:app/media/camera_device.dart';
 import 'package:app/media/camera_session.dart';
 import 'package:app/ui/import_controller.dart';
+import 'package:app/ui/phone_orientation.dart';
 import 'package:app/ui/recording_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_camera_device.dart';
 import '../media/fake_media_runner.dart';
+import '../media/fake_phone_orientation.dart';
 import 'fake_trim.dart';
 
 const keptPath = '/videos/rec_1.mp4';
@@ -23,7 +26,11 @@ class Rig {
     keeper.rename = (_) => keptPath;
     container = ProviderContainer.test(
       overrides: [
-        ...trimOverrides(store: store, keeper: keeper),
+        ...trimOverrides(
+          store: store,
+          keeper: keeper,
+          orientation: orientation,
+        ),
         mediaRunnerProvider.overrideWithValue(runner),
         cameraSessionProvider.overrideWithValue(CameraSession(camera)),
       ],
@@ -31,6 +38,7 @@ class Rig {
   }
 
   final camera = FakeCameraDevice();
+  final orientation = FakePhoneOrientation();
   final store = FakeTimelineStore();
   final keeper = FakeVideoKeeper();
 
@@ -931,6 +939,107 @@ void main() {
       expectError(r.state, ['資料庫寫入失敗']);
       expect(r.keeper.released, [keptPath]);
       expect(shown(r), isEmpty);
+    });
+  });
+
+  group('L. 手機方向（拍攝頁固定直向，按下時告訴相機手機實際怎麼拿）', () {
+    const up = DeviceOrientation.portraitUp;
+    const left = DeviceOrientation.landscapeLeft;
+    const right = DeviceOrientation.landscapeRight;
+    const down = DeviceOrientation.portraitDown;
+
+    // 拍攝頁一直看著控制器。沒人看的話 Riverpod 3 會把它暫停，感應器的角度會被丟掉
+    Rig rigOnScreen() {
+      final r = Rig();
+      r.container.listen(recordingControllerProvider, (_, _) {});
+      return r;
+    }
+
+    test('1. 一建好控制器就開始聽感應器（不靠畫面）', () async {
+      final r = Rig();
+      r.state;
+      await pumpEventQueue();
+      expect(r.orientation.listens, 1);
+    });
+
+    for (final (degrees, expected) in [
+      (0, up),
+      (90, right),
+      (180, down),
+      (270, left),
+    ]) {
+      test('2. 感應器 $degrees 度 → 用 ${expected.name} 錄', () async {
+        final r = rigOnScreen();
+        await r.open();
+        r.orientation.emit(degrees);
+        await pumpEventQueue();
+        await r.press();
+        expect(r.camera.startOrientations, [expected]);
+      });
+    }
+
+    test('3. 還沒收到角度就按：當直拿', () async {
+      final r = rigOnScreen();
+      await r.open();
+      await r.press();
+      expect(r.camera.startOrientations, [up]);
+    });
+
+    test('4. 錄到一半轉手機：這段不變，下一段才用新方向', () async {
+      final r = rigOnScreen();
+      await r.open();
+      r.orientation.emit(270);
+      await pumpEventQueue();
+      await r.press();
+      r.orientation.emit(0);
+      await pumpEventQueue();
+      await r.release();
+      await r.press();
+      expect(r.camera.startOrientations, [left, up]);
+    });
+
+    test('5. 拿在兩個方向中間：不會一下就換（直拿轉 50 度還是直拿）', () async {
+      final r = rigOnScreen();
+      await r.open();
+      r.orientation.emit(0);
+      await pumpEventQueue();
+      r.orientation.emit(50);
+      await pumpEventQueue();
+      await r.press();
+      expect(r.camera.startOrientations, [up]);
+    });
+
+    test('6. 平放（-1）：沿用平放前的方向', () async {
+      final r = rigOnScreen();
+      await r.open();
+      r.orientation.emit(270);
+      await pumpEventQueue();
+      r.orientation.emit(-1);
+      await pumpEventQueue();
+      await r.press();
+      expect(r.camera.startOrientations, [left]);
+    });
+
+    test('7. 讀不到感應器：照樣能錄（當直拿），錯誤留給拍攝頁顯示', () async {
+      final r = rigOnScreen();
+      await r.open();
+      r.orientation.fail(StateError('no_sensor'));
+      await pumpEventQueue();
+      await r.press();
+      expect(r.state.phase, RecordingPhase.recording);
+      expect(r.camera.startOrientations, [up]);
+      expect(r.container.read(phoneOrientationProvider).hasError, isTrue);
+    });
+
+    test('8. 感應器送來錯的角度：狀態變成錯誤，不默默當直拿', () async {
+      final r = rigOnScreen();
+      r.state;
+      await pumpEventQueue();
+      r.orientation.emit(400);
+      await pumpEventQueue();
+      final value = r.container.read(phoneOrientationProvider);
+      expect(value.hasError, isTrue);
+      expect(value.error, isA<ArgumentError>());
     });
   });
 }

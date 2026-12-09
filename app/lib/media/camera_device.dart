@@ -2,6 +2,7 @@
 /// 順序、中斷這些規則放在 `camera_session.dart`，不放在這裡。
 library;
 
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter/widgets.dart';
 
 /// 後鏡頭或前鏡頭。
@@ -42,7 +43,10 @@ abstract class CameraHandle {
   Stream<String> get errors;
 
   Future<void> setZoom(double zoom);
-  Future<void> startRecording();
+
+  /// 開始錄影。[orientation] 是按下時手機實際怎麼拿，影片照這個方向標旋轉資訊，
+  /// 錄到一半轉手機也不會變（拍攝頁固定直向，相機自己看不出手機怎麼拿）。
+  Future<void> startRecording(DeviceOrientation orientation);
 
   /// 停止錄影，回傳錄好的檔案路徑。
   Future<String> stopRecording();

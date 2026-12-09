@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'ui/editor_route.dart';
 import 'ui/export_controller.dart';
 import 'ui/import_controller.dart';
 import 'ui/home_shell.dart';
 import 'ui/timeline_controller.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 一開 app 是拍攝頁：固定直向（進剪輯頁才跟著手機轉，見 editor_route.dart）
+  await SystemChrome.setPreferredOrientations(cameraPageOrientations);
   runApp(const ProviderScope(child: MainApp()));
 }
 

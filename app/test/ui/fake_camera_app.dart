@@ -18,8 +18,8 @@ List<Override> cameraOverrides([FakeCameraDevice? camera]) => [
   ),
 ];
 
-/// 開 app 先看到拍攝頁；測剪輯功能的測試先滑到剪輯頁（從左往右滑）。
+/// 開 app 先看到拍攝頁；測剪輯功能的測試先按左下角的按鈕進剪輯頁。
 Future<void> openEditorPage(WidgetTester tester) async {
-  await tester.fling(find.byType(PageView), const Offset(500, 0), 2000);
+  await tester.tap(find.byKey(const ValueKey('open-editor')));
   await tester.pumpAndSettle();
 }

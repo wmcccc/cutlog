@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app/media/camera_device.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:flutter/widgets.dart';
 
 /// 假相機：不碰硬體，記下被叫過什麼；每個動作都能指定失敗或卡住。
@@ -33,6 +34,9 @@ class FakeCameraDevice implements CameraDevice {
   /// 下一次停止錄影回傳的路徑；沒指定就用流水號。
   String? nextPath;
   int _recordings = 0;
+
+  /// 每次開始錄影時告訴相機的手機方向。
+  final startOrientations = <DeviceOrientation>[];
 
   /// 現在沒關掉的相機。
   Iterable<FakeCameraHandle> get openHandles => handles.where((h) => !h.closed);
@@ -95,7 +99,10 @@ class FakeCameraHandle implements CameraHandle {
   }
 
   @override
-  Future<void> startRecording() => _run('start');
+  Future<void> startRecording(DeviceOrientation orientation) {
+    device.startOrientations.add(orientation);
+    return _run('start');
+  }
 
   @override
   Future<String> stopRecording() async {

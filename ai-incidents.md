@@ -25,6 +25,7 @@
 - AI 又用 `python3`／`sed` 改了檔案（同一個坑，這次連 python 小腳本也算）→ 改檔一律用 Edit／Write；要大量改就多次 Edit。
 - 錄影中上下滑變焦，放開手指時相機出錯關掉（`CancellationException: Task was cancelled`）：套件的 `setZoomLevel` 不丟例外，把「變焦被取消」塞進相機錯誤串流，`CameraController` 又只認第一個錯誤 → `PluginCameraDevice` 自己聽錯誤串流，只在變焦進行中收到 `CancellationException` 才不算出錯。
 - `SelectableText`、`SelectionArea` 都會吃掉從文字上開始的左右滑（`PageView` 不換頁；普通 `Text` 不會）→ 使用者決定不改（2026-12-09）；之後覺得卡再改成「普通文字 + 複製鈕」。
-- AI 又用 `python3` 改了檔案（第三次）→ 一律用 Edit／Write。
+- AI 又用 `python3` 改了檔案（第四次，2026-12-09 改 `recording_controller_test.dart`）→ 一律用 Edit／Write；要大量取代就用 Edit 的 `replace_all`。
 - 橫向 `ListView` 加了一段之後，`position.maxScrollExtent` 要等下一次捲動才更新，馬上 `animateTo(clamp(…, maxScrollExtent))` 會停在舊的盡頭 → 用片段數 × 格寬自己算可捲到哪裡。
+- Riverpod 3：沒人 `listen`／`watch` 的 provider 會被暫停，它聽的廣播串流（例：方向感應器）在暫停時送來的值直接丟掉 → 測試裡用 `container.listen` 模擬「畫面一直看著」。
 - 變焦反應慢：`setZoomLevel` 要等相機真的套用（手機約 0.2～0.3 秒）才回覆，等它做完再送下一個就跟不上手指 → 每次直接送、不等；套件把「被新的取代」當成功。

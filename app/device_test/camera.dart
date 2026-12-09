@@ -16,6 +16,7 @@ import 'package:app/media/plugin_camera_device.dart';
 import 'package:camera/camera.dart';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 
 const album = 'cutlog-r1';
 const recordTime = Duration(seconds: 8);
@@ -120,7 +121,8 @@ class _CameraExperimentState extends State<CameraExperiment> {
       await Future<void>.delayed(settleTime);
 
       final watch = Stopwatch()..start();
-      await session.startRecording();
+      // 這個實驗當時都是直拿錄
+      await session.startRecording(DeviceOrientation.portraitUp);
       final startMs = watch.elapsedMilliseconds;
       _show('錄影中 $label（8 秒）');
       await Future<void>.delayed(recordTime);

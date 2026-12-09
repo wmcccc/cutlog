@@ -1,9 +1,13 @@
 import 'package:app/media/camera_device.dart';
 import 'package:app/media/plugin_camera_device.dart';
 import 'package:camera_platform_interface/camera_platform_interface.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_camera_platform.dart';
+
+const _up = DeviceOrientation.portraitUp;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -176,18 +180,68 @@ void main() {
     });
 
     test('開始、停止，拿到檔案路徑', () async {
-      await handle.startRecording();
+      await handle.startRecording(_up);
       expect(platform.calls.last, 'start 1');
       expect(await handle.stopRecording(), '/cache/REC123.mp4');
     });
 
     test('開始失敗就把錯誤交出去', () async {
       platform.errors['start'] = CameraException('start', '壞了');
-      await expectLater(handle.startRecording(), cameraError('start'));
+      await expectLater(handle.startRecording(_up), cameraError('start'));
+    });
+
+    group('方向：開始前先把手機實際方向鎖給套件', () {
+      for (final o in DeviceOrientation.values) {
+        test(o.name, () async {
+          await handle.startRecording(o);
+          expect(platform.calls.sublist(platform.calls.length - 2), [
+            'lock 1 ${o.name}',
+            'start 1',
+          ]);
+        });
+      }
+
+      test('每次開始都重新鎖（上一段的方向不會留到下一段）', () async {
+        await handle.startRecording(DeviceOrientation.landscapeLeft);
+        await handle.stopRecording();
+        await handle.startRecording(DeviceOrientation.portraitUp);
+        expect(platform.calls.where((c) => c.startsWith('lock ')), [
+          'lock 1 landscapeLeft',
+          'lock 1 portraitUp',
+        ]);
+      });
+
+      test('鎖方向失敗：把錯誤交出去，不開始錄', () async {
+        platform.errors['lock'] = CameraException('lock', '壞了');
+        await expectLater(
+          handle.startRecording(DeviceOrientation.landscapeLeft),
+          cameraError('lock'),
+        );
+        expect(platform.calls, isNot(contains('start 1')));
+      });
+    });
+
+    group('相機畫面', () {
+      // 套件的 CameraPreview 在錄影中照鎖定的方向轉畫面；拍攝頁固定直向，
+      // 橫拿錄影時畫面會轉歪，所以自己放，永遠是直向的長寬比、不轉
+      void expectUpright(Widget preview) {
+        expect(preview, isA<AspectRatio>());
+        // 假相機的畫面是 1920×1080，直向是 1080/1920
+        expect((preview as AspectRatio).aspectRatio, 1080 / 1920);
+        expect(preview.child, isA<SizedBox>());
+        expect(preview.child!.key, const ValueKey('preview:1'));
+      }
+
+      test('沒在錄：直向', () => expectUpright(handle.buildPreview()));
+
+      test('橫拿錄影中：還是直向、不轉', () async {
+        await handle.startRecording(DeviceOrientation.landscapeLeft);
+        expectUpright(handle.buildPreview());
+      });
     });
 
     test('停止失敗就把錯誤交出去', () async {
-      await handle.startRecording();
+      await handle.startRecording(_up);
       platform.errors['stop'] = CameraException('stop', '空間不夠');
       await expectLater(handle.stopRecording(), cameraError('stop'));
     });
@@ -203,7 +257,7 @@ void main() {
       platform.emitError(1, 'Camera disconnected');
       await pumpEventQueue();
       // 出錯之後的別的狀態變化（例：開始錄影）不能讓同一個錯誤再通知一次
-      await handle.startRecording();
+      await handle.startRecording(_up);
       await pumpEventQueue();
       expect(messages, ['Camera disconnected']);
     });

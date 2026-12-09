@@ -111,6 +111,12 @@ class FakeCameraPlatform extends CameraPlatform {
   String? zoomCancelledMessage;
 
   @override
+  Future<void> lockCaptureOrientation(
+    int cameraId,
+    DeviceOrientation orientation,
+  ) => _run('lock $cameraId ${orientation.name}');
+
+  @override
   Future<void> startVideoCapturing(VideoCaptureOptions options) =>
       _run('start ${options.cameraId}');
 

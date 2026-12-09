@@ -28,8 +28,25 @@ class ImportPage extends ConsumerWidget {
       ),
     );
 
+    // 從拍攝頁打開時才有地方回去（單獨測剪輯頁時沒有）
+    final canGoBack = ModalRoute.of(context)?.canPop ?? false;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('cutlog')),
+      appBar: AppBar(
+        title: const Text('cutlog'),
+        automaticallyImplyLeading: false,
+        leading: canGoBack
+            ? IconButton(
+                key: const ValueKey('back-to-camera'),
+                tooltip: '回拍攝頁',
+                icon: const Icon(Icons.arrow_back),
+                // 匯出中不能回去（返回鍵也擋住，見 editor_route.dart）
+                onPressed: exporting
+                    ? null
+                    : () => Navigator.of(context).maybePop(),
+              )
+            : null,
+      ),
       body: SafeArea(
         child: Column(
           children: [
@@ -109,7 +126,7 @@ class _TimelineStatus extends ConsumerWidget {
     if (!timeline.loaded) return const Text('讀取中…');
     if (timeline.organizing) return const Text('整理中…');
     if (timeline.clips.isEmpty) {
-      return const Text('還沒有片段：滑到拍攝頁開始拍，或從相簿匯入');
+      return const Text('還沒有片段：按左上角 ← 回拍攝頁開始拍，或從相簿匯入');
     }
     return const SizedBox.shrink();
   }

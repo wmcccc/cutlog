@@ -8,8 +8,11 @@ import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/covers_controller.dart';
 import 'package:app/ui/import_controller.dart';
+import 'package:app/ui/phone_orientation.dart';
 import 'package:app/ui/timeline_controller.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+
+import '../media/fake_phone_orientation.dart';
 
 /// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
 class FakeTimelineStore implements TimelineStore {
@@ -164,10 +167,16 @@ List<Override> trimOverrides({
   FakeVideoKeeper? keeper,
   FakeCoverMaker? covers,
 
+  /// 錄影控制器一建好就聽手機方向；不給就用一個不會送角度的假感應器。
+  FakePhoneOrientation? orientation,
+
   /// false：用真的時間軸控制器（要自己 load／startup 才算讀完）。
   bool readyTimeline = true,
 }) => [
   coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
+  phoneOrientationSourceProvider.overrideWithValue(
+    orientation ?? FakePhoneOrientation(),
+  ),
   if (readyTimeline)
     timelineControllerProvider.overrideWith(ReadyTimelineController.new),
   timelineStoreProvider.overrideWithValue(store ?? FakeTimelineStore()),
