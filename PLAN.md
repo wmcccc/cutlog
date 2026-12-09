@@ -13,7 +13,8 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 - [x] 小項 3 前半：相機介面 `lib/media/camera_device.dart`、順序規則 `camera_session.dart`（錄影中被要求關相機 → 收完檔才關；出錯就關掉、下次重開）、假相機 `test/media/fake_camera_device.dart`
 - [x] 小項 3 後半（電腦部分）：加 `camera` 0.12.2、真的相機 `lib/media/plugin_camera_device.dart`（用假的套件底層測）、手機實驗程式 `device_test/camera.dart`（R1、R7）
 - 電腦 986 個測試全部通過，`flutter analyze` 沒有問題（2026-12-09）
-- [ ] 下一步：裝手機跑 `device_test/camera.dart`（release apk 打包好了），看 R1、R7 結果 → 使用者決定錄影設定 → 再量 R3
+- [x] 手機跑完 R1 方法 1～4（CameraX）、R7 方法 1：後鏡頭只有 30fps、前鏡頭檔案不是鏡像（數字見 spec）
+- [ ] 下一步：R1 方法 5（Camera2，要加 `camera_android`），順便看前鏡頭檔案鏡不鏡像 → 使用者決定錄影設定和鏡像做法 → 再量 R3
 - 之後接畫面時注意（看原始碼得知，手機上沒驗過）：
   - 狀態機規定「每次回到可以錄都叫相機回 1 倍」，接的時候叫 `resetZoom`
   - `CameraDevice` 介面還收不到「錄到一半相機自己出錯」的通知，小項 5 要補
@@ -22,7 +23,7 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 
 ## 手機
 規則、指令、注意事項見 `docs/device-testing.md`。
-- 手機現況（2026-12-09 清理後）：裝的是第 1 步的正式版（預設參數），app 資料已清空（沒有剪點、沒有影片）；`Movies/cutlog/` 是空的；讀相簿權限被清資料一起收回，跑手機自動測試前要再 `pm grant`；檔案管理的「安裝未知應用程式」可能開著
+- 手機現況（2026-12-09 R1 實驗後）：裝的是**相機實驗版**（`device_test/camera.dart`），不是正式版；`Movies/cutlog-r1/` 有實驗錄的影片（整步做完時清掉）；`Movies/cutlog/` 是空的；跑匯出的自動測試前要再 `pm grant` 讀相簿權限；檔案管理的「安裝未知應用程式」可能開著
 
 ## 待做
 - [ ] 背景匯出／背景存相簿（要前景服務 + 通知）：新需求，排進 roadmap 前要先討論；目前要開著 app
