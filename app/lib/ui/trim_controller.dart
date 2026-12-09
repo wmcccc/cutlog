@@ -2,11 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../data/timeline_store.dart';
 import '../logic/clip.dart';
 import '../logic/trim.dart';
-import '../media/video_keeper.dart';
 import 'import_controller.dart';
+import 'timeline_controller.dart';
 
 /// 剪點的狀態。
 sealed class TrimState {
@@ -23,12 +22,16 @@ class TrimReady extends TrimState {
   const TrimReady({
     required this.clip,
     required this.videoLength,
+    required this.index,
     this.message,
     this.saveError,
     this.warning,
   });
 
   final Clip clip;
+
+  /// 這是時間軸上第幾段（從 0 開始）；剪點只存回這一段。
+  final int index;
 
   /// 影片有幾格（以 ffprobe 為準）。
   final int videoLength;
@@ -49,7 +52,7 @@ final trimControllerProvider = NotifierProvider<TrimController, TrimState>(
   TrimController.new,
 );
 
-/// 管目前的剪點，每次改都存進資料庫。
+/// 管目前打開那一段的剪點，每次改都只存回時間軸上那一段。
 class TrimController extends Notifier<TrimState> {
   ImportLoaded? _followed;
 
@@ -59,9 +62,6 @@ class TrimController extends Notifier<TrimState> {
   /// 每要求存一次加 1；只有最新那次的結果顯示在畫面上。
   int _latest = 0;
 
-  /// 資料庫裡目前指著的影片。
-  String? _savedFile;
-
   @override
   TrimState build() {
     ref.listen<ImportState>(importControllerProvider, (_, next) {
@@ -70,34 +70,21 @@ class TrimController extends Notifier<TrimState> {
     final current = ref.read(importControllerProvider);
     if (current is! ImportLoaded) return const TrimNone();
     _followed = current;
-    final ready = _readyFor(current);
-    // build 裡不能改 state，存檔排到之後
-    if (current.restored == null) {
-      scheduleMicrotask(() {
-        if (ref.mounted) unawaited(_save(ready.clip));
-      });
-    }
-    return ready;
+    return _readyFor(current);
   }
 
-  TrimReady _readyFor(ImportLoaded loaded) {
-    final length = loaded.info.lengthInFrames;
-    final restored = loaded.restored;
-    if (restored != null) _savedFile = restored.file;
-    return TrimReady(
-      clip: restored ?? fullClip(loaded.path, videoLength: length),
-      videoLength: length,
-    );
-  }
+  TrimReady _readyFor(ImportLoaded loaded) => TrimReady(
+    clip: loaded.clip,
+    videoLength: loaded.info.lengthInFrames,
+    index: loaded.index,
+  );
 
   void _follow(ImportState next) {
     switch (next) {
       case ImportLoaded():
         if (identical(next, _followed)) return;
         _followed = next;
-        final ready = _readyFor(next);
-        state = ready;
-        if (next.restored == null) unawaited(_save(ready.clip));
+        state = _readyFor(next);
       case ImportLoading():
         break; // 使用者可能按取消
       case ImportIdle() || ImportFailed():
@@ -127,6 +114,7 @@ class TrimController extends Notifier<TrimState> {
         state = TrimReady(
           clip: current.clip,
           videoLength: current.videoLength,
+          index: current.index,
           message: message,
           saveError: current.saveError,
           warning: current.warning,
@@ -136,76 +124,63 @@ class TrimController extends Notifier<TrimState> {
         state = TrimReady(
           clip: clip,
           videoLength: current.videoLength,
+          index: current.index,
           message: alignedToVideoEnd ? '已對齊影片結尾' : null,
           saveError: current.saveError,
           warning: current.warning,
         );
-        return _save(clip);
+        return _save(current.index, clip);
     }
   }
 
-  Future<void> _save(Clip clip) {
+  Future<void> _save(int index, Clip clip) {
     final number = ++_latest;
     // 要在這裡就拿好：排到的時候畫面可能已經關了，不能再 read
-    final TimelineStore store;
-    final VideoKeeper keeper;
+    final TimelineController timeline;
     try {
-      store = ref.read(timelineStoreProvider);
-      keeper = ref.read(videoKeeperProvider);
+      timeline = ref.read(timelineControllerProvider.notifier);
     } catch (e, stack) {
-      // 這時 state 可能還沒設好，等一下再寫
       return Future.microtask(
-        () => _show(number, clip, saveError: _notSaved(e, stack)),
+        () => _show(number, index, clip, saveError: _notSaved(e, stack)),
       );
     }
     return _queue = _queue.then((_) async {
       try {
-        await store.save([clip]);
+        await timeline.replaceAt(index, clip);
       } catch (e, stack) {
-        _show(number, clip, saveError: _notSaved(e, stack));
+        _show(number, index, clip, saveError: _notSaved(e, stack));
         return;
       }
-      // 新的存好了，舊影片才可以放掉
-      final old = _savedFile;
-      _savedFile = clip.file;
-      String? problem;
-      // 使用者可能在存檔排隊時又選回舊的那支：正在用的不能放掉
-      if (old != null && old != clip.file && old != _followed?.path) {
-        try {
-          problem = await keeper.release(old);
-        } catch (e, stack) {
-          problem = '放掉舊影片失敗：$old\n$e\n$stack';
-        }
-      }
-      _show(number, clip, saved: true, warning: problem);
+      _show(number, index, clip, saved: true);
     });
   }
 
   static String _notSaved(Object e, StackTrace stack) =>
       '剪點還沒存（下次改剪點時會再試）\n$e\n$stack';
 
-  /// 把存檔結果寫到畫面上；已經有更新的存檔、或換了影片就不動。
+  /// 把存檔結果寫到畫面上；已經有更新的存檔、或換了一段就不動。
   void _show(
     int number,
+    int index,
     Clip clip, {
     bool saved = false,
     String? saveError,
-    String? warning,
   }) {
     if (!ref.mounted) return;
     final current = state;
-    if (current is! TrimReady || current.path != clip.file) return;
-    if (number != _latest && warning == null) return;
+    if (current is! TrimReady ||
+        current.index != index ||
+        current.path != clip.file) {
+      return;
+    }
+    if (number != _latest) return;
     state = TrimReady(
       clip: current.clip,
       videoLength: current.videoLength,
+      index: current.index,
       message: current.message,
-      saveError: number != _latest
-          ? current.saveError
-          : saved
-          ? null
-          : saveError,
-      warning: warning ?? current.warning,
+      saveError: saved ? null : saveError,
+      warning: current.warning,
     );
   }
 }

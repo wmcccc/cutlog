@@ -64,7 +64,7 @@ Future<void> tap(WidgetTester tester, String label) async {
 }
 
 Future<void> pick(WidgetTester tester) async {
-  await tap(tester, '從相簿選影片');
+  await tap(tester, '從相簿匯入');
   await tester.pumpAndSettle();
 }
 
@@ -122,7 +122,7 @@ void main() {
 
     expect(find.textContaining('匯出中'), findsOneWidget);
     expect(enabled(tester, '匯出'), isFalse);
-    expect(enabled(tester, '從相簿選影片'), isFalse);
+    expect(enabled(tester, '從相簿匯入'), isFalse);
     expect(enabled(tester, '設為開頭'), isFalse);
     expect(enabled(tester, '設為結尾'), isFalse);
     await tap(tester, '取消匯出');
@@ -152,7 +152,7 @@ void main() {
     expect(find.textContaining('存進相簿中'), findsOneWidget);
     expect(find.text('取消匯出'), findsNothing);
     expect(enabled(tester, '匯出'), isFalse);
-    expect(enabled(tester, '從相簿選影片'), isFalse);
+    expect(enabled(tester, '從相簿匯入'), isFalse);
     expect(enabled(tester, '設為開頭'), isFalse);
   });
 
@@ -172,7 +172,7 @@ void main() {
       expect(find.widgetWithText(SelectableText, text), findsOneWidget);
     }
     expect(enabled(tester, '匯出'), isTrue);
-    expect(enabled(tester, '從相簿選影片'), isTrue);
+    expect(enabled(tester, '從相簿匯入'), isTrue);
     expect(enabled(tester, '設為開頭'), isTrue);
   });
 

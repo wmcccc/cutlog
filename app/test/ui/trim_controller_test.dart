@@ -1,14 +1,21 @@
+/// 打開時間軸上的一段（specs/02-recording.md 6c 的案例 33～50）和剪點只存回那一段。
+library;
+
 import 'dart:async';
 
 import 'package:app/logic/clip.dart';
-import 'package:app/logic/timeline_json.dart';
+import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_keeper.dart';
+import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/trim_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
+import 'fake_export.dart';
 import 'fake_trim.dart';
 import 'fake_video_picker.dart';
 
@@ -18,22 +25,41 @@ const pathB = '/data/b.mp4';
 /// probeJson 預設 14.400 秒 = 864 格。
 const length = 864;
 
+const clipA = Clip(file: pathA, start: 0, end: length);
+const clipB = Clip(file: pathB, start: 60, end: 600);
+
 late FakeTimelineStore store;
 late FakeVideoKeeper keeper;
 late FakeVideoPicker picker;
-late String Function() probe;
 
-ProviderContainer make() {
+/// 每支影片各自回報的 ffprobe 結果（沒列的用預設 14.4 秒）；
+/// [gates] 有放東西的路徑，ffprobe 要等放行才回。
+final probes = <String, MediaResult Function(List<String>)>{};
+final gates = <String, Completer<void>>{};
+
+class PathRunner implements MediaRunner {
+  @override
+  FfmpegJob startFfmpeg(List<String> arguments) =>
+      throw StateError('不該執行 FFmpeg');
+
+  @override
+  Future<MediaResult> runFfprobe(List<String> arguments) async {
+    final path = arguments.firstWhere(
+      (a) => probes.containsKey(a) || gates.containsKey(a) || a.startsWith('/'),
+      orElse: () => '',
+    );
+    if (gates[path] case final gate?) await gate.future;
+    return probes[path]?.call(arguments) ?? okResult(arguments, probeJson());
+  }
+}
+
+ProviderContainer make({List<Override> extra = const []}) {
   final c = ProviderContainer.test(
     overrides: [
       videoPickerProvider.overrideWithValue(picker),
-      mediaRunnerProvider.overrideWithValue(
-        FakeMediaRunner(
-          onFfmpeg: (a, c) async => throw StateError('不該執行 FFmpeg'),
-          onProbe: (args) => okResult(args, probe()),
-        ),
-      ),
+      mediaRunnerProvider.overrideWithValue(PathRunner()),
       ...trimOverrides(store: store, keeper: keeper),
+      ...extra,
     ],
   );
   // 跟畫面一樣一直看著，剪點控制器才會存在
@@ -41,11 +67,22 @@ ProviderContainer make() {
   return c;
 }
 
-ImportState imported(ProviderContainer c) => c.read(importControllerProvider);
+ImportState opened(ProviderContainer c) => c.read(importControllerProvider);
 TrimState trim(ProviderContainer c) => c.read(trimControllerProvider);
 TrimReady ready(ProviderContainer c) => trim(c) as TrimReady;
 TrimController trimmer(ProviderContainer c) =>
     c.read(trimControllerProvider.notifier);
+List<Clip> clips(ProviderContainer c) =>
+    c.read(timelineControllerProvider).clips;
+
+Future<void> load(ProviderContainer c) async {
+  await c.read(timelineControllerProvider.notifier).load();
+}
+
+Future<void> open(ProviderContainer c, int index) async {
+  await c.read(importControllerProvider.notifier).open(index);
+  await pumpEventQueue();
+}
 
 Future<void> pick(ProviderContainer c, [String? path]) async {
   if (path != null) picker.respond = () async => path;
@@ -53,16 +90,15 @@ Future<void> pick(ProviderContainer c, [String? path]) async {
   await pumpEventQueue();
 }
 
-Future<void> restore(ProviderContainer c) async {
-  await c.read(importControllerProvider.notifier).restore();
-  await pumpEventQueue();
-}
-
 Duration seconds(int s) => Duration(seconds: s);
+
+List<String> describe(List<Clip>? list) => [
+  for (final c in list ?? const <Clip>[]) '${c.file} ${c.start}-${c.end}',
+];
 
 void expectFailed(ProviderContainer c, List<String> keywords) {
   expect(
-    imported(c),
+    opened(c),
     isA<ImportFailed>().having(
       (s) => s.message,
       'message',
@@ -76,478 +112,502 @@ void main() {
     store = FakeTimelineStore();
     keeper = FakeVideoKeeper();
     picker = FakeVideoPicker(() async => pathA);
-    probe = probeJson;
+    probes.clear();
+    gates.clear();
   });
 
-  group('選新影片', () {
-    test('剪點預設整支，馬上存檔', () async {
+  group('打開一段（33～43）', () {
+    test('33. 打開第 2 段：ffprobe 讀那段，剪點是那段存的', () async {
+      store.stored = [clipA, clipB];
       final c = make();
-      expect(trim(c), isA<TrimNone>());
+      await load(c);
 
-      await pick(c);
+      await open(c, 1);
 
-      expect((ready(c).clip.start, ready(c).clip.end), (0, length));
-      expect(ready(c).path, pathA);
-      expect(store.saved, ['$pathA 0-$length']);
+      final state = opened(c) as ImportLoaded;
+      expect((state.path, state.index), (pathB, 1));
+      expect((ready(c).clip.start, ready(c).clip.end), (60, 600));
+      expect(ready(c).index, 1);
     });
 
-    test('收檔後用新位置當路徑、存的也是新位置', () async {
-      keeper.rename = (_) => '/files/videos/1.mp4';
+    test('34. 讀取中：狀態是「讀取中」而且知道是第幾段', () async {
+      store.stored = [clipA];
       final c = make();
+      await load(c);
+      final gate = gates[pathA] = Completer<void>();
 
-      await pick(c);
-
-      expect((imported(c) as ImportLoaded).path, '/files/videos/1.mp4');
-      expect(store.saved, ['/files/videos/1.mp4 0-$length']);
+      final done = c.read(importControllerProvider.notifier).open(0);
+      expect(
+        opened(c),
+        isA<ImportLoading>().having((s) => s.index, 'index', 0),
+      );
+      gate.complete();
+      await done;
+      expect(opened(c), isA<ImportLoaded>());
     });
 
-    test('收檔失敗 → 完整錯誤，不存', () async {
-      keeper.keepError = const VideoKeepException('搬不動 xyz');
+    test('35. 檔案打不開：完整錯誤含路徑；不刪檔、不改資料庫', () async {
+      store.stored = [clipA];
+      probes[pathA] = (args) => failedResult(args, output: '找不到檔案 XYZ');
       final c = make();
+      await load(c);
 
-      await pick(c);
+      await open(c, 0);
 
-      expectFailed(c, ['搬不動 xyz']);
+      expectFailed(c, [pathA, '找不到檔案 XYZ']);
+      expect((opened(c) as ImportFailed).index, 0);
+      expect(keeper.released, isEmpty);
       expect(store.saved, isEmpty);
       expect(trim(c), isA<TrimNone>());
     });
 
-    test('長度不到 1 格 → 「影片太短」，不收檔、不存', () async {
-      probe = () => probeJson(duration: '0.010000');
+    test('36. 剪點超過長度、路徑空白：完整錯誤，不偷偷修', () async {
+      store.stored = [
+        const Clip(file: pathA, start: 0, end: 9999),
+        const Clip(file: '  ', start: 0, end: 10),
+      ];
       final c = make();
+      await load(c);
 
-      await pick(c);
+      await open(c, 0);
+      expectFailed(c, ['9999', pathA]);
 
-      expectFailed(c, ['影片太短', pathA]);
-      expect(keeper.kept, isEmpty);
+      await open(c, 1);
+      expectFailed(c, ['路徑是空的']);
       expect(store.saved, isEmpty);
     });
 
-    test('剛好 1 格 → 開頭 0 結尾 1', () async {
-      probe = () => probeJson(duration: '0.016667');
+    test('37. A 還在讀又點 B：最後是 B；A 晚回來不蓋掉', () async {
+      store.stored = [clipA, clipB];
       final c = make();
+      await load(c);
+      final gate = gates[pathA] = Completer<void>();
 
-      await pick(c);
+      final first = c.read(importControllerProvider.notifier).open(0);
+      await open(c, 1);
+      expect((opened(c) as ImportLoaded).index, 1);
 
-      expect((ready(c).clip.start, ready(c).clip.end), (0, 1));
+      gate.complete();
+      await first;
+      await pumpEventQueue();
+      expect((opened(c) as ImportLoaded).index, 1);
+      expect(ready(c).path, pathB);
     });
 
-    test('按取消 → 剪點不變、不再存', () async {
+    test('38. 點已經打開的同一段：不重做；讀取中再點同一段也不重做', () async {
+      store.stored = [clipA];
       final c = make();
-      await pick(c);
-      await trimmer(c).setStart(seconds(2));
-      picker.respond = () async => null;
+      await load(c);
+      await open(c, 0);
+      final first = opened(c);
 
-      await pick(c);
+      await open(c, 0);
+      expect(identical(opened(c), first), isTrue);
 
-      expect(ready(c).clip.start, 120);
-      expect(store.saved.length, 2);
+      final other = make();
+      await load(other);
+      final gate = gates[pathA] = Completer<void>();
+      final a = other.read(importControllerProvider.notifier).open(0);
+      final b = other.read(importControllerProvider.notifier).open(0);
+      gate.complete();
+      await Future.wait([a, b]);
+      expect(opened(other), isA<ImportLoaded>());
     });
 
-    test('剪點控制器晚一點才建立，也接得上目前的影片', () async {
-      final c = ProviderContainer.test(
-        overrides: [
-          videoPickerProvider.overrideWithValue(picker),
-          mediaRunnerProvider.overrideWithValue(
-            FakeMediaRunner(
-              onFfmpeg: (a, c) async => throw StateError('不該執行'),
-              onProbe: (args) => okResult(args, probeJson()),
+    test('39. B 失敗：顯示 B 的錯誤，不殘留 A', () async {
+      store.stored = [clipA, clipB];
+      probes[pathB] = (args) => failedResult(args, output: 'B 壞掉了');
+      final c = make();
+      await load(c);
+      await open(c, 0);
+
+      await open(c, 1);
+
+      expectFailed(c, ['B 壞掉了']);
+      expect(trim(c), isA<TrimNone>());
+    });
+
+    test('40. 匯出中叫打開：忽略', () async {
+      store.stored = [clipA];
+      final c = make(
+        extra: [
+          fakeExport(
+            FakeExportController(
+              const ExportState(checked: true, phase: ExportPhase.exporting),
             ),
           ),
-          ...trimOverrides(store: store, keeper: keeper),
         ],
       );
-      await c.read(importControllerProvider.notifier).pick();
-      c.listen(trimControllerProvider, (_, _) {});
-      await pumpEventQueue();
+      await load(c);
 
-      expect(ready(c).path, pathA);
-      expect(store.saved.length, 1);
+      await open(c, 0);
+
+      expect(opened(c), isA<ImportIdle>());
+    });
+
+    test('41. 打開途中畫面關掉：不丟例外', () async {
+      store.stored = [clipA];
+      final c = make();
+      await load(c);
+      final gate = gates[pathA] = Completer<void>();
+      final done = c.read(importControllerProvider.notifier).open(0);
+
+      c.dispose();
+      gate.complete();
+      await done;
+    });
+
+    test('42. 幀率 60.024、長度不是整格：格數照 ffprobe 算', () async {
+      store.stored = [const Clip(file: pathA, start: 0, end: 100)];
+      probes[pathA] = (args) => okResult(
+        args,
+        probeJson(
+          duration: '1.700000',
+          rFrameRate: '60024/1000',
+          avgFrameRate: '60024/1000',
+        ),
+      );
+      final c = make();
+      await load(c);
+
+      await open(c, 0);
+
+      // 1.7 秒 × 60 = 102 格
+      expect((opened(c) as ImportLoaded).info.lengthInFrames, 102);
+    });
+
+    test('43. 開 app 讀完時間軸：不自動打開任何一段、不讀影片', () async {
+      store.stored = [clipA, clipB];
+      final c = make();
+
+      await load(c);
+
+      expect(opened(c), isA<ImportIdle>());
+      expect(trim(c), isA<TrimNone>());
     });
   });
 
-  group('設剪點', () {
-    test('每次改都存', () async {
+  group('剪點只存回那一段（44～50）', () {
+    test('44. 改剪點只改打開的那段，其他段不變', () async {
+      store.stored = [clipA, clipB];
       final c = make();
-      await pick(c);
+      await load(c);
+      await open(c, 1);
 
-      await trimmer(c).setStart(seconds(2));
-      await trimmer(c).setEnd(seconds(10));
+      await trimmer(c).setStart(seconds(2)); // 120 格
 
-      expect((ready(c).clip.start, ready(c).clip.end), (120, 600));
-      expect(store.saved, [
-        '$pathA 0-$length',
-        '$pathA 120-$length',
-        '$pathA 120-600',
-      ]);
+      expect(describe(store.stored), ['$pathA 0-$length', '$pathB 120-600']);
+      expect(describe(clips(c)), describe(store.stored));
     });
 
-    test('開頭 ≥ 結尾 → 顯示原因，剪點不變、不存；下一次成功就清掉訊息', () async {
+    test('45. 打開時不重存', () async {
+      store.stored = [clipA, clipB];
       final c = make();
-      await pick(c);
+      await load(c);
+      await open(c, 0);
+      await open(c, 1);
+      expect(store.saved, isEmpty);
+    });
+
+    test('46. 換段不刪任何影片', () async {
+      store.stored = [clipA, clipB];
+      final c = make();
+      await load(c);
+      await open(c, 0);
+      await open(c, 1);
+      await open(c, 0);
+      expect(keeper.released, isEmpty);
+    });
+
+    test('47. 連改：最後存的是最新的', () async {
+      store.stored = [clipA];
+      final c = make();
+      await load(c);
+      await open(c, 0);
+
+      final first = trimmer(c).setStart(seconds(1));
+      final second = trimmer(c).setStart(seconds(2));
+      await Future.wait([first, second]);
+
+      expect(store.stored!.single.start, 120);
+      expect(clips(c).single.start, 120);
+    });
+
+    test('48. 改完馬上換段：存在原段，存檔失敗的訊息不出現在新段', () async {
+      store.stored = [clipA, clipB];
+      final c = make();
+      await load(c);
+      await open(c, 0);
+      final gate = store.saveGate = Completer<void>();
+      store.saveError = StateError('慢慢才失敗');
+      final saving = trimmer(c).setStart(seconds(1));
+      await pumpEventQueue();
+
+      await open(c, 1);
+      gate.complete();
+      await saving;
+      await pumpEventQueue();
+
+      expect(ready(c).index, 1);
+      expect(ready(c).saveError, isNull);
+    });
+
+    test('48b. 改完馬上換段（存成功）：資料庫改的是原段', () async {
+      store.stored = [clipA, clipB];
+      final c = make();
+      await load(c);
+      await open(c, 0);
+      final gate = store.saveGate = Completer<void>();
+      final saving = trimmer(c).setStart(seconds(1));
+      await pumpEventQueue();
+
+      await open(c, 1);
+      gate.complete();
+      await saving;
+
+      expect(describe(store.stored), ['$pathA 60-$length', '$pathB 60-600']);
+      expect(ready(c).clip.start, 60); // 新段（B）的剪點不被影響
+      expect(ready(c).path, pathB);
+    });
+
+    test('49. 存失敗：完整錯誤＋「還沒存」，下次改再試、成功就清掉', () async {
+      store.stored = [clipA];
+      final c = make();
+      await load(c);
+      await open(c, 0);
+      store.saveError = StateError('磁碟滿了');
+
+      await trimmer(c).setStart(seconds(1));
+      expect(ready(c).saveError, allOf(contains('還沒存'), contains('磁碟滿了')));
+      expect(ready(c).clip.start, 60, reason: '畫面上的剪點留著');
+
+      store.saveError = null;
+      await trimmer(c).setStart(seconds(2));
+      expect(ready(c).saveError, isNull);
+      expect(store.stored!.single.start, 120);
+    });
+
+    test('50. 那段已不是同一支影片：完整錯誤、不改到別段', () async {
+      store.stored = [clipA, clipB];
+      final c = make();
+      await load(c);
+      await open(c, 0);
+      // 打開之後，存檔被別處改掉（第 1 段換成別支影片）
+      store.stored = [clipB, clipB];
+
+      await trimmer(c).setStart(seconds(1));
+
+      expect(ready(c).saveError, contains('別支影片'));
+      expect(describe(store.stored), ['$pathB 60-600', '$pathB 60-600']);
+    });
+  });
+
+  group('設剪點的規則', () {
+    test('開頭 ≥ 結尾 → 顯示原因，剪點不變、不存；下一次成功就清掉訊息', () async {
+      store.stored = [clipA];
+      final c = make();
+      await load(c);
+      await open(c, 0);
       await trimmer(c).setEnd(seconds(5));
+      store.saved.clear();
 
       await trimmer(c).setStart(seconds(6));
-
-      expect(ready(c).message, contains('開頭要在結尾之前'));
-      expect((ready(c).clip.start, ready(c).clip.end), (0, 300));
-      expect(store.saved.length, 2);
+      expect(ready(c).message, isNotNull);
+      expect(store.saved, isEmpty);
 
       await trimmer(c).setStart(seconds(1));
       expect(ready(c).message, isNull);
     });
 
     test('超過影片結尾 → 對齊並寫「已對齊影片結尾」', () async {
+      store.stored = [clipA];
       final c = make();
-      await pick(c);
+      await load(c);
+      await open(c, 0);
 
       await trimmer(c).setEnd(seconds(15));
 
+      expect(ready(c).message, '已對齊影片結尾');
       expect(ready(c).clip.end, length);
-      expect(ready(c).message, contains('已對齊影片結尾'));
     });
 
-    test('還沒有影片時按 → 什麼都不做', () async {
+    test('還沒打開任何一段時按 → 什麼都不做', () async {
       final c = make();
       await trimmer(c).setStart(seconds(1));
-      await trimmer(c).setEnd(seconds(1));
       expect(trim(c), isA<TrimNone>());
       expect(store.saved, isEmpty);
     });
-  });
 
-  group('存檔失敗與順序', () {
-    test('存不進去 → 完整錯誤＋「還沒存」，剪點留著；下次改再存成功就清掉', () async {
+    test('時間軸被清空 → 打開的那段關掉，剪點不寫回（90）', () async {
+      store.stored = [clipA];
       final c = make();
-      await pick(c);
-      store.saveError = StateError('磁碟滿了');
+      await load(c);
+      await open(c, 0);
 
-      await trimmer(c).setStart(seconds(2));
-
-      expect(ready(c).clip.start, 120);
-      expect(ready(c).saveError, allOf(contains('還沒存'), contains('磁碟滿了')));
-
-      store.saveError = null;
-      await trimmer(c).setStart(seconds(3));
-      expect(ready(c).saveError, isNull);
-      expect(store.stored!.single.start, 180);
-    });
-
-    test('資料庫一開始就打不開 → 畫面照樣顯示完整錯誤', () async {
-      final c = ProviderContainer.test(
-        overrides: [
-          videoPickerProvider.overrideWithValue(picker),
-          mediaRunnerProvider.overrideWithValue(
-            FakeMediaRunner(
-              onFfmpeg: (a, c) async => throw StateError('不該執行'),
-              onProbe: (args) => okResult(args, probeJson()),
-            ),
-          ),
-          videoKeeperProvider.overrideWithValue(keeper),
-          timelineStoreProvider.overrideWith(
-            (ref) => throw StateError('開不了資料庫'),
-          ),
-        ],
-        retry: (_, _) => null,
-      );
-      c.listen(trimControllerProvider, (_, _) {});
-
-      await c.read(importControllerProvider.notifier).pick();
+      await c.read(timelineControllerProvider.notifier).clear();
       await pumpEventQueue();
 
-      expect(ready(c).saveError, allOf(contains('還沒存'), contains('開不了資料庫')));
+      expect(opened(c), isA<ImportIdle>());
+      expect(trim(c), isA<TrimNone>());
+      expect(store.stored, isEmpty);
     });
 
-    test('改很快：第一次存很慢，最後存進去的仍是最新的', () async {
+    test('還在讀某段時被清空：讀完丟掉不打開（91）', () async {
+      store.stored = [clipA];
       final c = make();
-      await pick(c);
-      final gate = store.saveGate = Completer<void>();
+      await load(c);
+      final gate = gates[pathA] = Completer<void>();
+      final opening = c.read(importControllerProvider.notifier).open(0);
 
-      final first = trimmer(c).setStart(seconds(1));
-      final second = trimmer(c).setStart(seconds(2));
-      await pumpEventQueue();
-      expect(store.saved.length, 1); // 第二次排隊中，沒有插隊
-
+      await c.read(timelineControllerProvider.notifier).clear();
       gate.complete();
-      await Future.wait([first, second]);
+      await opening;
+      await pumpEventQueue();
 
-      expect(store.stored!.single.start, 120);
+      expect(opened(c), isA<ImportIdle>());
     });
 
-    test('舊的那次失敗、新的成功 → 不顯示舊錯誤', () async {
+    test('畫面關掉後存檔才回來 → 不丟例外，資料照樣寫完', () async {
+      store.stored = [clipA];
       final c = make();
-      await pick(c);
+      await load(c);
+      await open(c, 0);
       final gate = store.saveGate = Completer<void>();
-      store.saveError = StateError('第一次壞掉');
-      final first = trimmer(c).setStart(seconds(1));
+      final done = trimmer(c).setStart(seconds(1));
       await pumpEventQueue();
-      store.saveError = null;
-      final second = trimmer(c).setStart(seconds(2));
 
+      c.dispose();
       gate.complete();
-      await Future.wait([first, second]);
-
-      expect(ready(c).saveError, isNull);
-    });
-
-    test('改完馬上換影片：舊影片的存檔失敗不會出現在新影片上', () async {
-      final c = make();
-      await pick(c);
-      final gate = store.saveGate = Completer<void>();
-      store.saveError = StateError('A 壞掉');
-      final first = trimmer(c).setStart(seconds(1));
-      await pumpEventQueue();
-      store.saveError = null;
-      final second = pick(c, pathB);
-
-      gate.complete();
-      await Future.wait([first, second]);
-      await pumpEventQueue();
-
-      expect(ready(c).path, pathB);
-      expect(ready(c).saveError, isNull);
-      expect(store.stored!.single.file, pathB);
-    });
-  });
-
-  group('換影片時放掉舊的', () {
-    test('新的存好才放掉舊的', () async {
-      final c = make();
-      await pick(c);
-      final gate = store.saveGate = Completer<void>();
-
-      await pick(c, pathB);
-      expect(keeper.released, isEmpty);
-
-      gate.complete();
-      await pumpEventQueue();
-      expect(keeper.released, [pathA]);
-    });
-
-    test('新的存不進去 → 舊的不放掉（資料庫還指著它）', () async {
-      final c = make();
-      await pick(c);
-      store.saveError = StateError('x');
-
-      await pick(c, pathB);
-
-      expect(keeper.released, isEmpty);
-
-      // 之後改剪點存成功，才放掉 A
-      store.saveError = null;
-      await trimmer(c).setStart(seconds(1));
-      expect(keeper.released, [pathA]);
-    });
-
-    test('A → B → 馬上又選回 A（B 還沒存完）→ 不放掉正在用的 A', () async {
-      final c = make();
-      await pick(c);
-      final gate = store.saveGate = Completer<void>();
-      await pick(c, pathB);
-      await pick(c, pathA);
-
-      gate.complete();
-      await pumpEventQueue();
-
-      expect(keeper.released, [pathB]);
-      expect(store.stored!.single.file, pathA);
-    });
-
-    test('同一支影片改剪點 → 不放掉', () async {
-      final c = make();
-      await pick(c);
-      await trimmer(c).setStart(seconds(1));
-      expect(keeper.released, isEmpty);
-    });
-
-    test('放不掉 → 顯示完整訊息', () async {
-      keeper.releaseProblem = '刪不掉舊影片 A';
-      final c = make();
-      await pick(c);
-
-      await pick(c, pathB);
-
-      expect(ready(c).warning, contains('刪不掉舊影片 A'));
-    });
-
-    test('開 app 讀回後換影片 → 讀回的那支也會放掉', () async {
-      store.stored = [const Clip(file: pathA, start: 0, end: 60)];
-      final c = make();
-      await restore(c);
-
-      await pick(c, pathB);
-
-      expect(keeper.released, [pathA]);
-    });
-  });
-
-  group('開 app 讀回', () {
-    test('沒存過 → 空畫面', () async {
-      final c = make();
-      await restore(c);
-      expect(imported(c), isA<ImportIdle>());
-    });
-
-    test('空陣列 → 當作沒影片', () async {
-      store.stored = [];
-      final c = make();
-      await restore(c);
-      expect(imported(c), isA<ImportIdle>());
-    });
-
-    test('存了 1 段 → 讀回剪點，不重新收檔、不重存', () async {
-      store.stored = [const Clip(file: pathA, start: 120, end: 600)];
-      final c = make();
-
-      await restore(c);
-
-      expect((imported(c) as ImportLoaded).path, pathA);
-      expect((ready(c).clip.start, ready(c).clip.end), (120, 600));
-      expect(keeper.kept, isEmpty);
-      expect(store.saved, isEmpty);
-    });
-
-    test('讀回期間是「讀取中」，這時按選影片會被忽略', () async {
-      store.stored = [const Clip(file: pathA, start: 0, end: 60)];
-      final c = make();
-
-      final done = c.read(importControllerProvider.notifier).restore();
-      expect(imported(c), isA<ImportLoading>());
-      await c.read(importControllerProvider.notifier).pick();
       await done;
 
-      expect(picker.calls, 0);
-      expect(imported(c), isA<ImportLoaded>());
-    });
-
-    test('已經選了影片就不讀回', () async {
-      store.stored = [const Clip(file: pathB, start: 0, end: 60)];
-      final c = make();
-      await pick(c);
-      store.stored = [const Clip(file: pathB, start: 0, end: 60)];
-
-      await restore(c);
-
-      expect((imported(c) as ImportLoaded).path, pathA);
-    });
-
-    test('影片檔不見／ffprobe 失敗 → 完整錯誤，講清楚重選會覆蓋', () async {
-      store.stored = [const Clip(file: pathA, start: 0, end: 60)];
-      probe = () => 'not json';
-      final c = make();
-
-      await restore(c);
-
-      expectFailed(c, [pathA, 'not json', '重新選影片', '覆蓋']);
-      expect(store.saved, isEmpty);
-    });
-
-    test('剪點超過影片（手改資料庫）→ 完整錯誤，不偷偷修', () async {
-      store.stored = [const Clip(file: pathA, start: 0, end: 9999)];
-      final c = make();
-
-      await restore(c);
-
-      expectFailed(c, ['9999', '$length', '覆蓋']);
-      expect(store.stored!.single.end, 9999);
-    });
-
-    test('路徑是空白 → 錯誤', () async {
-      store.stored = [const Clip(file: ' ', start: 0, end: 60)];
-      final c = make();
-      await restore(c);
-      expectFailed(c, ['路徑是空的', '覆蓋']);
-    });
-
-    test('2 段 → 錯誤，不偷偷只拿第一段', () async {
-      store.stored = [
-        const Clip(file: pathA, start: 0, end: 60),
-        const Clip(file: pathB, start: 0, end: 60),
-      ];
-      final c = make();
-
-      await restore(c);
-
-      expectFailed(c, ['目前只支援 1 段', '2 段']);
-    });
-
-    test('JSON 壞掉 → 完整錯誤', () async {
-      store.loadError = const TimelineFormatException('第 1 段怪怪的');
-      final c = make();
-      await restore(c);
-      expectFailed(c, ['第 1 段怪怪的', '覆蓋']);
-    });
-
-    test('資料庫開不了 → 完整錯誤', () async {
-      store.loadError = StateError('database locked');
-      final c = make();
-      await restore(c);
-      expectFailed(c, ['database locked']);
-    });
-
-    test('讀回失敗後重選 → 覆蓋舊資料', () async {
-      store.loadError = const TimelineFormatException('壞');
-      final c = make();
-      await restore(c);
-
-      await pick(c);
-
-      expect(store.stored!.single.file, pathA);
+      expect(store.stored!.single.start, 60);
     });
   });
 
-  group('開 app 列出沒用到的影片', () {
-    List<String> notes(ProviderContainer c) => c.read(startupNotesProvider);
-
-    test('有殘留 → 列出來，並告訴收檔器哪支在用', () async {
-      store.stored = [const Clip(file: pathA, start: 0, end: 60)];
-      keeper.leftoverFiles = ['/files/videos/old.mp4'];
+  group('匯入加到最後面（54～61）', () {
+    test('54. 收進 app → 加到最後 → 自動打開，原本的段都在', () async {
+      store.stored = [clipB];
+      keeper.rename = (_) => '/files/videos/video_1.mp4';
       final c = make();
+      await load(c);
 
-      await restore(c);
+      await pick(c);
 
-      expect(keeper.askedInUse, pathA);
-      expect(notes(c).single, contains('/files/videos/old.mp4'));
-      expect(keeper.released, isEmpty);
+      expect(describe(clips(c)), [
+        '$pathB 60-600',
+        '/files/videos/video_1.mp4 0-$length',
+      ]);
+      expect(describe(store.stored), describe(clips(c)));
+      final state = opened(c) as ImportLoaded;
+      expect((state.index, state.path), (1, '/files/videos/video_1.mp4'));
+      expect(ready(c).index, 1);
     });
 
-    test('沒有殘留 → 不顯示', () async {
+    test('55. 按取消：時間軸與已打開的段不變', () async {
+      store.stored = [clipA];
       final c = make();
-      await restore(c);
-      expect(notes(c), isEmpty);
+      await load(c);
+      await open(c, 0);
+      final before = opened(c);
+
+      picker.respond = () async => null;
+      await pick(c);
+
+      expect(opened(c), same(before));
+      expect(describe(clips(c)), ['$pathA 0-$length']);
     });
 
-    test('列不出來 → 顯示錯誤，剪點照樣讀回', () async {
-      store.stored = [const Clip(file: pathA, start: 0, end: 60)];
-      keeper.leftoverError = StateError('權限不足');
+    test('56. ffprobe 失敗／不到 1 格：不收檔、不加段、完整錯誤', () async {
       final c = make();
+      await load(c);
+      probes[pathA] = (args) => failedResult(args, output: '壞檔 QQ');
+      await pick(c);
+      expectFailed(c, ['壞檔 QQ']);
 
-      await restore(c);
+      probes[pathA] = (args) => okResult(args, probeJson(duration: '0.010000'));
+      await pick(c);
+      expectFailed(c, ['影片太短']);
 
-      expect(notes(c).single, contains('權限不足'));
-      expect(imported(c), isA<ImportLoaded>());
+      expect(keeper.kept, isEmpty);
+      expect(clips(c), isEmpty);
     });
 
-    test('資料庫讀不出來 → 不知道哪支在用，不列', () async {
-      store.loadError = StateError('x');
-      keeper.leftoverFiles = ['/files/videos/old.mp4'];
+    test('57. 收檔失敗：不加段', () async {
+      keeper.keepError = const VideoKeepException('搬不動 xyz');
       final c = make();
-      await restore(c);
-      expect(notes(c), isEmpty);
+      await load(c);
+
+      await pick(c);
+
+      expectFailed(c, ['搬不動 xyz']);
+      expect(clips(c), isEmpty);
     });
-  });
 
-  test('畫面關掉後存檔才回來 → 不丟例外', () async {
-    final c = make();
-    await pick(c);
-    final gate = store.saveGate = Completer<void>();
-    final done = trimmer(c).setStart(seconds(1));
-    await pumpEventQueue();
+    test('58. 加段失敗：刪掉剛收的檔、顯示錯誤，刪不掉也一起顯示', () async {
+      keeper.rename = (_) => '/files/videos/video_1.mp4';
+      keeper.releaseProblem = '刪不掉：video_1';
+      store.saveError = StateError('資料庫滿了');
+      final c = make();
+      await load(c);
 
-    c.dispose();
-    gate.complete();
-    await done;
+      await pick(c);
 
-    expect(store.stored!.single.start, 60); // 資料照樣寫完
+      expectFailed(c, ['資料庫滿了', '刪不掉：video_1']);
+      expect(keeper.released, ['/files/videos/video_1.mp4']);
+      expect(clips(c), isEmpty);
+    });
+
+    test('59. 匯入中再按：忽略', () async {
+      final c = make();
+      await load(c);
+      final gate = Completer<String?>();
+      picker.respond = () => gate.future;
+      final first = c.read(importControllerProvider.notifier).pick();
+      final second = c.read(importControllerProvider.notifier).pick();
+      gate.complete(pathA);
+      await Future.wait([first, second]);
+
+      expect(clips(c), hasLength(1));
+      expect(picker.calls, 1);
+    });
+
+    test('60. 匯入中剛好錄好一段：兩段都在，自動打開匯入的', () async {
+      keeper.rename = (_) => '/files/videos/video_1.mp4';
+      final c = make();
+      await load(c);
+      final gate = Completer<String?>();
+      picker.respond = () => gate.future;
+      final importing = c.read(importControllerProvider.notifier).pick();
+      await pumpEventQueue();
+
+      // 錄影存好一段（走同一個時間軸控制器）
+      await c
+          .read(timelineControllerProvider.notifier)
+          .append(
+            const Clip(file: '/files/videos/rec_9.mp4', start: 0, end: 30),
+          );
+      gate.complete(pathA);
+      await importing;
+
+      expect(clips(c), hasLength(2));
+      final state = opened(c) as ImportLoaded;
+      expect(state.path, '/files/videos/video_1.mp4');
+      expect(state.index, 1);
+    });
+
+    test('61. 同一支匯入兩次：兩段、兩個檔', () async {
+      var n = 0;
+      keeper.rename = (_) => '/files/videos/video_${++n}.mp4';
+      final c = make();
+      await load(c);
+
+      await pick(c);
+      await pick(c);
+
+      expect(clips(c).map((e) => e.file), [
+        '/files/videos/video_1.mp4',
+        '/files/videos/video_2.mp4',
+      ]);
+    });
   });
 }

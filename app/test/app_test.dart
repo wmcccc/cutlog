@@ -8,7 +8,7 @@ import 'ui/fake_export.dart';
 import 'ui/fake_trim.dart';
 
 void main() {
-  testWidgets('打開 app，先看到拍攝頁；滑到左邊的剪輯頁有「從相簿選影片」按鈕', (tester) async {
+  testWidgets('打開 app，先看到拍攝頁；滑到左邊的剪輯頁有「從相簿匯入」按鈕', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [...trimOverrides(), fakeExport(), ...cameraOverrides()],
@@ -17,10 +17,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('record-button')), findsOneWidget);
-    expect(find.text('從相簿選影片'), findsNothing);
+    expect(find.text('從相簿匯入'), findsNothing);
 
     await openEditorPage(tester);
     expect(find.text('cutlog'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '從相簿選影片'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '從相簿匯入'), findsOneWidget);
   });
 }

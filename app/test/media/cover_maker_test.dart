@@ -1,0 +1,153 @@
+/// 片段封面（specs/02-recording.md 6e 的案例 63～66、70、89）。
+library;
+
+import 'dart:io';
+
+import 'package:app/logic/clip.dart';
+import 'package:app/media/cover_maker.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fake_media_runner.dart';
+
+const clip = Clip(file: '/videos/rec_100.mp4', start: 12, end: 300);
+
+void main() {
+  late Directory dir;
+  late FakeMediaRunner runner;
+
+  /// 假 FFmpeg：把最後一個參數（輸出檔）寫出來，除非 [fail] 或 [noOutput]。
+  var fail = false;
+  var noOutput = false;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('cover_test');
+    fail = false;
+    noOutput = false;
+    runner = FakeMediaRunner(
+      onFfmpeg: (args, control) async {
+        if (fail) return failedResult(args, output: 'Invalid data XYZ');
+        if (!noOutput) await File(args.last).writeAsBytes([1, 2, 3]);
+        return okResult(args);
+      },
+      onProbe: (args) => throw StateError('不該用 ffprobe'),
+    );
+  });
+
+  tearDown(() => dir.delete(recursive: true));
+
+  CoverMaker maker() => CoverMaker(runner, () async => dir.path);
+
+  test('63. 做開頭那一格：時間 = 格數÷60（第 12 格 = 0.2 秒）、不加 -pix_fmt', () async {
+    final result = await maker().make(clip);
+
+    expect(result.path, '${dir.path}/covers/rec_100@12.jpg');
+    expect(File(result.path).existsSync(), isTrue);
+    final args = runner.ffmpegCalls.single;
+    expect(args[args.indexOf('-ss') + 1], '0.200000');
+    expect(args, isNot(contains('-pix_fmt')));
+    expect(args[args.indexOf('-i') + 1], clip.file);
+    expect(args, containsAll(['-frames:v', '1']));
+  });
+
+  test('89. 封面放 covers/，不是拖動縮圖的資料夾', () async {
+    final result = await maker().make(clip);
+    expect(result.path, contains('/covers/'));
+    expect(result.path, isNot(contains('/thumbs')));
+  });
+
+  test('64. 只改結尾：不重做', () async {
+    await maker().make(clip);
+    await maker().make(
+      const Clip(file: '/videos/rec_100.mp4', start: 12, end: 99),
+    );
+    expect(runner.ffmpegCalls, hasLength(1));
+  });
+
+  test('64b. 開頭改了：做新的、刪舊的；別支影片的封面不動', () async {
+    final other = const Clip(file: '/videos/rec_10.mp4', start: 12, end: 50);
+    await maker().make(other);
+    await maker().make(clip);
+
+    final result = await maker().make(
+      const Clip(file: '/videos/rec_100.mp4', start: 30, end: 300),
+    );
+
+    expect(result.warning, isNull);
+    final names = Directory(
+      '${dir.path}/covers',
+    ).listSync().map((e) => e.uri.pathSegments.last).toList()..sort();
+    expect(names, ['rec_100@30.jpg', 'rec_10@12.jpg']);
+  });
+
+  test('65. 已經做好的（重開 app）不重做', () async {
+    await maker().make(clip);
+    runner.ffmpegCalls.clear();
+
+    final again = await CoverMaker(runner, () async => dir.path).make(clip);
+
+    expect(runner.ffmpegCalls, isEmpty);
+    expect(File(again.path).existsSync(), isTrue);
+  });
+
+  test('66. FFmpeg 失敗：沒有留下半張、完整錯誤含指令與輸出', () async {
+    fail = true;
+    await expectLater(
+      maker().make(clip),
+      throwsA(
+        isA<CoverException>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('Invalid data XYZ'),
+            contains(clip.file),
+            contains('-ss'),
+          ),
+        ),
+      ),
+    );
+    final left = Directory('${dir.path}/covers').listSync();
+    expect(left, isEmpty);
+  });
+
+  test('FFmpeg 說成功但沒輸出：當成失敗', () async {
+    noOutput = true;
+    await expectLater(maker().make(clip), throwsA(isA<CoverException>()));
+  });
+
+  test('先寫 .part.jpg 再改名：做的途中正式檔名不存在', () async {
+    String? seenTarget;
+    String? seenPart;
+    final r = FakeMediaRunner(
+      onFfmpeg: (args, control) async {
+        seenPart = args.last;
+        seenTarget = '${dir.path}/covers/rec_100@12.jpg';
+        expect(File(seenTarget!).existsSync(), isFalse);
+        await File(args.last).writeAsBytes([1]);
+        return okResult(args);
+      },
+      onProbe: (args) => throw StateError('x'),
+    );
+    await CoverMaker(r, () async => dir.path).make(clip);
+    expect(seenPart, endsWith('.part.jpg'));
+    expect(File(seenTarget!).existsSync(), isTrue);
+  });
+
+  test('70. 開 app 清掉沒用到的封面和做一半的檔，用到的留著', () async {
+    await maker().make(clip);
+    final folder = '${dir.path}/covers';
+    await File('$folder/rec_5@0.jpg').writeAsBytes([1]);
+    await File('$folder/rec_6@3.part.jpg').writeAsBytes([1]);
+
+    final failures = await maker().removeUnused([clip]);
+
+    expect(failures, isEmpty);
+    final names = Directory(folder)
+        .listSync()
+        .map((e) => e.uri.pathSegments.last);
+    expect(names, ['rec_100@12.jpg']);
+  });
+
+  test('70b. 還沒有封面資料夾：清也不出錯', () async {
+    expect(await maker().removeUnused([clip]), isEmpty);
+  });
+}

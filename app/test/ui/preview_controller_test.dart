@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app/logic/clip.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/preview_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -358,6 +359,8 @@ void main() {
               info: (env.container.read(
                 importControllerProvider,
               ) as ImportLoaded).info,
+              clip: const Clip(file: pathA, start: 0, end: 864),
+              index: 0,
             ),
           ),
           previewPlayerFactoryProvider.overrideWithValue(players.call),

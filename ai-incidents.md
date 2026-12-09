@@ -22,3 +22,5 @@
 - 測試用 `ValueKey('camera:$lens')`，列舉放進字串會變 `camera:CameraLens.back` → 用 `lens.name`。
 - `PageView` 把滑開的頁面留著（keep alive）時，`find...findsNothing` 找得到它 → 用位置判斷在不在螢幕上；捲動動畫還沒停時點不到東西，要先 `pumpAndSettle`。
 - AI 用 `sed -i` 改測試檔（違反「改檔用 Edit／Write」）→ 一律用 Edit。
+- AI 又用 `python3`／`sed` 改了檔案（同一個坑，這次連 python 小腳本也算）→ 改檔一律用 Edit／Write；要大量改就多次 Edit。
+- 橫向 `ListView` 加了一段之後，`position.maxScrollExtent` 要等下一次捲動才更新，馬上 `animateTo(clamp(…, maxScrollExtent))` 會停在舊的盡頭 → 用片段數 × 格寬自己算可捲到哪裡。

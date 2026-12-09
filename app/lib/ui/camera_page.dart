@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/recording_state.dart';
 import 'recording_controller.dart';
+import 'timeline_controller.dart';
 
 /// 往上滑這麼多像素，就放大到相機的最大倍數。
 const double zoomFullDistance = 300;
@@ -67,6 +68,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
     final state = ref.watch(recordingControllerProvider);
     final controller = ref.read(recordingControllerProvider.notifier);
     final session = ref.read(cameraSessionProvider);
+    final timeline = ref.watch(timelineControllerProvider);
     final showPreview =
         state.machine.cameraAvailable &&
         state.phase != RecordingPhase.switching &&
@@ -99,6 +101,13 @@ class _CameraPageState extends ConsumerState<CameraPage>
                     ),
                   if (state.notice != null)
                     _Message(state.notice!, color: Colors.white),
+                  if (!timeline.ready)
+                    _Message(
+                      timeline.error != null
+                          ? '時間軸的存檔有問題，現在不能錄影。請滑到剪輯頁看完整錯誤、處理後再回來。'
+                          : '整理中…（整理好才能錄影）',
+                      color: Colors.white,
+                    ),
                   if (state.phase == RecordingPhase.notReady)
                     FilledButton(
                       key: const ValueKey('retry-camera'),
@@ -110,7 +119,7 @@ class _CameraPageState extends ConsumerState<CameraPage>
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const SizedBox(width: 48),
-                      _recordButton(state, controller),
+                      _recordButton(state, controller, timeline),
                       IconButton(
                         key: const ValueKey('switch-camera'),
                         color: Colors.white,
@@ -132,9 +141,14 @@ class _CameraPageState extends ConsumerState<CameraPage>
   }
 
   /// 用 [Listener] 而不是按鈕：手指滑出按鈕後還要繼續收到移動和放開。
-  Widget _recordButton(RecordingUiState state, RecordingController controller) {
+  Widget _recordButton(
+    RecordingUiState state,
+    RecordingController controller,
+    TimelineState timeline,
+  ) {
     final recording = state.phase == RecordingPhase.recording;
-    final enabled = state.phase == RecordingPhase.ready || recording;
+    final enabled =
+        (state.phase == RecordingPhase.ready && timeline.ready) || recording;
     return Listener(
       key: const ValueKey('record-button'),
       onPointerDown: (event) {

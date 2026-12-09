@@ -32,6 +32,10 @@ class TimelineStore {
   Future<List<Clip>> append(Clip clip) =>
       _change((clips) => appendClip(clips, clip));
 
+  /// 一次加好幾段到最後面（照傳進來的順序）。全部加好或一段都不加。
+  Future<List<Clip>> appendAll(List<Clip> added) =>
+      _change((clips) => [...clips, ...added]);
+
   /// 改第 [index] 段的剪點（規則見 [replaceClip]），回傳改完的時間軸。
   Future<List<Clip>> replaceAt(int index, Clip clip) =>
       _change((clips) => replaceClip(clips, index, clip));

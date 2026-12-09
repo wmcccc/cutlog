@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'ui/export_controller.dart';
 import 'ui/import_controller.dart';
 import 'ui/home_shell.dart';
+import 'ui/timeline_controller.dart';
 
 void main() {
   runApp(const ProviderScope(child: MainApp()));
@@ -36,7 +37,7 @@ class _StartupState extends ConsumerState<_Startup> {
     // 建畫面途中不能改狀態，等第一格畫完
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      ref.read(importControllerProvider.notifier).restore();
+      ref.read(timelineControllerProvider.notifier).startup();
       ref.read(exportControllerProvider.notifier).startupCheck();
       _cleanCameraLeftovers();
     });

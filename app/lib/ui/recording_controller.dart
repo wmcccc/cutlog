@@ -19,6 +19,7 @@ import '../media/plugin_camera_device.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
 import 'import_controller.dart';
+import 'timeline_controller.dart';
 
 /// 錄影設定：CameraX、1080p、30fps、預設位元率（R1 定案，`specs/02-recording.md`）。
 const recordingSettings = RecordingSettings(
@@ -191,6 +192,11 @@ class RecordingController extends Notifier<RecordingUiState> {
 
   /// 手指按下錄影鈕。
   void press(int pointer) {
+    // 時間軸還沒讀完、在整理、或存檔壞掉：不能開始錄（錄好了也寫不進去）
+    if (state.phase == RecordingPhase.ready &&
+        !ref.read(timelineControllerProvider).ready) {
+      return;
+    }
     if (state.phase == RecordingPhase.ready) {
       state = state.copyWith(error: null, notice: null);
     }
@@ -399,7 +405,7 @@ class RecordingController extends Notifier<RecordingUiState> {
     }
 
     try {
-      await ref.read(timelineStoreProvider).append(clip);
+      await ref.read(timelineControllerProvider.notifier).append(clip);
     } catch (e, stack) {
       final problem = await keeper.release(kept);
       await _dispatch(

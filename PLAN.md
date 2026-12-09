@@ -30,8 +30,21 @@ roadmap 改順序：功能二（03）移到 08 後面（使用者決定，2026-1
 - [x] 5f 權限：缺相機／麥克風分開說明、怎麼到設定打開；對話框造成的 inactive 不重問，離開 app 回來才重開；修掉「權限對話框把剛開好的相機關掉」
 - 5a～5f 電腦：1108 個測試全過、`flutter analyze` 沒問題（2026-12-09）。**都還沒在手機上試過**
 - [ ] 下一步（要手機）：裝上手機試小項 5，做 R2 方向、R4 按住錄 vs 滑頁、R5 縮圖搶效能、R6 離開拍攝頁相機開著或關掉（現在做成一直開著 = 方法 2）、R8 變焦手感（現在做成方法 1：線性、每次移動就設一次、滑 300 像素到最大倍數）；也要確認：前鏡頭畫面是鏡像但錄出來不是、權限對話框流程、錄影中切背景。選了不再詢問時的畫面也要看
-- [ ] 不用手機可先做：小項 6（剪輯頁列出多段、點一段進預覽／剪點／匯出、匯入改成加到最後面；R9 縮圖要量）。要大改 `import_controller` 的「只有一支影片」假設，開做前要進 Plan Mode
-- 已知缺口：開 app 清相機殘留失敗的原因只顯示在剪輯頁（拍攝頁看不到）；`ImportController.restore` 遇到時間軸有 2 段以上還是會報錯，所以現在錄兩段後重開 app，剪輯頁會顯示「目前只支援 1 段」（小項 6 解決）
+- 手機實測（2026-12-09，裝了正式版）：錄影有存進時間軸（資料庫 3 段），但剪輯頁看不到：`restore` 遇到 2 段以上報錯「目前只支援 1 段」、錄完剪輯頁也不會更新。另外 `trim_controller` 存剪點用 `save([clip])` 會把整條時間軸蓋成 1 段（匯入一支錄好的就全不見）。還有 9 支 `rec_` 影片沒進時間軸，原因不明（6g 重現）
+- [ ] **小項 6 進行中**（使用者決定：完整做完、版面照剪映；計劃與全部測試案例編號 1～97 在 `specs/02-recording.md` 的「小項 6 的決定與測試案例」）：
+  - [x] 6a 時間軸控制器 `lib/ui/timeline_controller.dart`（19 個測試；電腦全部 1127 個通過，`flutter analyze` 沒問題）
+  - [x] 6b 錄影接時間軸控制器（`recording_controller.dart` 錄好改走 `timelineControllerProvider.append`；案例 17～20 在 `recording_controller_test.dart` 的 K 組；21 要等 6c 剪輯頁能打開某一段才測得到；電腦 1131 個測試全過、`flutter analyze` 沒問題）
+  - [x] 6c 版面＋片段列（`lib/ui/clip_strip.dart`、`import_page.dart`）＋點一段打開（`ImportController.open(index)`，`restore` 已拿掉）＋剪點只存回那一段（`TrimController` 改 `replaceAt`，不再放掉舊影片）；案例 22～50、80～86、90～96 的測試在 `trim_controller_test`、`clip_strip_test`、`startup_test`、`clip_label_test`
+  - [x] 6d 匯入加到最後面再打開（案例 54～61，在 `trim_controller_test`）
+  - [x] 6e 封面縮圖：`lib/media/cover_maker.dart`（`covers/<檔名>@<開頭格>.jpg`，先寫 `.part.jpg` 再改名）、`lib/ui/covers_controller.dart`（一次一張、錄影／匯出中先等、開 app 清沒用到的）；案例 63～70、89 有測試。71（直拍封面方向）要在手機上看
+  - [x] 6f 開 app 找回 `rec_` 錄影＋列沒用到的匯入影片＋清空時間軸：`TimelineController.startup()`／`clear()`、`TimelineStore.appendAll`；整理中錄影／匯入停用（`TimelineState.ready`）；案例 51～53、72～79、83～88、97 有測試（88 找回超過 60 秒會跳過並提示）
+  - 案例 21 由 29 涵蓋。電腦 1196 個測試全過、`flutter analyze` 沒問題（2026-12-09）
+  - [ ] 6g 手機驗證：release 版已裝上手機（資料沒清，原本的 3 段＋9 支 `rec_` 還在，正好驗找回）；**手機螢幕鎖著，等使用者解鎖**。要看：開 app 找回提示、片段列與封面、點一段打開、改剪點只改那段、匯入、錄影接上、直拍封面方向（71）、前鏡頭鏡像、權限對話框、錄影中切背景
+  - 做法與原本計畫的差別：`ImportLoaded` 改成帶 `clip`、`index`（預覽、縮圖、匯出照舊跟著它走）；測試用的 `trimOverrides` 預設換成「已讀完」的假時間軸（`readyTimeline: false` 用真的）
+  - 要先寫測試、確認會失敗再做；使用者要求「一次把 6 全部做完」
+- 還沒處理：錄影中上下滑變焦會讓相機出錯關掉（`CancellationException: Task was cancelled`）。原因：變焦每 7 毫秒送一次（R8 方法 1），套件只認 `OperationCanceledException`，其他取消當成相機錯誤送出，我們 5c 又一律當致命錯誤。修法：變焦一次只送一個（只送最新的），5c 要分致命／不致命。不在小項 6 範圍
+- 還沒處理：剪輯頁的錯誤文字（`SelectableText`）會吃掉左右滑換頁的手勢
+- 已知缺口：開 app 清相機殘留失敗的原因只顯示在剪輯頁（拍攝頁看不到）
 - 小項 4 還沒接上（接的時候注意）：
   - 小項 5：錄完 `stopVideoRecording` 拿到檔案 → `keepRecording`；開 app 時、**相機打開前**呼叫 `deleteCameraLeftovers(快取資料夾)`，失敗要顯示
   - 小項 6：開 app 時 `orphanRecordings` → 每支用 ffprobe 讀 → `planRecovery` → 加到時間軸最後面並提示；問題顯示出來。現在開 app 只要資料庫超過 1 段就報錯，要等剪輯頁支援多段才接

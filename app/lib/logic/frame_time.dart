@@ -33,3 +33,10 @@ int videoLengthInFrames(Duration duration) {
       framesPerSecond ~/
       Duration.microsecondsPerSecond;
 }
+
+/// 片段列上的秒數文字：一律四捨五入到小數 1 位（用整數算，不受小數誤差影響）。
+/// 10 格 → 「0.2」、289 格 → 「4.8」、3597 格（59.95 秒）→ 「60.0」。
+String clipSecondsLabel(int frames) {
+  final tenths = (frames * 10 + framesPerSecond ~/ 2) ~/ framesPerSecond;
+  return '${tenths ~/ 10}.${tenths % 10}';
+}

@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/timeline_json.dart';
 import 'package:app/logic/recording_state.dart';
 import 'package:app/media/camera_device.dart';
 import 'package:app/media/camera_session.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/recording_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -872,6 +874,63 @@ void main() {
       r.container.dispose();
       await tester.pump(const Duration(seconds: 70));
       // 測試結束時如果還有計時器沒取消，flutter_test 會報錯
+    });
+  });
+  group('K. 錄好的片段進時間軸控制器（specs/02-recording.md 6b）', () {
+    List<Clip> shown(Rig r) =>
+        r.container.read(timelineControllerProvider).clips;
+
+    test('17. 錄好一段 → 剪輯頁用的清單馬上多一段（不用重讀資料庫）', () async {
+      final r = Rig();
+      r.container.read(timelineControllerProvider); // 剪輯頁開著
+      await r.record();
+      expect(shown(r), hasLength(1));
+      expect(shown(r).single.file, keptPath);
+      expect(r.store.stored, hasLength(1));
+    });
+
+    test('18. 被中斷存下的也一樣；原本有的段在前面', () async {
+      final r = Rig();
+      r.store.stored = const [
+        Clip(file: '/videos/video_old.mp4', start: 0, end: 100),
+      ];
+      await r.container.read(timelineControllerProvider.notifier).load();
+      await r.open();
+      await r.press();
+      await r.controller.interrupt();
+      await pumpEventQueue();
+      expect(shown(r).map((c) => c.file), ['/videos/video_old.mp4', keptPath]);
+    });
+
+    test('87. 時間軸還沒整理好（讀取中、整理中、存檔壞掉）→ 按錄影鈕沒反應', () async {
+      final r = Rig();
+      await r.open();
+      // 換成「還在整理」的時間軸狀態
+      final timeline = r.container.read(timelineControllerProvider.notifier);
+      expect(r.container.read(timelineControllerProvider).ready, isTrue);
+      r.store.loadError = const TimelineFormatException('壞');
+      await timeline.load();
+      expect(r.container.read(timelineControllerProvider).ready, isFalse);
+
+      await r.press();
+
+      expect(r.camera.calls, isNot(contains('start')));
+      expect(r.state.phase, RecordingPhase.ready);
+    });
+
+    test('19. 少於 10 格 → 清單不變', () async {
+      final r = Rig(duration: '0.150000');
+      await r.record();
+      expect(shown(r), isEmpty);
+    });
+
+    test('20. 寫入失敗 → 刪檔、完整錯誤、清單不變', () async {
+      final r = Rig();
+      r.store.saveError = Exception('資料庫寫入失敗');
+      await r.record();
+      expectError(r.state, ['資料庫寫入失敗']);
+      expect(r.keeper.released, [keptPath]);
+      expect(shown(r), isEmpty);
     });
   });
 }

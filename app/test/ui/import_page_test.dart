@@ -18,7 +18,7 @@ import 'slow_probe_runner.dart';
 import 'fake_trim.dart';
 
 const pathA = '/data/a.mp4';
-const buttonLabel = '從相簿選影片';
+const buttonLabel = '從相簿匯入';
 
 FakeMediaRunner probeRunner(MediaResult Function(List<String>) respond) =>
     FakeMediaRunner(

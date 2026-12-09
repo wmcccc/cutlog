@@ -1,0 +1,288 @@
+/// 開 app 整理：讀時間軸、列沒用到的匯入影片、找回 rec_ 錄影、清空（案例 51～53、72～79、83～88）。
+library;
+
+import 'dart:async';
+
+import 'package:app/logic/clip.dart';
+import 'package:app/logic/timeline_json.dart';
+import 'package:app/ui/import_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../media/fake_media_runner.dart';
+import 'fake_trim.dart';
+
+const used = Clip(file: '/videos/video_1.mp4', start: 0, end: 100);
+const rec1 = '/videos/rec_1000000.mp4';
+const rec2 = '/videos/rec_2000000.mp4';
+const rec3 = '/videos/rec_3000000.mp4';
+
+late FakeTimelineStore store;
+late FakeVideoKeeper keeper;
+final probed = <String>[];
+
+/// 路徑 → ffprobe 回的 JSON（沒列的當作打不開）。
+final fileJson = <String, String>{};
+
+ProviderContainer make({Duration timeout = const Duration(seconds: 60)}) {
+  final runner = FakeMediaRunner(
+    onFfmpeg: (a, c) async => throw StateError('不該執行 FFmpeg'),
+    onProbe: (args) {
+      final path = args.firstWhere((a) => a.startsWith('/'), orElse: () => '');
+      probed.add(path);
+      final json = fileJson[path];
+      return json == null
+          ? failedResult(args, output: '打不開 $path')
+          : okResult(args, json);
+    },
+  );
+  return ProviderContainer.test(
+    overrides: [
+      // 這裡要測真的開 app 流程，所以不用 trimOverrides（它換成「已經讀完」的假控制器）
+      timelineStoreProvider.overrideWithValue(store),
+      videoKeeperProvider.overrideWithValue(keeper),
+      mediaRunnerProvider.overrideWithValue(runner),
+      recoveryTimeoutProvider.overrideWithValue(timeout),
+    ],
+  );
+}
+
+TimelineState state(ProviderContainer c) => c.read(timelineControllerProvider);
+TimelineController controller(ProviderContainer c) =>
+    c.read(timelineControllerProvider.notifier);
+List<String> notes(ProviderContainer c) => c.read(startupNotesProvider);
+List<String> files(ProviderContainer c) => [
+  for (final clip in state(c).clips) clip.file,
+];
+
+String secs(double s) => probeJson(duration: s.toStringAsFixed(6));
+
+void main() {
+  setUp(() {
+    store = FakeTimelineStore();
+    keeper = FakeVideoKeeper();
+    probed.clear();
+    fileJson.clear();
+  });
+
+  group('找回錄影', () {
+    test('72. 沒有找不到的錄影：不提示、不讀影片', () async {
+      store.stored = [used];
+      final c = make();
+      await controller(c).startup();
+      expect(notes(c), isEmpty);
+      expect(probed, isEmpty);
+      expect(state(c).ready, isTrue);
+    });
+
+    test('73. 3 支能讀且 ≥10 格：照錄影先後加到最後、提示找回 3 段', () async {
+      store.stored = [used];
+      keeper.orphans = [rec3, rec1, rec2]; // 故意亂序
+      fileJson[rec1] = secs(1.5);
+      fileJson[rec2] = secs(2.5);
+      fileJson[rec3] = secs(3.5);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(files(c), ['/videos/video_1.mp4', rec1, rec2, rec3]);
+      expect(notes(c), ['找回 3 段上次錄的影片，已加到時間軸最後面']);
+      expect(keeper.orphanAsked, {'/videos/video_1.mp4'});
+      expect(store.stored!.length, 4);
+    });
+
+    test('74. 讀不了／太短：完整錯誤、不刪不加，下次再試', () async {
+      keeper.orphans = [rec1, rec2, '/videos/rec_abc.mp4'];
+      // rec1 打不開；rec2 只有 5 格；檔名看不出時間
+      fileJson[rec2] = secs(0.08);
+      fileJson['/videos/rec_abc.mp4'] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(files(c), isEmpty);
+      final text = notes(c).join('\n');
+      expect(text, contains(rec1));
+      expect(text, contains('打不開 $rec1'));
+      expect(text, contains('太短'));
+      expect(text, contains('檔名看不出錄影時間'));
+      expect(keeper.released, isEmpty);
+    });
+
+    test('75. 已經在時間軸上的不重複加（用 inUse 排除）', () async {
+      store.stored = [const Clip(file: rec1, start: 0, end: 90)];
+      keeper.orphans = []; // 真的收檔器會排除 inUse
+      final c = make();
+      await controller(c).startup();
+      expect(keeper.orphanAsked, {rec1});
+      expect(files(c), [rec1]);
+    });
+
+    test('76. 時間軸讀不懂：不找回、只顯示錯誤', () async {
+      store.loadError = const TimelineFormatException('壞掉的 JSON');
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(state(c).error, contains('讀不懂'));
+      expect(state(c).ready, isFalse);
+      expect(keeper.orphanAsked, isNull);
+      expect(store.saved, isEmpty);
+    });
+
+    test('77. 找回時寫入失敗：顯示錯誤、檔案不刪、不當掉', () async {
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      store.saveError = StateError('磁碟滿了');
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(notes(c).join('\n'), allOf(contains('磁碟滿了'), contains('沒刪')));
+      expect(keeper.released, isEmpty);
+      expect(state(c).ready, isTrue);
+    });
+
+    test('78. 找回的幾段一次加完（全成功或全不加）', () async {
+      keeper.orphans = [rec1, rec2];
+      fileJson[rec1] = secs(1);
+      fileJson[rec2] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(store.saved, hasLength(1), reason: '只寫一次');
+    });
+
+    test('79. 開 app 流程被叫兩次：不重複加', () async {
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+
+      await Future.wait([controller(c).startup(), controller(c).startup()]);
+
+      expect(files(c), [rec1]);
+      expect(probed, [rec1]);
+    });
+
+    test('88. 找回途中卡住：超時後顯示錯誤、錄影鈕能恢復', () async {
+      keeper.orphanGate = Completer<void>();
+      keeper.orphans = [rec1];
+      final c = make(timeout: const Duration(milliseconds: 50));
+
+      await controller(c).startup();
+
+      expect(state(c).organizing, isFalse);
+      expect(state(c).ready, isTrue);
+      expect(notes(c).join('\n'), contains('還沒做完'));
+    });
+
+    test('88b. 列錄影失敗：顯示錯誤，不卡在整理中', () async {
+      keeper.orphanError = StateError('資料夾讀不到');
+      final c = make();
+      await controller(c).startup();
+      expect(state(c).ready, isTrue);
+      expect(notes(c).join('\n'), contains('資料夾讀不到'));
+    });
+  });
+
+  group('整理中（87）', () {
+    test('87. 還沒讀完、整理中：不能錄影／匯入（ready 是 false）', () async {
+      keeper.orphanGate = Completer<void>();
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+      expect(state(c).ready, isFalse, reason: '還沒讀');
+
+      final done = controller(c).startup();
+      expect(state(c).organizing, isTrue);
+      await pumpEventQueue();
+      expect(state(c).loaded, isTrue);
+      expect(state(c).ready, isFalse, reason: '讀完了但還在整理');
+
+      keeper.orphanGate!.complete();
+      await done;
+      expect(state(c).ready, isTrue);
+    });
+  });
+
+  group('沒用到的匯入影片（51～53）', () {
+    test('51. 只列 video_ 開頭且不在時間軸的', () async {
+      store.stored = [used];
+      keeper.leftoverFiles = [
+        '/videos/video_1.mp4',
+        '/videos/video_old.mp4',
+        '/videos/rec_5.mp4',
+        '/videos/other.txt',
+      ];
+      final c = make();
+      await controller(c).startup();
+      expect(notes(c), hasLength(1));
+      expect(notes(c).single, contains('/videos/video_old.mp4'));
+      expect(notes(c).single, isNot(contains('rec_5')));
+      expect(notes(c).single, isNot(contains('video_1.mp4')));
+    });
+
+    test('52. 時間軸讀不懂：不列', () async {
+      store.loadError = const FormatException('壞');
+      keeper.leftoverFiles = ['/videos/video_old.mp4'];
+      final c = make();
+      await controller(c).startup();
+      expect(notes(c), isEmpty);
+    });
+
+    test('53. 列不出來：顯示錯誤，其他照常', () async {
+      keeper.leftoverError = StateError('讀不了資料夾');
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+      await controller(c).startup();
+      expect(notes(c).join('\n'), contains('讀不了資料夾'));
+      expect(files(c), [rec1], reason: '找回錄影照常做');
+    });
+  });
+
+  group('清空時間軸（83～85）', () {
+    test('83. 清空：存空時間軸、錯誤消失、影片檔不刪', () async {
+      store.loadError = const FormatException('壞');
+      final c = make();
+      await controller(c).startup();
+      expect(state(c).error, isNotNull);
+
+      store.loadError = null;
+      await controller(c).clear();
+
+      expect(store.stored, isEmpty);
+      expect(state(c).error, isNull);
+      expect(state(c).ready, isTrue);
+      expect(keeper.released, isEmpty);
+    });
+
+    test('84. 清空後馬上找回 rec_ 錄影', () async {
+      store.stored = [used];
+      final c = make();
+      await controller(c).startup();
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+
+      await controller(c).clear();
+
+      expect(files(c), [rec1]);
+    });
+
+    test('85. 清空失敗：丟出完整錯誤、畫面不變', () async {
+      store.stored = [used];
+      final c = make();
+      await controller(c).startup();
+      store.saveError = StateError('寫不進去');
+
+      await expectLater(controller(c).clear(), throwsA(isA<StateError>()));
+
+      expect(files(c), ['/videos/video_1.mp4']);
+      expect(state(c).organizing, isFalse);
+    });
+  });
+}

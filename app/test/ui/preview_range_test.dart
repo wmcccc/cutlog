@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:app/logic/clip.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/trim_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,7 +61,8 @@ class Env {
   }
 
   Future<void> restore() async {
-    await container.read(importControllerProvider.notifier).restore();
+    await container.read(timelineControllerProvider.notifier).load();
+    await container.read(importControllerProvider.notifier).open(0);
     await pumpEventQueue();
   }
 

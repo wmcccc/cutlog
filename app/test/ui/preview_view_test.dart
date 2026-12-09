@@ -52,7 +52,7 @@ class Page {
 
   Future<void> pick([String? path = pathA]) async {
     next = path;
-    await tester.tap(find.text('從相簿選影片'));
+    await tester.tap(find.text('從相簿匯入'));
     await tester.pumpAndSettle();
   }
 

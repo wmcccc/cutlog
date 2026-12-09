@@ -84,7 +84,7 @@ void main() {
 
   testWidgets('選好影片顯示整支；按兩個按鈕會更新秒數並存檔', (tester) async {
     await openApp(tester);
-    await tap(tester, '從相簿選影片');
+    await tap(tester, '從相簿匯入');
     expect(find.text('開頭：0.000 秒　結尾：14.400 秒'), findsOneWidget);
 
     await moveTo(tester, 2000);
@@ -99,26 +99,27 @@ void main() {
 
   testWidgets('被拒絕時顯示原因', (tester) async {
     await openApp(tester);
-    await tap(tester, '從相簿選影片');
+    await tap(tester, '從相簿匯入');
 
     await tap(tester, '設為結尾'); // 位置 0
 
     expect(find.textContaining('開頭要在結尾之前'), findsOneWidget);
   });
 
-  testWidgets('存不進去 → 畫面有完整錯誤和「還沒存」', (tester) async {
+  testWidgets('匯入的影片加不進時間軸 → 畫面有完整錯誤，影片放掉', (tester) async {
     await openApp(tester);
     store.saveError = StateError('磁碟滿了');
 
-    await tap(tester, '從相簿選影片');
+    await tap(tester, '從相簿匯入');
 
-    expect(find.textContaining('還沒存'), findsOneWidget);
+    expect(find.textContaining('加不進時間軸'), findsOneWidget);
     expect(find.textContaining('磁碟滿了'), findsOneWidget);
+    expect(keeper.released, [pathA]);
   });
 
   testWidgets('拖動中按鈕停用', (tester) async {
     await openApp(tester);
-    await tap(tester, '從相簿選影片');
+    await tap(tester, '從相簿匯入');
     final container = ProviderScope.containerOf(
       tester.element(find.byType(Scaffold)),
     );
@@ -132,35 +133,41 @@ void main() {
 
   testWidgets('播放器長度跟影片資訊差超過 1 秒 → 兩個數字都顯示', (tester) async {
     await openApp(tester, playerLength: const Duration(milliseconds: 16000));
-    await tap(tester, '從相簿選影片');
+    await tap(tester, '從相簿匯入');
 
     expect(find.textContaining(RegExp('16.000 秒.*14.400 秒')), findsOneWidget);
   });
 
   testWidgets('差 1 秒以內不顯示', (tester) async {
     await openApp(tester, playerLength: const Duration(milliseconds: 15400));
-    await tap(tester, '從相簿選影片');
+    await tap(tester, '從相簿匯入');
 
     expect(find.textContaining('差超過 1 秒'), findsNothing);
   });
 
-  testWidgets('開 app 就讀回上次的影片和剪點', (tester) async {
+  testWidgets('開 app 不自動打開；點片段列的一格才打開，顯示那段的剪點（案例 43、27）', (tester) async {
     store.stored = [const Clip(file: pathA, start: 120, end: 600)];
 
     await openApp(tester);
+    expect(find.textContaining('檔案：$pathA'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('clip-cell-0')));
+    await tester.pumpAndSettle();
 
     expect(find.text('開頭：2.000 秒　結尾：10.000 秒'), findsOneWidget);
     expect(find.textContaining('檔案：$pathA'), findsOneWidget);
   });
 
-  testWidgets('讀回失敗和沒用到的影片都顯示出來', (tester) async {
+  testWidgets('打開失敗和沒用到的影片都顯示出來（案例 32、51）', (tester) async {
     store.stored = [const Clip(file: pathA, start: 0, end: 9999)];
-    keeper.leftoverFiles = ['/files/videos/old.mp4'];
+    keeper.leftoverFiles = ['/files/videos/video_old.mp4'];
 
     await openApp(tester);
+    await tester.tap(find.byKey(const ValueKey('clip-cell-0')));
+    await tester.pumpAndSettle();
 
     expect(find.textContaining('9999'), findsOneWidget);
-    expect(find.textContaining('/files/videos/old.mp4'), findsOneWidget);
-    expect(buttonOf(tester, '從相簿選影片').onPressed, isNotNull);
+    expect(find.textContaining('/files/videos/video_old.mp4'), findsOneWidget);
+    expect(buttonOf(tester, '從相簿匯入').onPressed, isNotNull);
   });
 }

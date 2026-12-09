@@ -4,13 +4,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/app_database.dart';
 import '../data/timeline_store.dart';
 import '../logic/clip.dart';
-import '../logic/timeline_json.dart';
+import '../logic/trim.dart';
 import '../media/app_directory.dart';
 import '../media/ffmpeg_kit_runner.dart';
 import '../media/media_runner.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
 import '../media/video_picker.dart';
+import 'export_controller.dart';
+import 'timeline_controller.dart';
 
 /// 匯入畫面的狀態。
 sealed class ImportState {
@@ -22,27 +24,38 @@ class ImportIdle extends ImportState {
   const ImportIdle();
 }
 
-/// 正在開相簿或讀影片資訊。
+/// 正在開相簿，或讀某一段的影片資訊（[index] 是時間軸上第幾段，從 0 開始；開相簿時是 null）。
 class ImportLoading extends ImportState {
-  const ImportLoading();
+  const ImportLoading({this.index});
+
+  final int? index;
 }
 
-/// 讀到了。
+/// 打開了時間軸上的一段：預覽、縮圖、剪點、匯出都對著它。
 class ImportLoaded extends ImportState {
-  const ImportLoaded({required this.path, required this.info, this.restored});
+  const ImportLoaded({
+    required this.path,
+    required this.info,
+    required this.clip,
+    required this.index,
+  });
 
   final String path;
   final VideoInfo info;
 
-  /// 開 app 時讀回來的剪點（已檢查過）；剛選的影片是 null。
-  final Clip? restored;
+  /// 打開時時間軸上這一段的剪點（已檢查過）。
+  final Clip clip;
+
+  /// 這一段是時間軸上第幾段（從 0 開始）。
+  final int index;
 }
 
-/// 失敗；[message] 是完整錯誤。
+/// 失敗；[message] 是完整錯誤。[index] 是打開失敗的那一段（匯入失敗時是 null）。
 class ImportFailed extends ImportState {
-  const ImportFailed(this.message);
+  const ImportFailed(this.message, {this.index});
 
   final String message;
+  final int? index;
 }
 
 final videoPickerProvider = Provider<VideoPicker>(
@@ -82,17 +95,109 @@ class StartupNotes extends Notifier<List<String>> {
 final importControllerProvider =
     NotifierProvider<ImportController, ImportState>(ImportController.new);
 
+/// 管「現在打開的是時間軸上的哪一段」，以及從相簿匯入。
+/// 預覽、縮圖、剪點、匯出都跟著 [ImportLoaded] 走。
 class ImportController extends Notifier<ImportState> {
-  @override
-  ImportState build() => const ImportIdle();
+  /// 每次要打開一段加 1；比較晚回來的舊結果不能蓋掉新的。
+  int _openToken = 0;
 
-  /// 開相簿選影片，再用 ffprobe 讀資訊。
+  /// 正在開相簿或匯入。
+  bool _picking = false;
+
+  @override
+  ImportState build() {
+    // 時間軸被清空、或讀不懂了：打開的那一段已經不算數
+    ref.listen<TimelineState>(timelineControllerProvider, (previous, next) {
+      final shown = state;
+      final index = switch (shown) {
+        ImportLoaded(:final index) => index,
+        ImportLoading(:final index) => index,
+        ImportFailed(:final index) => index,
+        ImportIdle() => null,
+      };
+      if (index == null) return;
+      if (next.error != null || index >= next.clips.length) reset();
+    });
+    return const ImportIdle();
+  }
+
+  /// 關掉目前打開的那一段（例：時間軸被清空）。
+  void reset() {
+    _openToken++;
+    state = const ImportIdle();
+  }
+
+  bool get _exporting => ref.read(exportControllerProvider).busy;
+
+  /// 打開時間軸上第 [index] 段（從 0 開始）：讀影片資訊、檢查剪點。
+  /// 匯出中、匯入中、時間軸還沒整理好時忽略；點正在開（或已打開）的同一段也忽略。
+  Future<void> open(int index) async {
+    if (_picking || _exporting) return;
+    final timeline = ref.read(timelineControllerProvider);
+    if (!timeline.ready) return;
+    final shown = state;
+    if (shown is ImportLoaded && shown.index == index) return;
+    if (shown is ImportLoading && shown.index == index) return;
+
+    void fail(String message) {
+      state = ImportFailed(message, index: index);
+    }
+
+    if (index < 0 || index >= timeline.clips.length) {
+      fail('時間軸沒有第 ${index + 1} 段（共 ${timeline.clips.length} 段）');
+      return;
+    }
+    final clip = timeline.clips[index];
+    final token = ++_openToken;
+    state = ImportLoading(index: index);
+
+    if (clip.file.trim().isEmpty) {
+      fail('第 ${index + 1} 段的影片檔案路徑是空的');
+      return;
+    }
+    try {
+      final info = await readVideoInfo(
+        ref.read(mediaRunnerProvider),
+        clip.file,
+      );
+      if (!ref.mounted || token != _openToken) return;
+      validateClip(clip, videoLength: info.lengthInFrames);
+      state = ImportLoaded(
+        path: clip.file,
+        info: info,
+        clip: clip,
+        index: index,
+      );
+    } on MediaProbeException catch (e) {
+      if (!ref.mounted || token != _openToken) return;
+      fail('打不開第 ${index + 1} 段的影片（可能已經被清掉或刪除）：\n${e.message}');
+    } on ClipException catch (e) {
+      if (!ref.mounted || token != _openToken) return;
+      fail('第 ${index + 1} 段存的剪點不合理：$e\n檔案：${clip.file}');
+    } catch (e, stack) {
+      if (!ref.mounted || token != _openToken) return;
+      fail('讀影片時發生非預期錯誤\n檔案：${clip.file}\n$e\n$stack');
+    }
+  }
+
+  /// 開相簿選影片，讀資訊、收進 app、加到時間軸最後面，再打開它。
   ///
-  /// 讀取中再叫一次會被忽略。每次 `await` 之後先看 `ref.mounted`：
+  /// 匯入中、匯出中、時間軸還沒整理好時再叫會被忽略。每次 `await` 之後先看 `ref.mounted`：
   /// 畫面已經關掉就什麼都不做。
   Future<void> pick() async {
-    if (state is ImportLoading) return;
+    if (_picking || _exporting) return;
+    if (!ref.read(timelineControllerProvider).ready) return;
+    _picking = true;
+    try {
+      await _pick();
+    } finally {
+      _picking = false;
+    }
+  }
+
+  Future<void> _pick() async {
     final before = state;
+    final token = ++_openToken; // 正在讀的舊的那段不用再打開了
     state = const ImportLoading();
 
     final String? path;
@@ -139,95 +244,45 @@ class ImportController extends Notifier<ImportState> {
     }
 
     // 確定能用才收進 app
+    final keeper = ref.read(videoKeeperProvider);
+    final String kept;
     try {
-      final kept = await ref.read(videoKeeperProvider).keep(path);
-      if (!ref.mounted) return;
-      state = ImportLoaded(path: kept, info: info);
+      kept = await keeper.keep(path);
     } on VideoKeepException catch (e) {
       if (!ref.mounted) return;
       state = ImportFailed(e.message);
+      return;
     } catch (e, stack) {
       if (!ref.mounted) return;
       state = ImportFailed('收影片時發生非預期錯誤\n檔案：$path\n$e\n$stack');
-    }
-  }
-
-  /// 開 app 時讀回上次的影片和剪點。已經有影片就不做。
-  Future<void> restore() async {
-    if (state is! ImportIdle) return;
-    state = const ImportLoading();
-    const overwrite = '重新選影片的話，會覆蓋掉這筆舊資料。';
-    void fail(String what) {
-      state = ImportFailed('讀不回上次的剪點。$overwrite\n$what');
-    }
-
-    final List<Clip>? clips;
-    try {
-      clips = await ref.read(timelineStoreProvider).load();
-    } on TimelineFormatException catch (e) {
-      if (!ref.mounted) return;
-      fail('存的內容讀不懂：$e');
       return;
+    }
+    if (!ref.mounted) return;
+
+    // 加到時間軸最後面；加不進去就把剛收的檔放掉，不留沒人管的影片
+    final Clip clip;
+    final int index;
+    try {
+      clip = fullClip(kept, videoLength: info.lengthInFrames);
+      final clips = await ref
+          .read(timelineControllerProvider.notifier)
+          .append(clip);
+      index = clips.length - 1;
     } catch (e, stack) {
+      String? problem;
+      try {
+        problem = await keeper.release(kept);
+      } catch (e2, stack2) {
+        problem = '放掉剛收的影片失敗：$kept\n$e2\n$stack2';
+      }
       if (!ref.mounted) return;
-      fail('資料庫讀取失敗：$e\n$stack');
-      return;
-    }
-    if (!ref.mounted) return;
-
-    await _listLeftovers(clips);
-    if (!ref.mounted) return;
-
-    if (clips == null || clips.isEmpty) {
-      state = const ImportIdle();
-      return;
-    }
-    if (clips.length > 1) {
-      fail('目前只支援 1 段，資料庫有 ${clips.length} 段');
-      return;
-    }
-    final clip = clips.single;
-    if (clip.file.trim().isEmpty) {
-      fail('影片檔案路徑是空的');
-      return;
-    }
-
-    try {
-      final info = await readVideoInfo(
-        ref.read(mediaRunnerProvider),
-        clip.file,
+      state = ImportFailed(
+        '匯入的影片加不進時間軸，已丟掉：\n$e\n$stack'
+        '${problem == null ? '' : '\n$problem'}',
       );
-      if (!ref.mounted) return;
-      validateClip(clip, videoLength: info.lengthInFrames);
-      state = ImportLoaded(path: clip.file, info: info, restored: clip);
-    } on MediaProbeException catch (e) {
-      if (!ref.mounted) return;
-      fail('打不開上次的影片（可能已經被清掉或刪除）：\n$e');
-    } on ClipException catch (e) {
-      if (!ref.mounted) return;
-      fail('存的剪點不合理：$e\n檔案：${clip.file}');
-    } catch (e, stack) {
-      if (!ref.mounted) return;
-      fail('讀影片時發生非預期錯誤\n檔案：${clip.file}\n$e\n$stack');
+      return;
     }
-  }
-
-  /// 只列出來，不刪。列不出來不影響讀回剪點。
-  Future<void> _listLeftovers(List<Clip>? clips) async {
-    final notes = ref.read(startupNotesProvider.notifier);
-    try {
-      // 資料庫可能有好幾段（手改的）：每一段用到的都不算殘留
-      final used = {for (final clip in clips ?? const <Clip>[]) clip.file};
-      final found = await ref
-          .read(videoKeeperProvider)
-          .leftovers(used.firstOrNull);
-      if (!ref.mounted) return;
-      final unused = found.where((f) => !used.contains(f)).toList();
-      if (unused.isEmpty) return;
-      notes.add('app 裡有沒用到的影片（沒有刪除）：\n${unused.join('\n')}');
-    } catch (e, stack) {
-      if (!ref.mounted) return;
-      notes.add('檢查沒用到的影片失敗：$e\n$stack');
-    }
+    if (!ref.mounted || token != _openToken) return;
+    state = ImportLoaded(path: kept, info: info, clip: clip, index: index);
   }
 }

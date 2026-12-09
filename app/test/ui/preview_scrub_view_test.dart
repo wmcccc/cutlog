@@ -48,7 +48,7 @@ class Page {
         child: const MaterialApp(home: ImportPage()),
       ),
     );
-    await tester.tap(find.text('從相簿選影片'));
+    await tester.tap(find.text('從相簿匯入'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(slider);
     await tester.pumpAndSettle();

@@ -4,6 +4,7 @@ import 'package:app/data/app_database.dart';
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/timeline_json.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,6 +33,21 @@ void main() {
 
     tearDown(() async {
       await db.close();
+    });
+
+    test('appendAll：一次加好幾段，照順序接在原有的後面（案例 78）', () async {
+      await store.save([clipA]);
+      final result = await store.appendAll([clipB, clipA]);
+      expectSame(result, [clipA, clipB, clipA]);
+      expectSame(await store.load(), [clipA, clipB, clipA]);
+    });
+
+    test('appendAll：舊資料讀不懂時丟錯、什麼都不加、不蓋掉（案例 97）', () async {
+      await db
+          .into(db.timelines)
+          .insert(TimelinesCompanion.insert(id: const Value(1), json: '壞掉'));
+      await expectLater(store.appendAll([clipA, clipB]), throwsA(anything));
+      expect((await db.select(db.timelines).getSingle()).json, '壞掉');
     });
 
     test('存一份時間軸再讀出來，內容一樣', () async {

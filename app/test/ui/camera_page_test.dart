@@ -1,6 +1,8 @@
 import 'package:app/media/camera_device.dart';
 import 'package:app/media/camera_session.dart';
+import 'package:app/logic/timeline_json.dart';
 import 'package:app/ui/camera_page.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/recording_controller.dart';
 import 'package:flutter/material.dart';
@@ -46,6 +48,26 @@ final recordButton = find.byKey(const ValueKey('record-button'));
 final switchButton = find.byKey(const ValueKey('switch-camera'));
 
 void main() {
+  testWidgets('81/87. 時間軸整理中或存檔壞掉：拍攝頁說明為什麼現在不能錄', (tester) async {
+    final r = PageRig();
+    await tester.pumpWidget(r.app);
+    await settle(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CameraPage)),
+    );
+    expect(find.textContaining('不能錄影'), findsNothing);
+
+    r.store.loadError = const TimelineFormatException('壞');
+    await container.read(timelineControllerProvider.notifier).load();
+    await settle(tester);
+    expect(find.textContaining('不能錄影'), findsOneWidget);
+
+    r.store.loadError = null;
+    await container.read(timelineControllerProvider.notifier).load();
+    await settle(tester);
+    expect(find.textContaining('不能錄影'), findsNothing);
+  });
+
   testWidgets('1. 進來就開後鏡頭，看到相機畫面和錄影鈕；沒在錄時不顯示秒數', (tester) async {
     final r = PageRig();
     await tester.pumpWidget(r.app);

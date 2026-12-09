@@ -73,7 +73,7 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 final recordButton = find.byKey(const ValueKey('record-button'));
-final importButton = find.text('從相簿選影片');
+final importButton = find.text('從相簿匯入');
 
 /// 拍攝頁滑開後還留在畫面樹裡（為了保住相機），所以用位置判斷在不在螢幕上。
 bool onScreen(WidgetTester tester, Finder finder) {
