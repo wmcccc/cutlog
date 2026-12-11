@@ -8,7 +8,7 @@ import 'export_controller.dart';
 import 'import_page.dart';
 import 'preview_controller.dart';
 
-/// 拍攝頁固定直向，像手機內建相機（product-decisions 第 36 題）。
+/// 拍攝頁固定直向，像手機內建相機（`docs/decisions.md` 產品第 36 題）。
 const cameraPageOrientations = [DeviceOrientation.portraitUp];
 
 /// 剪輯頁跟著手機轉。空的 = 交回系統，照手機的「自動旋轉」設定。

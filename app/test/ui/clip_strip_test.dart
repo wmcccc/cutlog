@@ -1,4 +1,4 @@
-/// 剪輯頁版面與片段列（specs/02-recording.md 6c 的畫面案例 22～32、80～82、86、93、95、96）。
+/// 剪輯頁版面與片段列（docs/archive/02-recording.md 6c 的畫面案例 22～32、80～82、86、93、95、96）。
 library;
 
 import 'package:app/logic/clip.dart';

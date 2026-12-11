@@ -1,5 +1,5 @@
 /// 找回「已經搬進 app、還沒存進時間軸就被強制關掉」的錄影
-/// （使用者決定，`docs/product-decisions.md` 第 35 題）。
+/// （使用者決定，`docs/decisions.md` 產品第 35 題）。
 library;
 
 import 'clip.dart';

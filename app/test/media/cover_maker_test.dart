@@ -1,4 +1,4 @@
-/// 片段封面（specs/02-recording.md 6e 的案例 63～66、70、89）。
+/// 片段封面（docs/archive/02-recording.md 6e 的案例 63～66、70、89）。
 library;
 
 import 'dart:io';

@@ -23,7 +23,7 @@ import 'import_controller.dart';
 import 'phone_orientation.dart';
 import 'timeline_controller.dart';
 
-/// 錄影設定：CameraX、1080p、30fps、預設位元率（R1 定案，`specs/02-recording.md`）。
+/// 錄影設定：CameraX、1080p、30fps、預設位元率（R1 定案，`docs/decisions.md`）。
 const recordingSettings = RecordingSettings(
   resolution: ResolutionPreset.veryHigh,
   fps: 30,

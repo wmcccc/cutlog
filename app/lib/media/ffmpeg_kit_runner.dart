@@ -26,6 +26,8 @@ class FfmpegKitRunner implements MediaRunner {
   /// 非同步執行時，紀錄可能比「結束」晚送到；讀紀錄時最多等這麼久（毫秒）。
   static const _logWaitMs = 5000;
 
+  // 任何指令都不要帶 `-y`：FFmpeg 在 app 裡執行，`-y`／`-n` 留在全域變數不歸零，
+  // 之後匯出的 `-n` 會失敗（both -y and -n supplied）。要覆蓋就自己先刪檔。
   @override
   FfmpegJob startFfmpeg(List<String> arguments) {
     final args = List<String>.of(arguments);

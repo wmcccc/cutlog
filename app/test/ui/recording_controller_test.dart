@@ -980,7 +980,7 @@ void main() {
       // 測試結束時如果還有計時器沒取消，flutter_test 會報錯
     });
   });
-  group('K. 錄好的片段進時間軸控制器（specs/02-recording.md 6b）', () {
+  group('K. 錄好的片段進時間軸控制器（docs/archive/02-recording.md 6b）', () {
     List<Clip> shown(Rig r) =>
         r.container.read(timelineControllerProvider).clips;
 

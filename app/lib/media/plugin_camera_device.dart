@@ -12,7 +12,7 @@ import 'package:flutter/widgets.dart';
 
 import 'camera_device.dart';
 
-/// 錄影設定。固定成多少由 R1 實驗決定（`specs/02-recording.md`）。
+/// 錄影設定。固定成多少由 R1 實驗決定（`docs/decisions.md`）。
 class RecordingSettings {
   const RecordingSettings({
     required this.resolution,

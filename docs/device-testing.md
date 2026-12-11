@@ -3,7 +3,7 @@
 裝機、測試前才讀這份。測試手機：POCO F7 Pro（24117RK2CG）、Android 16；效能一律用 release 模式。
 
 ## 連線
-- 手機接 Windows，從 WSL 呼叫 **Windows 版 adb**：`/mnt/c/Users/ninaw/platform-tools/adb.exe`，**一定要加 `-P 5038`**（不然會被轉到 WSL 的 adb，看不到手機，見 `ai-incidents.md`）。
+- 手機接 Windows，從 WSL 呼叫 **Windows 版 adb**：`/mnt/c/Users/ninaw/platform-tools/adb.exe`，**一定要加 `-P 5038`**（不然會被轉到 WSL 的 adb，它佔住 5037 埠，看不到手機）。
 - 不要 `usbipd attach`（傳大檔會卡住）；接過的話先 `usbipd detach --busid 5-1`。
 
 ## 指令範本
@@ -30,9 +30,21 @@ cd /mnt/c/Users/ninaw/platform-tools
 - 讀日誌反覆用 `logcat -d -s flutter` 查：不要 `logcat | tr` 邊收邊過濾（文字會被囤住、晚很久才出來），只看 app 的日誌（不然會比對到 adb 指令自己的日誌）；時機類測試用手機時間戳確認。
 - shell 用 `until` 迴圈等條件時，`done` 之後明確 `return 0`（不然回傳的是迴圈內最後一個指令的結果）。
 - 查存相簿的半成品：等幾分鐘再下結論，查的時候加 `?includePending=1`，隱藏的半成品才看得到。
+- 手機測試一律用 release：debug／release 簽章不同，換版本要解除安裝、MIUI 又擋 adb 安裝，很花時間。真的要拉 app 內部檔案再討論做法。
+- 要靠人轉手機的測試（方向等）：請使用者用手指錄、錄時比手指數字標記第幾段，AI 只做檢查，不要用 adb 讀感應器代勞。
+- 用 `exec-in` 把檔案寫進手機會沒送到也不報錯 → 先 `adb push` 到 `/data/local/tmp` 再 `run-as cp`，拉回來 `cmp` 一致才刪依賴它的東西。
+- 「畫面被系統收掉」的情況電腦假物件測不出來（原生 `onDestroy` 回給 Dart 沒人收）→ 手機開「不保留活動」、離開 app 再回來實測。
+- adb 模擬觸控在「錄影中切背景」曾得到假結果（沒提示、秒數不對）→ 這類用真手指確認。
+
+## 手機現況（2026-12-11，換了就改這裡）
+- 裝的是 release 版。
+- app 時間軸只留最新 3 段錄影（其他影片檔已應使用者要求刪掉、沒備份）；要測匯入片段（例如重開機後）得先匯入一支。
+- 可清的：「下載」資料夾的 `cutlog.apk`、`cutlog-debug.apk`；`Movies/cutlog-r1/`（R1 實驗影片，第 2 步收尾時清）。
+- 檔案管理的「安裝未知應用程式」可能開著。
+- 跑匯出的自動測試前要再 `pm grant` 讀相簿權限。
 
 ## 測試影片
-- app 要讀的測試影片放相簿資料夾（位置見下表），**不能放 `Android/data/<app>/`**（Permission denied，見 `ai-incidents.md`）；`AndroidManifest.xml` 要有 `READ_MEDIA_VIDEO`。
+- app 要讀的測試影片放相簿資料夾（位置見下表），**不能放 `Android/data/<app>/`**（Permission denied）；`AndroidManifest.xml` 要有 `READ_MEDIA_VIDEO`。
 
 | 名稱 | 位置 | 規格 |
 |---|---|---|

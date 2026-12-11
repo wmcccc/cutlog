@@ -1,11 +1,7 @@
 # cutlog
 
 ## 專案是什麼
-拍攝 + 影片剪輯合一的手機 app（類似 Setlog）。用 Flutter 開發，主要在 Android 測試。
-兩個核心功能：
-- 功能一：沒選音樂的錄影，使用者手動按停止。
-- 功能二：選了音樂的錄影，每段在「節拍算出的秒數」到時自動停止，使用者不能提早停。
-兩種錄影之後都進同一個剪輯畫面（拍攝頁左下角的縮圖按鈕進剪輯頁，← 或返回鍵回拍攝頁）。
+拍攝＋影片剪輯合一的 Android 手機 app（Flutter）：一般按住錄影，以及照音樂節拍自動停止的錄影。產品規格見 `specs/product.md`。
 
 ## 使用者（請照這樣跟我溝通）
 - 我是程式初學者，還看不懂 Flutter 程式碼。
@@ -15,31 +11,59 @@
 - 要改動任何檔案前，先用白話告訴我「準備改哪些檔案、為什麼」，等我同意才改。
 - 引用技術資料請附來源連結；沒把握的就說沒把握，不要編。
 
-## 技術
-@docs/tech-decisions.md
+## 目前採用的技術（不要擅自更換；理由見 `docs/decisions.md`）
+- 框架：Flutter
+- 相機：`camera`（官方套件）
+- 本機資料庫：`drift`
+- 狀態管理：`riverpod`
+- 影片處理（剪輯、匯出）：只用 FFmpeg（套件 `ffmpeg_kit_flutter_new_min_gpl`），不再搭配第二套影片引擎
+- 預覽播放：官方 `video_player`（Android 底層是 ExoPlayer）。FFmpeg 不負責在畫面上播放。預覽和匯出由不同工具產生，可能有細微差異，比對時要留意
+- 節拍分析：伺服器端 madmom，伺服器用 FastAPI
+- 架構四層：UI／邏輯／資料／媒體引擎，不改
+- 時間軸資料：一份 JSON 陣列 `{file, start, end}`（`start`、`end` 是整數格數，1 格 = 1/60 秒），預覽和匯出都讀同一份；非破壞式，只存剪點，匯出時才真正處理影片
 
 ## 底線
 - 匯出畫質不能變差，寧願處理 FFmpeg 的麻煩。
 - 即時預覽是最基本功能，要先做完整。
 
-## 開發順序與流程
-順序見 `specs/roadmap.md`，照順序不跳步；目前做到哪以 `PLAN.md` 為準。流程見下面匯入的檔案：
+## 開發流程
+- 開新對話：先讀 `PLAN.md`，再讀它指定的 spec。只做該 spec 的範圍，「這一步不做」的項目不要動。
+- 步驟順序見 `specs/roadmap.md`，照順序不跳步。
+- 驗收條件做不到：停止寫程式、不自己換技術，回聊天討論。
+- 需求改了照這個順序改：`specs/product.md` → `specs/roadmap.md` 和該步的 spec → 程式。
+- 一類資訊只寫在一個檔案，其他地方只放指向它的連結。
 
-@docs/workflow.md
+## TDD 與各層怎麼測
+- 紅：先寫測試，真的跑過、看到失敗。綠：寫剛好讓測試通過的程式。整理：測試保持通過，把程式改乾淨。
+- 邏輯層：單元測試（電腦）。
+- 資料層：用記憶體資料庫測 drift（電腦）。
+- 媒體引擎層：用「介面＋假物件」在電腦測；真的相機、FFmpeg 只能在手機測（`app/device_test/`），輸出用 `ffprobe` 驗證。
+- UI 層：widget 測試，用假物件（電腦）。
 
-## 資料夾
-- `spike/`：以後如果又開來做實驗，是可丟掉的實驗程式，裡面的程式碼不要直接搬進正式程式
+## git
+- 每個步驟（或實驗／小項），先從 `master` 開分支 `類型/NN-簡短英文`（例：`feat/04-editing`）。工作區不乾淨就先停下來問。
+- AI 不 `git add`、不 commit、不 merge、不 push；只給 conventional commit 訊息（例：`feat: 加入錄影頁面`），並列出改了哪些檔案。
+- 刪檔用 `rm`，不用 `git rm`（會把刪除放進暫存區）；不小心放進去就 `git reset -q -- <檔案>` 退回。
+
+## 每個 .md 放什麼
+- `CLAUDE.md`：AI 怎麼合作、寫程式規則、採用的技術
+- `PLAN.md`：現在做到哪、下一步、卡住或等使用者的事
+- `specs/product.md`：產品做什麼、為什麼
+- `specs/roadmap.md`：步驟順序、依賴、風險、待處理
+- `specs/NN-*.md`：進行中那一步的驗收條件與做法
+- `docs/decisions.md`：技術、產品決定與理由
+- `docs/device-testing.md`：手機裝機指令、手機現況、手機測試的坑
+- `docs/workflow.md`：給使用者看的流程說明、spec 範本
+- `docs/archive/`：做完的 spec 和舊紀錄
+- `ai-incidents.md`：踩坑暫存區
 
 ## 工作規則
-- 一律用繁體中文回應
 - 開始大改動前先進 Plan Mode，列出計劃給我看。
 - 寫測試前、做任何決策前，都要仔細想到確定沒有漏掉的案例（尤其是邊界、失敗、時序、被中斷的情況）才動手；想完再檢查一輪有沒有漏。
 - 每次改完依序跑：`dart format .` → `flutter analyze` → 相關測試。有失敗就說清楚，不要說「應該沒問題」。
 - AI 改檔一律用 Edit／Write 工具，不用 shell（`sed`、`echo >`）改：IDE 開著的檔案會存檔衝突、舊版蓋掉新版。
 - 測試的假資料照手機實測的數字：影片長度、幀率不要假設是整數（手機實測幀率如 60.024）。
 - 不要手動編輯 `*.g.dart`、`*.freezed.dart`；需要時改原始檔再跑 build_runner。
-- widget 測試：拖動要分兩次 `moveBy`（第一下只讓 Flutter 認出在拖）；捲動或換頁後先 `pumpAndSettle` 再點；`PageView` 滑開的頁面還活著，不能用 `findsNothing` 判斷在不在螢幕上，改用位置判斷。
-- 用 `BuildContext` 跨 async 之前先檢查 `mounted`。
 - 套件版本以 `pubspec.lock` 為準；用到套件 API 時查該版本文件，不要憑記憶寫（可用 context7）。
 - FFmpeg 輸出影片一律加 `-pix_fmt yuv420p`（只限影片；jpg 縮圖不加，加了 FFmpeg 會拒絕輸出）；完成後用 `ffprobe` 驗證長度、解析度、旋轉資訊，並把結果貼給我看。
 - 新增任何套件前，先告訴我「要加什麼、為什麼、有沒有跟已決定的技術重疊」，等我同意才加。
@@ -53,4 +77,6 @@
 - 踩到的坑記到 `ai-incidents.md`，只寫「問題 → 解法」一兩行；每次開發都會用到的才升級成這裡的規則。
 - 手機裝機、測試前，先讀 `docs/device-testing.md`。
 - 不要用 `pkill -f` 比對自己指令裡的字串（會殺掉自己的 shell）；用 `pgrep` 查 PID 再 `kill`。
-- context 超過約 100k token 前，提醒我 `/clear`，並先把進度寫進 `PLAN.md`。
+
+## 進度
+@PLAN.md
