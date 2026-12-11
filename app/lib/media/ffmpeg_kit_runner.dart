@@ -1,12 +1,25 @@
 import 'dart:async';
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_session.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/session.dart';
 
+import 'content_videos.dart';
 import 'media_runner.dart';
+
+/// 把相簿位置換成 FFmpeg 看得懂的 `saf:` 代號（代號只用一次）。
+Future<String> safParameterForRead(String uri) async {
+  // 套件失敗時只回一句話、沒有原因，所以先自己打開一次拿完整錯誤
+  await const ContentVideos().stat(uri);
+  final parameter = await FFmpegKitConfig.getSafParameterForRead(uri);
+  if (parameter == null || parameter.isEmpty) {
+    throw StateError('套件沒有給相簿位置的代號：「$parameter」');
+  }
+  return parameter;
+}
 
 /// 真的呼叫 FFmpeg／ffprobe（ffmpeg_kit_flutter_new_min_gpl 3.0.0）。只能在手機上跑。
 class FfmpegKitRunner implements MediaRunner {

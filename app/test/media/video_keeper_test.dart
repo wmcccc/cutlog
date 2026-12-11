@@ -27,7 +27,7 @@ void main() {
     test('搬進 videos/，暫存區不留東西，內容一樣，副檔名保留', () async {
       final source = picked('5092.mp4', 'abc');
 
-      final kept = await keeper().keep(source.path);
+      final kept = await keeper().keepRecording(source.path);
 
       expect(kept, startsWith('$base/videos/'));
       expect(kept, endsWith('.mp4'));
@@ -37,8 +37,8 @@ void main() {
 
     test('同名的兩支各有各的新檔名，不覆蓋', () async {
       final k = keeper();
-      final first = await k.keep(picked('a.mp4', '1').path);
-      final second = await k.keep(picked('a.mp4', '2').path);
+      final first = await k.keepRecording(picked('a.mp4', '1').path);
+      final second = await k.keepRecording(picked('a.mp4', '2').path);
 
       expect(first, isNot(second));
       expect(File(first).readAsStringSync(), '1');
@@ -47,12 +47,12 @@ void main() {
 
     test('時間相同、檔名已存在也不覆蓋', () async {
       final k = MoveVideoKeeper(() async => base, now: () => DateTime(2026));
-      final first = await k.keep(picked('a.mp4', '1').path);
+      final first = await k.keepRecording(picked('a.mp4', '1').path);
       final other = MoveVideoKeeper(
         () async => base,
         now: () => DateTime(2026),
       );
-      final second = await other.keep(picked('b.mp4', '2').path);
+      final second = await other.keepRecording(picked('b.mp4', '2').path);
 
       expect(second, isNot(first));
       expect(File(first).readAsStringSync(), '1');
@@ -63,14 +63,14 @@ void main() {
       final a = picked('我的 資料/影 片.MOV');
       final b = picked('noext');
 
-      expect(await keeper().keep(a.path), endsWith('.MOV'));
-      final kept = await keeper().keep(b.path);
+      expect(await keeper().keepRecording(a.path), endsWith('.MOV'));
+      final kept = await keeper().keepRecording(b.path);
       expect(kept.split('/').last, isNot(contains('.')));
     });
 
     test('來源不存在 → 完整錯誤含路徑', () async {
       await expectLater(
-        keeper().keep('$cache/none.mp4'),
+        keeper().keepRecording('$cache/none.mp4'),
         throwsA(
           isA<VideoKeepException>().having(
             (e) => e.message,
@@ -86,7 +86,7 @@ void main() {
       final source = picked('a.mp4');
 
       await expectLater(
-        keeper().keep(source.path),
+        keeper().keepRecording(source.path),
         throwsA(isA<VideoKeepException>()),
       );
       expect(source.existsSync(), isTrue);
@@ -95,7 +95,7 @@ void main() {
     test('找不到正式資料夾 → 錯誤', () async {
       final k = MoveVideoKeeper(() async => throw StateError('沒有資料夾'));
       await expectLater(
-        k.keep(picked('a.mp4').path),
+        k.keepRecording(picked('a.mp4').path),
         throwsA(
           isA<VideoKeepException>().having(
             (e) => e.message,
@@ -108,7 +108,7 @@ void main() {
 
     test('release 刪掉自己搬進來的；本來就不見不算錯', () async {
       final k = keeper();
-      final kept = await k.keep(picked('a.mp4').path);
+      final kept = await k.keepRecording(picked('a.mp4').path);
 
       expect(await k.release(kept), isNull);
       expect(File(kept).existsSync(), isFalse);
@@ -138,8 +138,8 @@ void main() {
 
     test('殘留：列出沒被用到的，不刪', () async {
       final k = keeper();
-      final used = await k.keep(picked('a.mp4').path);
-      final unused = await k.keep(picked('b.mp4').path);
+      final used = await k.keepRecording(picked('a.mp4').path);
+      final unused = await k.keepRecording(picked('b.mp4').path);
 
       expect(await k.leftovers(used), [unused]);
       expect(await k.leftovers(null), unorderedEquals([used, unused]));
@@ -152,11 +152,6 @@ void main() {
   });
 
   group('錄好的影片（檔名 rec_ 開頭）', () {
-    test('keep 匯入的檔名是 video_ 開頭', () async {
-      final kept = await keeper().keep(picked('a.mp4').path);
-      expect(kept.split('/').last, startsWith('video_'));
-    });
-
     test('keepRecording：搬進 videos/、檔名 rec_<微秒>.mp4，暫存區不留，內容一樣', () async {
       final k = MoveVideoKeeper(
         () async => base,
@@ -200,7 +195,9 @@ void main() {
       final k = keeper();
       final usedRec = await k.keepRecording(picked('REC1.mp4').path);
       final lostRec = await k.keepRecording(picked('REC2.mp4').path);
-      final lostImport = await k.keep(picked('a.mp4').path);
+      Directory('$base/videos').createSync(recursive: true);
+      final lostImport = '$base/videos/video_1.mp4';
+      File(lostImport).writeAsStringSync('video');
 
       expect(await k.orphanRecordings({usedRec}), [lostRec]);
       expect(File(lostRec).existsSync(), isTrue);

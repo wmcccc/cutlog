@@ -2,6 +2,8 @@ import 'dart:io';
 
 import '../logic/clip.dart';
 import '../logic/frame_time.dart';
+import '../logic/stable_hash.dart';
+import '../logic/video_source.dart';
 import 'media_runner.dart';
 
 /// 封面高度（像素）；寬度照比例，FFmpeg 會自動把直拍轉正。
@@ -28,7 +30,8 @@ class CoverResult {
 /// 片段列上每一格的封面：剪點開頭那一格畫面的 jpg。
 ///
 /// 放在 `<base>/covers/`（跟拖動縮圖的資料夾分開，第 1 步換影片會清掉拖動縮圖整個資料夾）。
-/// 檔名 `<影片檔名>@<開頭格數>.jpg`：同一支影片、同一個開頭只做一次；
+/// 檔名 `<影片檔名>@<開頭格數>.jpg`（相簿位置用 `uri_<雜湊>` 當影片檔名）：
+/// 同一支影片、同一個開頭只做一次；
 /// 先寫成 `.part.jpg`，做完才改名，被強制關掉也不會留下做一半的封面。
 class CoverMaker {
   CoverMaker(this.runner, this.baseDirectory);
@@ -41,6 +44,8 @@ class CoverMaker {
   Future<String> _folder() async => '${await baseDirectory()}/covers';
 
   static String _base(String file) {
+    // 相簿位置的最後一段可能重複（兩個來源都叫 1234），也可能有不能當檔名的字
+    if (isContentUri(file)) return 'uri_${stableHash(file)}';
     final name = file.substring(file.lastIndexOf('/') + 1);
     final dot = name.lastIndexOf('.');
     return dot <= 0 ? name : name.substring(0, dot);

@@ -1,0 +1,58 @@
+import 'dart:async';
+
+import 'package:app/media/content_videos.dart';
+
+/// 假的相簿位置操作：記下保留中的權限。
+class FakeContentVideos implements ContentVideos {
+  /// 目前保留著權限的位置。
+  final held = <String>{};
+  final taken = <String>[];
+  final released = <String>[];
+  final stats = <String, ContentStat>{};
+  Object? takeError;
+  Object? releaseError;
+  Object? persistedError;
+  String? picked;
+
+  /// 不是 null 時，下一次放權限要等它放行（測「卡住」）。
+  Completer<void>? releaseGate;
+
+  /// 現在在聽「選片結果沒人收」的人。
+  void Function()? pickLost;
+
+  @override
+  void onPickLost(void Function()? listener) => pickLost = listener;
+
+  @override
+  Future<String?> pick() async => picked;
+
+  @override
+  Future<void> take(String uri) async {
+    if (takeError case final e?) throw e;
+    taken.add(uri);
+    held.add(uri);
+  }
+
+  @override
+  Future<void> release(String uri) async {
+    final gate = releaseGate;
+    releaseGate = null;
+    if (gate != null) await gate.future;
+    if (releaseError case final e?) throw e;
+    released.add(uri);
+    held.remove(uri);
+  }
+
+  @override
+  Future<List<String>> persisted() async {
+    if (persistedError case final e?) throw e;
+    return held.toList();
+  }
+
+  @override
+  Future<ContentStat> stat(String uri) async {
+    final stat = stats[uri];
+    if (stat == null) throw StateError('打不開 $uri');
+    return stat;
+  }
+}

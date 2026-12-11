@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../logic/clip.dart';
 import '../logic/export_command.dart';
+import '../logic/video_source.dart';
 import '../logic/frame_time.dart';
 import 'media_runner.dart';
 import 'video_info.dart';
@@ -307,6 +308,8 @@ class Exporter {
   }
 
   void _checkSource(String path) {
+    // 相簿位置不是檔案路徑，打不開時接下來的 ffprobe 會報完整錯誤
+    if (isContentUri(path)) return;
     switch (FileSystemEntity.typeSync(path)) {
       case FileSystemEntityType.notFound:
         throw ExportException('原片不存在：$path');

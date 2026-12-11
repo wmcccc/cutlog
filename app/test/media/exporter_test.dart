@@ -17,11 +17,12 @@ class Harness {
     String? sourceJson,
     String Function(bool software)? outputJson,
     this.onOutputProbe,
+    String? source,
   }) : _customFfmpeg = ffmpeg {
     root = Directory.systemTemp.createTempSync('cutlog_test_');
     Directory('${root.path}/src').createSync();
-    src = '${root.path}/src/a.mp4';
-    File(src).writeAsStringSync('source video');
+    src = source ?? '${root.path}/src/a.mp4';
+    if (source == null) File(src).writeAsStringSync('source video');
     base = '${root.path}/out';
     Directory(base).createSync();
     this.sourceJson = sourceJson ?? probeJson();
@@ -235,26 +236,16 @@ void main() {
       expect(Directory(h.cutlogDir).existsSync(), isFalse);
     });
 
-    test('相簿位置（content URI，沒採用）：當成不存在的原片，不叫 ffprobe、FFmpeg', () async {
+    test('相簿位置：不用「檔案存不存在」檢查，ffprobe、FFmpeg 都拿到相簿位置', () async {
       const uri = 'content://media/picker/1';
-      final h = Harness();
+      final h = Harness(source: uri);
 
-      await expectLater(
-        h.exporter.export(
-          const Clip(file: uri, start: 60, end: 300),
-          baseDirectory: h.base,
-          fileName: 'out.mp4',
-        ),
-        throwsA(
-          isA<ExportException>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('原片不存在'), contains(uri)),
-          ),
-        ),
-      );
-      expect(h.runner.ffmpegCalls, isEmpty);
-      expect(h.runner.probeCalls, isEmpty);
+      await h.export();
+
+      expect(h.events.first, 'probe:source');
+      expect(h.runner.probeCalls.first.last, uri);
+      final args = h.runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-i') + 1], uri);
     });
 
     test('11. 上層資料夾不是絕對路徑：ArgumentError', () async {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../logic/thumb_index.dart';
+import '../logic/video_source.dart';
 import 'media_runner.dart';
 
 /// 縮圖高度（像素）；寬度照比例，FFmpeg 會自動把直拍轉正。
@@ -88,7 +89,7 @@ class Thumbnailer {
     required Duration videoLength,
     required String directory,
   }) {
-    if (!videoPath.startsWith('/')) {
+    if (!videoPath.startsWith('/') && !isContentUri(videoPath)) {
       throw ArgumentError.value(videoPath, 'videoPath', '影片路徑必須是 / 開頭的完整路徑');
     }
     if (!directory.startsWith('/')) {

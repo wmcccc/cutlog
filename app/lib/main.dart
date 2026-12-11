@@ -6,6 +6,7 @@ import 'ui/editor_route.dart';
 import 'ui/export_controller.dart';
 import 'ui/import_controller.dart';
 import 'ui/home_shell.dart';
+import 'ui/pick_lost_watcher.dart';
 import 'ui/timeline_controller.dart';
 
 Future<void> main() async {
@@ -64,5 +65,6 @@ class _StartupState extends ConsumerState<_Startup> {
   }
 
   @override
-  Widget build(BuildContext context) => HomeShell(cameraReady: _cameraCleaned);
+  Widget build(BuildContext context) =>
+      PickLostWatcher(child: HomeShell(cameraReady: _cameraCleaned));
 }

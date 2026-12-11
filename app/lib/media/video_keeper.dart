@@ -1,4 +1,5 @@
-/// 選進來的影片放哪裡（實驗 R3 定案用方法 1）。
+/// app 裡的影片（`videos/`）：收錄好的檔案、找回、刪除。
+/// 匯入的影片不複製進來（直接用相簿原檔）。
 library;
 
 import 'dart:io';
@@ -16,10 +17,6 @@ class VideoKeepException implements Exception {
 }
 
 abstract class VideoKeeper {
-  /// 把剛選到的影片收好，回傳之後要用、要存的位置。
-  /// 失敗丟 [VideoKeepException]。
-  Future<String> keep(String picked);
-
   /// 把剛錄好的影片收好（檔名 `rec_` 開頭，開 app 時才認得出來、能找回）。
   /// 失敗丟 [VideoKeepException]。
   Future<String> keepRecording(String recorded);
@@ -35,10 +32,10 @@ abstract class VideoKeeper {
   Future<List<String>> orphanRecordings(Set<String> inUse);
 }
 
-/// 匯入的影片在 `videos/` 裡的檔名開頭。
+/// 以前匯入時複製進 `videos/` 的檔名開頭（舊資料還在用）。
 const importPrefix = 'video_';
 
-/// 把暫存複本搬（rename）進正式資料夾的 `videos/`。
+/// 把相機的暫存檔搬（rename）進正式資料夾的 `videos/`。
 class MoveVideoKeeper implements VideoKeeper {
   MoveVideoKeeper(this.baseDirectory, {this.now = DateTime.now});
 
@@ -46,9 +43,6 @@ class MoveVideoKeeper implements VideoKeeper {
   final DateTime Function() now;
 
   Future<String> _folder() async => '${await baseDirectory()}/videos';
-
-  @override
-  Future<String> keep(String picked) => _move(picked, importPrefix);
 
   @override
   Future<String> keepRecording(String recorded) =>

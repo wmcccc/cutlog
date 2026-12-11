@@ -6,6 +6,8 @@ import '../data/timeline_store.dart';
 import '../logic/clip.dart';
 import '../logic/trim.dart';
 import '../media/app_directory.dart';
+import '../media/content_uri_runner.dart';
+import '../media/content_videos.dart';
 import '../media/ffmpeg_kit_runner.dart';
 import '../media/media_runner.dart';
 import '../media/video_info.dart';
@@ -58,17 +60,26 @@ class ImportFailed extends ImportState {
   final int? index;
 }
 
-final videoPickerProvider = Provider<VideoPicker>(
-  (ref) => ImagePickerVideoPicker(),
+/// 相簿位置要做的事：選片、讀取權限、讀大小。
+final contentVideosProvider = Provider<ContentVideos>(
+  (ref) => const ContentVideos(),
 );
 
-final mediaRunnerProvider = Provider<MediaRunner>((ref) => FfmpegKitRunner());
+final videoPickerProvider = Provider<VideoPicker>(
+  (ref) => ContentUriVideoPicker(ref.watch(contentVideosProvider)),
+);
+
+/// 相簿位置要先換成 FFmpeg 看得懂的代號，檔案路徑原樣執行。
+final mediaRunnerProvider = Provider<MediaRunner>(
+  (ref) =>
+      ContentUriMediaRunner(FfmpegKitRunner(), resolve: safParameterForRead),
+);
 
 final appDirectoryProvider = Provider<AppDirectory>(
   (ref) => appSupportDirectory,
 );
 
-/// 選進來的影片搬進 app 正式資料夾（實驗 R3 定案方法 1）。
+/// app 裡的錄影（匯入的不複製進來）。
 final videoKeeperProvider = Provider<VideoKeeper>(
   (ref) => MoveVideoKeeper(ref.watch(appDirectoryProvider)),
 );
@@ -180,7 +191,7 @@ class ImportController extends Notifier<ImportState> {
     }
   }
 
-  /// 開相簿選影片，讀資訊、收進 app、加到時間軸最後面，再打開它。
+  /// 開相簿選影片，讀資訊、保留讀取權限、加到時間軸最後面，再打開它。
   ///
   /// 匯入中、匯出中、時間軸還沒整理好時再叫會被忽略。每次 `await` 之後先看 `ref.mounted`：
   /// 畫面已經關掉就什麼都不做。
@@ -243,46 +254,49 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
 
-    // 確定能用才收進 app
-    final keeper = ref.read(videoKeeperProvider);
-    final String kept;
+    // 確定能用才保留讀取權限，重開 app 後還讀得到
+    final content = ref.read(contentVideosProvider);
     try {
-      kept = await keeper.keep(path);
-    } on VideoKeepException catch (e) {
-      if (!ref.mounted) return;
-      state = ImportFailed(e.message);
-      return;
+      await content.take(path);
     } catch (e, stack) {
       if (!ref.mounted) return;
-      state = ImportFailed('收影片時發生非預期錯誤\n檔案：$path\n$e\n$stack');
+      state = ImportFailed('拿不到這支影片的長期讀取權限\n檔案：$path\n$e\n$stack');
       return;
     }
     if (!ref.mounted) return;
 
-    // 加到時間軸最後面；加不進去就把剛收的檔放掉，不留沒人管的影片
+    // 加到時間軸最後面；加不進去就把剛拿的權限放掉
     final Clip clip;
     final int index;
     try {
-      clip = fullClip(kept, videoLength: info.lengthInFrames);
+      clip = fullClip(path, videoLength: info.lengthInFrames);
       final clips = await ref
           .read(timelineControllerProvider.notifier)
           .append(clip);
       index = clips.length - 1;
     } catch (e, stack) {
-      String? problem;
-      try {
-        problem = await keeper.release(kept);
-      } catch (e2, stack2) {
-        problem = '放掉剛收的影片失敗：$kept\n$e2\n$stack2';
-      }
       if (!ref.mounted) return;
+      String? problem;
+      // 同一支影片的別段還在用，權限不能放
+      final used = ref
+          .read(timelineControllerProvider)
+          .clips
+          .any((c) => c.file == path);
+      if (!used) {
+        try {
+          await content.release(path);
+        } catch (e2, stack2) {
+          problem = '放掉剛拿的讀取權限也失敗：$path\n$e2\n$stack2';
+        }
+        if (!ref.mounted) return;
+      }
       state = ImportFailed(
-        '匯入的影片加不進時間軸，已丟掉：\n$e\n$stack'
+        '匯入的影片加不進時間軸：\n$e\n$stack'
         '${problem == null ? '' : '\n$problem'}',
       );
       return;
     }
     if (!ref.mounted || token != _openToken) return;
-    state = ImportLoaded(path: kept, info: info, clip: clip, index: index);
+    state = ImportLoaded(path: path, info: info, clip: clip, index: index);
   }
 }

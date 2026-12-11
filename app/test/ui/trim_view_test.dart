@@ -12,6 +12,7 @@ import 'fake_camera_app.dart';
 import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
+import '../media/fake_content_videos.dart';
 import 'fake_trim.dart';
 import 'fake_video_picker.dart';
 
@@ -19,6 +20,7 @@ const pathA = '/data/a.mp4';
 
 late FakeTimelineStore store;
 late FakeVideoKeeper keeper;
+late FakeContentVideos content;
 late FakePlayerFactory players;
 
 /// 開整個 app（含開 app 時的讀回）。影片 14.400 秒。
@@ -44,7 +46,7 @@ Future<void> openApp(
         previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
-        ...trimOverrides(store: store, keeper: keeper),
+        ...trimOverrides(store: store, keeper: keeper, content: content),
         fakeExport(),
         ...cameraOverrides(),
       ],
@@ -74,6 +76,7 @@ void main() {
   setUp(() {
     store = FakeTimelineStore();
     keeper = FakeVideoKeeper();
+    content = FakeContentVideos();
   });
 
   testWidgets('還沒選影片 → 沒有剪點按鈕', (tester) async {
@@ -114,7 +117,7 @@ void main() {
 
     expect(find.textContaining('加不進時間軸'), findsOneWidget);
     expect(find.textContaining('磁碟滿了'), findsOneWidget);
-    expect(keeper.released, [pathA]);
+    expect(content.released, [pathA]);
   });
 
   testWidgets('拖動中按鈕停用', (tester) async {

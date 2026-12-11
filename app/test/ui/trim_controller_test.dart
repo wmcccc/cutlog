@@ -5,7 +5,6 @@ import 'dart:async';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/media/media_runner.dart';
-import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
@@ -14,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../media/fake_content_videos.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_export.dart';
 import 'fake_trim.dart';
@@ -31,6 +31,7 @@ const clipB = Clip(file: pathB, start: 60, end: 600);
 late FakeTimelineStore store;
 late FakeVideoKeeper keeper;
 late FakeVideoPicker picker;
+late FakeContentVideos content;
 
 /// 每支影片各自回報的 ffprobe 結果（沒列的用預設 14.4 秒）；
 /// [gates] 有放東西的路徑，ffprobe 要等放行才回。
@@ -45,7 +46,11 @@ class PathRunner implements MediaRunner {
   @override
   Future<MediaResult> runFfprobe(List<String> arguments) async {
     final path = arguments.firstWhere(
-      (a) => probes.containsKey(a) || gates.containsKey(a) || a.startsWith('/'),
+      (a) =>
+          probes.containsKey(a) ||
+          gates.containsKey(a) ||
+          a.startsWith('/') ||
+          a.startsWith('content:'),
       orElse: () => '',
     );
     if (gates[path] case final gate?) await gate.future;
@@ -58,7 +63,7 @@ ProviderContainer make({List<Override> extra = const []}) {
     overrides: [
       videoPickerProvider.overrideWithValue(picker),
       mediaRunnerProvider.overrideWithValue(PathRunner()),
-      ...trimOverrides(store: store, keeper: keeper),
+      ...trimOverrides(store: store, keeper: keeper, content: content),
       ...extra,
     ],
   );
@@ -111,6 +116,7 @@ void main() {
   setUp(() {
     store = FakeTimelineStore();
     keeper = FakeVideoKeeper();
+    content = FakeContentVideos();
     picker = FakeVideoPicker(() async => pathA);
     probes.clear();
     gates.clear();
@@ -484,26 +490,28 @@ void main() {
     });
   });
 
-  group('匯入加到最後面（54～61）', () {
-    test('54. 收進 app → 加到最後 → 自動打開，原本的段都在', () async {
+  group('匯入加到最後面（54～61、102～107）', () {
+    const uri = 'content://media/picker/0/p/media/1000';
+
+    setUp(() => picker.respond = () async => uri);
+
+    test('54／106. 要權限 → 加到最後 → 自動打開；不複製任何檔案', () async {
       store.stored = [clipB];
-      keeper.rename = (_) => '/files/videos/video_1.mp4';
       final c = make();
       await load(c);
 
       await pick(c);
 
-      expect(describe(clips(c)), [
-        '$pathB 60-600',
-        '/files/videos/video_1.mp4 0-$length',
-      ]);
+      expect(describe(clips(c)), ['$pathB 60-600', '$uri 0-$length']);
       expect(describe(store.stored), describe(clips(c)));
       final state = opened(c) as ImportLoaded;
-      expect((state.index, state.path), (1, '/files/videos/video_1.mp4'));
+      expect((state.index, state.path), (1, uri));
       expect(ready(c).index, 1);
+      expect(content.held, {uri});
+      expect(keeper.kept, isEmpty);
     });
 
-    test('55. 按取消：時間軸與已打開的段不變', () async {
+    test('55／98. 按取消：時間軸與已打開的段不變', () async {
       store.stored = [clipA];
       final c = make();
       await load(c);
@@ -515,56 +523,92 @@ void main() {
 
       expect(opened(c), same(before));
       expect(describe(clips(c)), ['$pathA 0-$length']);
+      expect(content.taken, isEmpty);
     });
 
-    test('56. ffprobe 失敗／不到 1 格：不收檔、不加段、完整錯誤', () async {
+    test('56／102／125. 讀不到、不到 1 格、是照片：不要權限、不加段、完整錯誤', () async {
       final c = make();
       await load(c);
-      probes[pathA] = (args) => failedResult(args, output: '壞檔 QQ');
+      probes[uri] = (args) => failedResult(args, output: '壞檔 QQ');
       await pick(c);
-      expectFailed(c, ['壞檔 QQ']);
+      expectFailed(c, ['壞檔 QQ', uri]);
 
-      probes[pathA] = (args) => okResult(args, probeJson(duration: '0.010000'));
+      probes[uri] = (args) => okResult(args, probeJson(duration: '0.010000'));
       await pick(c);
       expectFailed(c, ['影片太短']);
 
-      expect(keeper.kept, isEmpty);
+      // 照片：有「影像串流」但沒有位元率
+      probes[uri] = (args) => okResult(
+        args,
+        '{"streams":[{"codec_type":"video","width":4000,"height":3000,'
+        '"avg_frame_rate":"25/1","duration":"0.040000"}]}',
+      );
+      await pick(c);
+      expectFailed(c, ['位元率']);
+
+      expect(content.taken, isEmpty);
       expect(clips(c), isEmpty);
     });
 
-    test('57. 收檔失敗：不加段', () async {
-      keeper.keepError = const VideoKeepException('搬不動 xyz');
+    test('57／103. 要權限失敗：完整錯誤、不加段', () async {
+      content.takeError = StateError('系統不給權限');
       final c = make();
       await load(c);
 
       await pick(c);
 
-      expectFailed(c, ['搬不動 xyz']);
+      expectFailed(c, ['系統不給權限', uri]);
       expect(clips(c), isEmpty);
+      expect(store.saved, isEmpty);
     });
 
-    test('58. 加段失敗：刪掉剛收的檔、顯示錯誤，刪不掉也一起顯示', () async {
-      keeper.rename = (_) => '/files/videos/video_1.mp4';
-      keeper.releaseProblem = '刪不掉：video_1';
+    test('58／104. 加段失敗：放掉權限、顯示錯誤', () async {
       store.saveError = StateError('資料庫滿了');
       final c = make();
       await load(c);
 
       await pick(c);
 
-      expectFailed(c, ['資料庫滿了', '刪不掉：video_1']);
-      expect(keeper.released, ['/files/videos/video_1.mp4']);
+      expectFailed(c, ['資料庫滿了', '加不進時間軸']);
+      expect(content.released, [uri]);
       expect(clips(c), isEmpty);
     });
 
-    test('59. 匯入中再按：忽略', () async {
+    test('104. 放權限也失敗：兩個錯誤都顯示', () async {
+      store.saveError = StateError('資料庫滿了');
+      content.releaseError = StateError('放不掉 ZZ');
+      final c = make();
+      await load(c);
+
+      await pick(c);
+
+      expectFailed(c, ['資料庫滿了', '放不掉 ZZ']);
+    });
+
+    test('105. 同一支匯入兩次：兩段同一個位置；第二次加段失敗時不放權限', () async {
+      final c = make();
+      await load(c);
+
+      await pick(c);
+      await pick(c);
+      expect(clips(c).map((e) => e.file), [uri, uri]);
+
+      store.saveError = StateError('資料庫滿了');
+      await pick(c);
+
+      expectFailed(c, ['資料庫滿了']);
+      expect(content.released, isEmpty);
+      expect(content.held, {uri});
+    });
+
+    test('59／99. 匯入中再按：忽略', () async {
       final c = make();
       await load(c);
       final gate = Completer<String?>();
       picker.respond = () => gate.future;
       final first = c.read(importControllerProvider.notifier).pick();
       final second = c.read(importControllerProvider.notifier).pick();
-      gate.complete(pathA);
+      gate.complete(uri);
       await Future.wait([first, second]);
 
       expect(clips(c), hasLength(1));
@@ -572,7 +616,6 @@ void main() {
     });
 
     test('60. 匯入中剛好錄好一段：兩段都在，自動打開匯入的', () async {
-      keeper.rename = (_) => '/files/videos/video_1.mp4';
       final c = make();
       await load(c);
       final gate = Completer<String?>();
@@ -586,28 +629,43 @@ void main() {
           .append(
             const Clip(file: '/files/videos/rec_9.mp4', start: 0, end: 30),
           );
-      gate.complete(pathA);
+      gate.complete(uri);
       await importing;
 
       expect(clips(c), hasLength(2));
       final state = opened(c) as ImportLoaded;
-      expect(state.path, '/files/videos/video_1.mp4');
+      expect(state.path, uri);
       expect(state.index, 1);
     });
 
-    test('61. 同一支匯入兩次：兩段、兩個檔', () async {
-      var n = 0;
-      keeper.rename = (_) => '/files/videos/video_${++n}.mp4';
+    test('115. 時間軸混合錄影、舊的匯入檔、相簿位置：都打得開', () async {
+      const files = [
+        '/files/videos/rec_1.mp4',
+        '/files/videos/video_1.mp4',
+        uri,
+      ];
+      store.stored = [for (final f in files) Clip(file: f, start: 0, end: 60)];
       final c = make();
       await load(c);
 
-      await pick(c);
-      await pick(c);
+      for (var i = 0; i < files.length; i++) {
+        await open(c, i);
+        expect((opened(c) as ImportLoaded).path, files[i]);
+      }
+    });
 
-      expect(clips(c).map((e) => e.file), [
-        '/files/videos/video_1.mp4',
-        '/files/videos/video_2.mp4',
-      ]);
+    test('120／128. 原片被刪或權限被收回：完整錯誤，不改資料庫', () async {
+      store.stored = [const Clip(file: uri, start: 0, end: 60)];
+      probes[uri] = (args) =>
+          failedResult(args, output: 'SecurityException 77');
+      final c = make();
+      await load(c);
+
+      await open(c, 0);
+
+      expectFailed(c, ['打不開第 1 段', uri, 'SecurityException 77']);
+      expect(store.saved, isEmpty);
+      expect(content.released, isEmpty);
     });
   });
 }

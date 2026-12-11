@@ -244,15 +244,18 @@ void main() {
         'http://x/a.mp4',
         'concat:x',
         './a.mp4',
-        // 相簿位置（R3 方法 3）沒採用，跟其他不是 / 開頭的一樣擋掉
-        'content://media/picker/0/a%20b/media/1000',
-        'content://',
+        'content:a',
       ]) {
         expectArgError(() => build(0, 60, file: path), ['輸入路徑', '絕對路徑']);
       }
     });
 
-    test('20-4. 輸出不能是相簿位置', () {
+    test('20-3. 輸入可以是相簿位置', () {
+      const uri = 'content://media/picker/0/a%20b/media/1000';
+      expect(valueOf(build(0, 60, file: uri), '-i'), uri);
+    });
+
+    test('20-4. 輸出不能是相簿位置（111）', () {
       expectArgError(() => build(0, 60, outputPath: 'content://a/o.mp4'), [
         '輸出路徑',
         '絕對路徑',

@@ -10,6 +10,7 @@ import 'package:app/ui/timeline_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../media/fake_content_videos.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_trim.dart';
 
@@ -20,6 +21,7 @@ const rec3 = '/videos/rec_3000000.mp4';
 
 late FakeTimelineStore store;
 late FakeVideoKeeper keeper;
+late FakeContentVideos content;
 final probed = <String>[];
 
 /// 路徑 → ffprobe 回的 JSON（沒列的當作打不開）。
@@ -42,6 +44,7 @@ ProviderContainer make({Duration timeout = const Duration(seconds: 60)}) {
       // 這裡要測真的開 app 流程，所以不用 trimOverrides（它換成「已經讀完」的假控制器）
       timelineStoreProvider.overrideWithValue(store),
       videoKeeperProvider.overrideWithValue(keeper),
+      contentVideosProvider.overrideWithValue(content),
       mediaRunnerProvider.overrideWithValue(runner),
       recoveryTimeoutProvider.overrideWithValue(timeout),
     ],
@@ -62,6 +65,7 @@ void main() {
   setUp(() {
     store = FakeTimelineStore();
     keeper = FakeVideoKeeper();
+    content = FakeContentVideos();
     probed.clear();
     fileJson.clear();
   });
@@ -283,6 +287,89 @@ void main() {
 
       expect(files(c), ['/videos/video_1.mp4']);
       expect(state(c).organizing, isFalse);
+    });
+  });
+
+  group('相簿讀取權限的收尾（116～119、127）', () {
+    const a = 'content://media/picker/a';
+    const b = 'content://media/picker/b';
+    const lost = 'content://media/picker/lost';
+    Clip of(String file) => Clip(file: file, start: 0, end: 60);
+
+    test('117. 開 app：放掉時間軸沒用到的，用到的留著（127 好幾段同一支）', () async {
+      store.stored = [of(a), of(a), of(b)];
+      content.held.addAll([a, b, lost]);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(content.released, [lost]);
+      expect(content.held, {a, b});
+      expect(notes(c), isEmpty);
+    });
+
+    test('116／127. 清空：全部放掉，同一支只放一次', () async {
+      store.stored = [of(a), of(a), of(b)];
+      content.held.addAll([a, b]);
+      final c = make();
+      await controller(c).startup();
+
+      await controller(c).clear();
+
+      expect(content.released..sort(), [a, b]);
+      expect(content.held, isEmpty);
+    });
+
+    test('118. 讀權限清單失敗：寫進提示、不當掉、照樣找回錄影', () async {
+      store.stored = [used];
+      content.persistedError = StateError('清單讀不到 QQ');
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(notes(c).join('\n'), contains('清單讀不到 QQ'));
+      expect(files(c), ['/videos/video_1.mp4', rec1]);
+      expect(state(c).ready, isTrue);
+    });
+
+    test('118. 放權限失敗：寫進提示（含相簿位置），其他照樣放', () async {
+      content.held.addAll([a, b]);
+      content.releaseError = StateError('放不掉 ZZ');
+      final c = make();
+
+      await controller(c).startup();
+
+      final text = notes(c).join('\n');
+      expect(text, allOf(contains(a), contains(b), contains('放不掉 ZZ')));
+      expect(state(c).ready, isTrue);
+    });
+
+    test('119. 時間軸讀不懂：一個權限都不放', () async {
+      store.loadError = StateError('壞掉');
+      content.held.add(a);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(content.released, isEmpty);
+      expect(content.held, {a});
+    });
+
+    test('放權限卡住超過時間：結束整理，晚回來後不再繼續放', () async {
+      content.held.addAll([a, b]);
+      final gate = content.releaseGate = Completer<void>();
+      final c = make(timeout: const Duration(milliseconds: 20));
+
+      await controller(c).startup();
+      expect(state(c).ready, isTrue);
+      expect(notes(c).join('\n'), contains('超過'));
+
+      gate.complete();
+      await pumpEventQueue();
+      expect(content.released, [a]);
+      expect(content.held, {b});
     });
   });
 }

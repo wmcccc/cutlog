@@ -90,7 +90,7 @@ class TimelineController extends Notifier<TimelineState> {
     });
   }
 
-  /// 清空時間軸（影片檔不刪），再馬上找回 `rec_` 錄影。寫入失敗時丟出原本的錯誤，畫面不變。
+  /// 清空時間軸（影片檔不刪，相簿讀取權限放掉），再馬上找回 `rec_` 錄影。寫入失敗時丟出原本的錯誤，畫面不變。
   Future<void> clear() {
     final store = ref.read(timelineStoreProvider);
     return _run(() async {
@@ -104,7 +104,7 @@ class TimelineController extends Notifier<TimelineState> {
     });
   }
 
-  /// 列沒用到的匯入影片、找回錄影；每一步的問題都寫進開 app 提示，不丟例外。
+  /// 列沒用到的匯入影片、找回錄影、放掉沒用到的相簿權限；每一步的問題都寫進開 app 提示，不丟例外。
   Future<void> _tidy() async {
     final notes = ref.read(startupNotesProvider.notifier);
     final timeout = ref.read(recoveryTimeoutProvider);
@@ -112,6 +112,8 @@ class TimelineController extends Notifier<TimelineState> {
     try {
       await _listUnusedImports(used, notes).timeout(timeout);
       await _recover(used, notes).timeout(timeout);
+      // 排最後：就算卡住超時，錄影也已經找回來了
+      await _releaseUnusedPermissions(used, notes).timeout(timeout);
     } on TimeoutException {
       if (ref.mounted) {
         notes.add('整理上次的影片超過 ${timeout.inSeconds} 秒還沒做完，先跳過（影片都沒刪）');
@@ -132,6 +134,32 @@ class TimelineController extends Notifier<TimelineState> {
       notes.add('app 裡有沒用到的影片（沒有刪除）：\n${unused.join('\n')}');
     } catch (e, stack) {
       if (ref.mounted) notes.add('檢查沒用到的影片失敗：$e\n$stack');
+    }
+  }
+
+  /// 時間軸沒用到的相簿讀取權限放掉（系統有數量上限）。
+  /// 只在時間軸讀得懂時做，不然不知道哪些還在用。
+  Future<void> _releaseUnusedPermissions(
+    Set<String> used,
+    StartupNotes notes,
+  ) async {
+    final content = ref.read(contentVideosProvider);
+    final List<String> held;
+    try {
+      held = await content.persisted();
+    } catch (e, stack) {
+      if (ref.mounted) notes.add('讀不到保留中的相簿權限：$e\n$stack');
+      return;
+    }
+    for (final uri in held) {
+      // 超時後整理已經結束，使用者可能正在匯入，不能再放
+      if (!ref.mounted || !state.organizing) return;
+      if (used.contains(uri)) continue;
+      try {
+        await content.release(uri);
+      } catch (e, stack) {
+        if (ref.mounted) notes.add('放不掉沒用到的相簿權限：$uri\n$e\n$stack');
+      }
     }
   }
 

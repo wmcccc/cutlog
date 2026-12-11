@@ -85,7 +85,10 @@ final thumbStarterProvider = Provider<ThumbStarter>(
 
 /// 縮圖放 app 正式資料夾（實驗 R2 定案方法 2）。
 final thumbStoreProvider = Provider<ThumbStore>(
-  (ref) => CachedThumbStore(appSupportDirectory),
+  (ref) => CachedThumbStore(
+    appSupportDirectory,
+    contentStat: ref.watch(contentVideosProvider).stat,
+  ),
 );
 
 final thumbsControllerProvider =

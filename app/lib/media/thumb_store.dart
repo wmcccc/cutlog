@@ -4,7 +4,10 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../logic/stable_hash.dart';
 import '../logic/thumb_index.dart';
+import '../logic/video_source.dart';
+import 'content_videos.dart';
 import 'thumbnailer.dart';
 
 /// 一支影片的縮圖位置。
@@ -59,9 +62,12 @@ abstract class ThumbStore {
 ///
 /// 目前只支援 1 段影片，所以開新的一支時把其他的刪掉。
 class CachedThumbStore implements ThumbStore {
-  CachedThumbStore(this.baseDirectory);
+  CachedThumbStore(this.baseDirectory, {this.contentStat});
 
   final Future<String> Function() baseDirectory;
+
+  /// 相簿位置的大小和修改時間要問原生。
+  final Future<ContentStat> Function(String uri)? contentStat;
 
   static const _marker = 'done.json';
 
@@ -70,7 +76,7 @@ class CachedThumbStore implements ThumbStore {
     final root = await _root(baseDirectory);
     // 先確認影片讀得到，讀不到就不要動舊的縮圖
     final identity = await _identityOf(videoPath);
-    final directory = '$root/${_hash(jsonEncode(identity))}';
+    final directory = '$root/${stableHash(jsonEncode(identity))}';
     final warnings = <String>[];
 
     try {
@@ -145,6 +151,20 @@ class CachedThumbStore implements ThumbStore {
   Future<String?> discard(ThumbPlace place) async => null;
 
   Future<Map<String, Object>> _identityOf(String videoPath) async {
+    if (isContentUri(videoPath)) {
+      final read = contentStat;
+      if (read == null) throw ThumbStoreException('沒辦法讀相簿影片：$videoPath');
+      try {
+        final stat = await read(videoPath);
+        return {
+          'path': videoPath,
+          'size': stat.size,
+          'modified': stat.modified,
+        };
+      } catch (e, stack) {
+        throw ThumbStoreException('讀不到相簿裡的影片：$videoPath\n$e\n$stack');
+      }
+    }
     final stat = await FileStat.stat(videoPath);
     if (stat.type != FileSystemEntityType.file) {
       throw ThumbStoreException('讀不到影片檔：$videoPath（${stat.type}）');
@@ -194,15 +214,6 @@ class CachedThumbStore implements ThumbStore {
     }
 
     return (await set(ThumbStage.coarse), await set(ThumbStage.fine));
-  }
-
-  /// FNV-1a 64 位元：只用來取資料夾名字，內容是否相同另外比對紀錄。
-  static String _hash(String text) {
-    var h = 0xcbf29ce484222325;
-    for (final byte in utf8.encode(text)) {
-      h = (h ^ byte) * 0x100000001b3;
-    }
-    return h.toUnsigned(63).toRadixString(16);
   }
 }
 

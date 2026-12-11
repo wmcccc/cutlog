@@ -12,6 +12,7 @@ import 'package:app/ui/phone_orientation.dart';
 import 'package:app/ui/timeline_controller.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
+import '../media/fake_content_videos.dart';
 import '../media/fake_phone_orientation.dart';
 
 /// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
@@ -83,13 +84,6 @@ class FakeVideoKeeper implements VideoKeeper {
 
   /// 不是 null 時，列錄影要等它放行（測「卡住」）。
   Completer<void>? orphanGate;
-
-  @override
-  Future<String> keep(String picked) async {
-    if (keepError case final e?) throw e;
-    kept.add(picked);
-    return rename(picked);
-  }
 
   @override
   Future<String> keepRecording(String recorded) async {
@@ -166,6 +160,7 @@ List<Override> trimOverrides({
   FakeTimelineStore? store,
   FakeVideoKeeper? keeper,
   FakeCoverMaker? covers,
+  FakeContentVideos? content,
 
   /// 錄影控制器一建好就聽手機方向；不給就用一個不會送角度的假感應器。
   FakePhoneOrientation? orientation,
@@ -174,6 +169,7 @@ List<Override> trimOverrides({
   bool readyTimeline = true,
 }) => [
   coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
+  contentVideosProvider.overrideWithValue(content ?? FakeContentVideos()),
   phoneOrientationSourceProvider.overrideWithValue(
     orientation ?? FakePhoneOrientation(),
   ),

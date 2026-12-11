@@ -37,6 +37,41 @@ void main() {
 
   CoverMaker maker() => CoverMaker(runner, () async => dir.path);
 
+  group('相簿位置的封面檔名（114、129）', () {
+    const a = 'content://media/picker/0/p/media/1234';
+    const b =
+        'content://com.android.providers.media.documents/document/video%3A1234';
+
+    String name(String file, {int start = 0}) =>
+        CoverMaker.nameFor(Clip(file: file, start: start, end: 300));
+
+    test('只有安全字元，開頭 uri_，同一個位置每次一樣', () {
+      for (final uri in [a, b, 'content://x/%E4%B8%AD%20文 #?.mp4']) {
+        expect(name(uri), matches(r'^uri_[0-9a-f]+@0\.jpg$'), reason: uri);
+        expect(name(uri), name(uri));
+      }
+    });
+
+    test('最後一段相同的兩個位置不會撞名', () {
+      expect(name(a), isNot(name('content://other/media/1234')));
+      expect(name(a), isNot(name(b)));
+    });
+
+    test('名稱固定不變（不用 hashCode，重開 app 一樣）', () {
+      expect(name('content://a'), 'uri_6baaaeafea3368ed@0.jpg');
+    });
+
+    test('做封面：-i 是相簿位置；清沒用到的不刪它', () async {
+      const mine = Clip(file: a, start: 0, end: 300);
+      final result = await maker().make(mine);
+
+      final args = runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-i') + 1], a);
+      expect(await maker().removeUnused([mine]), isEmpty);
+      expect(File(result.path).existsSync(), isTrue);
+    });
+  });
+
   test('63. 做開頭那一格：時間 = 格數÷60（第 12 格 = 0.2 秒）、不加 -pix_fmt', () async {
     final result = await maker().make(clip);
 

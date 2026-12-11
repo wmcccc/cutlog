@@ -358,7 +358,6 @@ void main() {
 
     testWidgets('93. 匯入後片段列自動捲到最後', (tester) async {
       store.stored = [for (var i = 0; i < 20; i++) rec(i)];
-      keeper.rename = (_) => '/videos/video_new.mp4';
       await show(tester);
       expect(cell(20), findsNothing);
 

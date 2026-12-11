@@ -29,6 +29,11 @@ void main() {
       expect(clipKindLabel(ClipKind.unknown), '?');
     });
 
+    test('相簿位置是匯入的（115），不管後面長什麼樣', () {
+      expect(clipKindOf('content://media/picker/1/media/9'), ClipKind.imported);
+      expect(clipKindOf('content://x/rec_1.mp4'), ClipKind.imported);
+    });
+
     test('路徑裡有 rec_ 資料夾但檔名不是 → 不算', () {
       expect(clipKindOf('/rec_x/a.mp4'), ClipKind.unknown);
     });

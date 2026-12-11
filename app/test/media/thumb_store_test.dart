@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app/logic/thumb_index.dart';
+import 'package:app/media/content_videos.dart';
 import 'package:app/media/thumb_store.dart';
 import 'package:app/media/thumbnailer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +62,48 @@ Matcher storeError(String keyword) => throwsA(
 );
 
 void main() {
+  group('相簿位置的影片身分（113）', () {
+    const uri = 'content://media/picker/1';
+
+    CachedThumbStore store(Env env, Map<String, ContentStat> stats) =>
+        CachedThumbStore(
+          () async => env.base,
+          contentStat: (u) async {
+            final stat = stats[u];
+            if (stat == null) throw StateError('打不開 $u');
+            return stat;
+          },
+        );
+
+    test('做完後再開：直接用舊的；大小或時間變了就重做', () async {
+      final env = Env();
+      final stats = {uri: const ContentStat(size: 5000000000, modified: 17)};
+      final s = store(env, stats);
+      final place = await s.open(uri);
+      final (c, f) = env.write(place);
+      await s.markComplete(place, coarse: c, fine: f);
+
+      expect((await s.open(uri)).coarse, isNotNull);
+
+      stats[uri] = const ContentStat(size: 5000000000, modified: 18);
+      expect((await s.open(uri)).coarse, isNull);
+    });
+
+    test('讀不到原片：完整錯誤含相簿位置，舊的縮圖不動', () async {
+      final env = Env();
+      final old = await env.complete(env.cached());
+
+      await expectLater(store(env, {}).open(uri), storeError(uri));
+
+      expect(Directory(old.directory).existsSync(), isTrue);
+    });
+
+    test('沒給讀相簿的方法：丟錯，不當成一般路徑', () async {
+      final env = Env();
+      await expectLater(env.cached().open(uri), storeError(uri));
+    });
+  });
+
   group('方法 2：正式資料夾 + 完成標記', () {
     test('10. 找不到正式資料夾（系統丟例外）：完整錯誤', () async {
       final env = Env();

@@ -488,13 +488,18 @@ void main() {
       expect(() => h.start(length: Duration.zero), throwsArgumentError);
     });
 
-    test('2-2. 相簿位置（content URI，沒採用）不是 / 開頭，一樣丟錯', () {
+    test('2-2. 相簿位置可以當輸入', () async {
+      const uri = 'content://media/picker/1';
       final h = Harness();
-      expect(
-        () => h.start(video: 'content://media/picker/1'),
-        throwsArgumentError,
-      );
-      expect(h.runner.ffmpegCalls, isEmpty);
+
+      final job = h.start(video: uri);
+      await job.coarse;
+      await job.fine;
+
+      expect(h.runner.ffmpegCalls, isNotEmpty);
+      for (final args in h.runner.ffmpegCalls) {
+        expect(args[args.indexOf('-i') + 1], uri);
+      }
     });
 
     test('2. 影片路徑不是 / 開頭', () {
