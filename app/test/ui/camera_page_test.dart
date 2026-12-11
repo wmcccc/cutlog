@@ -100,6 +100,40 @@ void main() {
     expect(r.store.stored, hasLength(1));
   });
 
+  double buttonScale(WidgetTester tester) => tester
+      .widget<AnimatedScale>(find.byKey(const ValueKey('record-shrink')))
+      .scale;
+
+  testWidgets('14. 手指一碰錄影鈕馬上縮小，滑出去也維持，放開恢復', (tester) async {
+    final r = PageRig();
+    await tester.pumpWidget(r.app);
+    await settle(tester);
+    expect(buttonScale(tester), 1);
+
+    final finger = await tester.startGesture(tester.getCenter(recordButton));
+    await tester.pump();
+    expect(buttonScale(tester), lessThan(1));
+    await finger.moveBy(const Offset(200, -150));
+    await settle(tester);
+    expect(buttonScale(tester), lessThan(1));
+
+    await finger.up();
+    await settle(tester);
+    expect(buttonScale(tester), 1);
+  });
+
+  testWidgets('15. 相機打不開時按錄影鈕不縮小', (tester) async {
+    final r = PageRig();
+    r.camera.errors['open back'] = Exception('打不開');
+    await tester.pumpWidget(r.app);
+    await settle(tester);
+
+    final finger = await tester.startGesture(tester.getCenter(recordButton));
+    await tester.pump();
+    expect(buttonScale(tester), 1);
+    await finger.up();
+  });
+
   testWidgets('3. 手指滑出錄影鈕還繼續錄；往上滑放大，倍數顯示出來', (tester) async {
     final r = PageRig();
     await tester.pumpWidget(r.app);

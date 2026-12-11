@@ -31,6 +31,9 @@ class _CameraPageState extends ConsumerState<CameraPage>
   int? _pointer;
   double _startY = 0;
 
+  /// 錄影鈕縮小中：相機開始錄要一小段時間，先讓人知道按到了。
+  bool _shrunk = false;
+
   /// 離開 app 之後（hidden、paused、detached）才回來；
   /// 系統對話框（例：權限）只會 inactive 再 resumed。
   bool _leftApp = false;
@@ -178,6 +181,12 @@ class _CameraPageState extends ConsumerState<CameraPage>
         if (_pointer == null) {
           _pointer = event.pointer;
           _startY = event.position.dy;
+          // 收檔中按下也算數（存好會接著錄），所以不能只看 [enabled]
+          final counts =
+              timeline.ready &&
+              state.machine.cameraAvailable &&
+              state.phase != RecordingPhase.switching;
+          if (counts) setState(() => _shrunk = true);
         }
         controller.press(event.pointer);
       },
@@ -194,17 +203,24 @@ class _CameraPageState extends ConsumerState<CameraPage>
         button: true,
         enabled: enabled,
         label: '按住錄影',
-        child: Container(
-          width: 80,
-          height: 80,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 4),
-            color: recording
-                ? Colors.red
-                : enabled
-                ? Colors.white24
-                : Colors.white10,
+        // 只縮畫出來的圓，能按的範圍不變
+        child: SizedBox.square(
+          dimension: 80,
+          child: AnimatedScale(
+            key: const ValueKey('record-shrink'),
+            scale: _shrunk ? 0.85 : 1,
+            duration: const Duration(milliseconds: 80),
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 4),
+                color: recording
+                    ? Colors.red
+                    : enabled
+                    ? Colors.white24
+                    : Colors.white10,
+              ),
+            ),
           ),
         ),
       ),
@@ -212,7 +228,10 @@ class _CameraPageState extends ConsumerState<CameraPage>
   }
 
   void _lift(int pointer, RecordingController controller) {
-    if (pointer == _pointer) _pointer = null;
+    if (pointer == _pointer) {
+      _pointer = null;
+      if (_shrunk) setState(() => _shrunk = false);
+    }
     controller.release(pointer);
   }
 }
