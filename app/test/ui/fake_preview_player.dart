@@ -100,6 +100,17 @@ class FakePreviewPlayer extends ChangeNotifier implements PreviewPlayer {
     notifyListeners();
   }
 
+  double volume = 1;
+
+  @override
+  Future<void> setVolume(double value) async {
+    calls.add('volume ${value.round()}');
+    volume = value;
+  }
+
+  @override
+  Future<Duration> currentPosition() async => position;
+
   @override
   Widget buildView() => SizedBox.expand(key: ValueKey('video:$source'));
 

@@ -40,6 +40,12 @@ abstract class PreviewPlayer implements Listenable {
   Future<void> pause();
   Future<void> seekTo(Duration position);
 
+  /// 0（靜音）到 1。
+  Future<void> setVolume(double volume);
+
+  /// 現在問到的播放位置（[status] 的位置更新得比較慢，接縫要用這個）。
+  Future<Duration> currentPosition();
+
   /// 畫面。只能在 [open] 成功後呼叫。
   Widget buildView();
 
@@ -50,10 +56,16 @@ abstract class PreviewPlayer implements Listenable {
 typedef PreviewPlayerFactory = PreviewPlayer Function(String source);
 
 /// 依影片位置的寫法，選對應的開法。
-VideoPlayerController videoControllerFor(String source) {
+VideoPlayerController videoControllerFor(
+  String source, {
+  bool mixWithOthers = false,
+}) {
   // 背景時暫停、回來不自動播，由 UI 自己處理；
   // 套件預設會在回到 app 時自動繼續播。
-  final options = VideoPlayerOptions(allowBackgroundPlayback: true);
+  final options = VideoPlayerOptions(
+    allowBackgroundPlayback: true,
+    mixWithOthers: mixWithOthers,
+  );
   return isContentUri(source)
       ? VideoPlayerController.contentUri(
           Uri.parse(source),
@@ -64,7 +76,8 @@ VideoPlayerController videoControllerFor(String source) {
 
 /// 用 `video_player`（2.14.1）播放。
 class VideoPlayerPreview extends ChangeNotifier implements PreviewPlayer {
-  VideoPlayerPreview(String source) : _controller = videoControllerFor(source) {
+  VideoPlayerPreview(String source, {bool mixWithOthers = false})
+    : _controller = videoControllerFor(source, mixWithOthers: mixWithOthers) {
     _controller.addListener(notifyListeners);
   }
 
@@ -94,6 +107,13 @@ class VideoPlayerPreview extends ChangeNotifier implements PreviewPlayer {
 
   @override
   Future<void> seekTo(Duration position) => _controller.seekTo(position);
+
+  @override
+  Future<void> setVolume(double volume) => _controller.setVolume(volume);
+
+  @override
+  Future<Duration> currentPosition() async =>
+      await _controller.position ?? _controller.value.position;
 
   @override
   Widget buildView() => VideoPlayer(_controller);
