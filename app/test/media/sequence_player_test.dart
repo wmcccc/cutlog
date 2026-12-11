@@ -105,6 +105,8 @@ void main() {
     of('/a.mp4').position = ms(4000);
     final ticking = sequence.tick();
     await pumpEventQueue();
+    // 等的時候舊的要停住，不能播到剪掉的部分
+    expect(of('/a.mp4').isPlaying, isFalse);
     gate.complete();
     await ticking;
     final b = of('/b.mp4');
@@ -229,6 +231,46 @@ void main() {
     final sequence = await load();
     await sequence.seek(200);
     expect(sequence.canvasAspect, 1080 / 1920);
+  });
+
+  test('前兩段打不開：一載入畫面比例就用第一個打得開的', () async {
+    players = FakePlayerFactory(
+      (source) => FakePreviewPlayer(
+        source,
+        width: 1080,
+        height: 1920,
+        openError: source == '/c.mp4' ? null : StateError('檔案不見了'),
+      ),
+    );
+    final sequence = await load();
+    expect(sequence.canvasAspect, 1080 / 1920);
+    expect(sequence.index, 0);
+  });
+
+  test('快到結尾時位置四捨五入到接縫上：仍算在目前這段', () async {
+    final sequence = await load();
+    await sequence.play();
+    of('/a.mp4').position = ms(3995);
+    await sequence.tick();
+    expect(sequence.index, 0);
+    expect(sequence.frame, 179);
+  });
+
+  test('播到一半播放器出錯：顯示錯誤，剩下的時間走完接下一段', () async {
+    final sequence = await load();
+    await sequence.play();
+    final a = of('/a.mp4');
+    a.position = ms(2000);
+    await sequence.tick();
+    a.fail('解碼失敗');
+    await sequence.tick();
+    expect(sequence.view, isNull);
+    expect(sequence.error, contains('解碼失敗'));
+
+    now += ms(2000);
+    await sequence.tick();
+    expect(sequence.index, 1);
+    expect(of('/b.mp4').isPlaying, isTrue);
   });
 
   test('關掉：所有播放器都關', () async {

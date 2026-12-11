@@ -87,7 +87,21 @@ class SequencePlayer extends ChangeNotifier {
     return result;
   }
 
-  Future<void> load() => _run(() => _goTo(0));
+  Future<void> load() => _run(() async {
+    await _goTo(0);
+    await _findCanvasAspect();
+  });
+
+  /// 第一段打不開：照順序找第一個打得開的，只為了知道畫面比例。
+  Future<void> _findCanvasAspect() async {
+    for (var i = 1; _canvasAspect == null && i < sequence.clips.length; i++) {
+      final probe = _open(i);
+      await probe.ready;
+      _canvasAspect = _aspectOf(probe);
+      await probe.dispose();
+      if (_canvasAspect != null) notifyListeners();
+    }
+  }
 
   Future<void> seek(int frame) {
     final mine = ++_seeks;
@@ -275,9 +289,13 @@ class SequencePlayer extends ChangeNotifier {
     if (position >= end || (duration > Duration.zero && position >= duration)) {
       return _advance();
     }
+    final source = secondsToFrame(
+      position.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    // 四捨五入可能剛好到結尾，那一格算下一段了
     _frame = sequence.globalOf(
       _index,
-      secondsToFrame(position.inMicroseconds / Duration.microsecondsPerSecond),
+      source < clip.end ? source : clip.end - 1,
     );
     notifyListeners();
   }
@@ -295,6 +313,8 @@ class SequencePlayer extends ChangeNotifier {
     final index = _index + 1;
     final slot = _next?.index == index ? _next! : _open(index);
     _next = null;
+    // 下一段還沒開好：舊的先停住，不然會播到剪掉的部分
+    if (!slot.done) await old.control((p) => p.pause());
     await slot.ready;
     _active = slot;
     _index = index;
