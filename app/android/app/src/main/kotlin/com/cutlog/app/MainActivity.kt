@@ -20,6 +20,10 @@ class MainActivity : FlutterActivity() {
         val videos = ContentVideos(this, videosChannel)
         contentVideos = videos
         videosChannel.setMethodCallHandler(videos)
+        // 整條播放時讓別的 app 的音樂暫停
+        val focusChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AudioFocus.CHANNEL)
+        focusChannel.setMethodCallHandler(AudioFocus(applicationContext, focusChannel))
         // 手機實際怎麼拿（拍攝頁固定直向，要自己讀感應器）
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, PhoneOrientationStream.CHANNEL)
             .setStreamHandler(PhoneOrientationStream(applicationContext))

@@ -9,11 +9,16 @@ import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/covers_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/phone_orientation.dart';
+import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
 import '../media/fake_phone_orientation.dart';
+import 'fake_audio_focus.dart';
+import 'fake_preview_player.dart';
 
 /// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
 class FakeTimelineStore implements TimelineStore {
@@ -148,6 +153,12 @@ class FakeCoverMaker implements CoverMaker {
   }
 }
 
+/// 點長條時間軸上的一段。格子很寬時中心常在畫面外，所以點它的左邊。
+Future<void> tapClip(WidgetTester tester, int index) => tester.tapAt(
+  tester.getTopLeft(find.byKey(ValueKey('clip-cell-$index'))) +
+      const Offset(10, 20),
+);
+
 /// 一開始就當作「時間軸已經讀完、沒有片段」的時間軸控制器
 /// （正式版開 app 時要先讀完、整理完才能錄影、匯入）。
 class ReadyTimelineController extends TimelineController {
@@ -167,7 +178,15 @@ List<Override> trimOverrides({
 
   /// false：用真的時間軸控制器（要自己 load／startup 才算讀完）。
   bool readyTimeline = true,
+
+  /// 整條預覽用的播放器（跟單段預覽的分開）和聲音焦點。
+  FakePlayerFactory? sequencePlayers,
+  FakeAudioFocus? focus,
 }) => [
+  sequencePlayerFactoryProvider.overrideWithValue(
+    (sequencePlayers ?? FakePlayerFactory()).call,
+  ),
+  audioFocusProvider.overrideWithValue(focus ?? FakeAudioFocus()),
   coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
   contentVideosProvider.overrideWithValue(content ?? FakeContentVideos()),
   phoneOrientationSourceProvider.overrideWithValue(

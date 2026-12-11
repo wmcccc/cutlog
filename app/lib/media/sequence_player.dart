@@ -51,6 +51,9 @@ class SequencePlayer extends ChangeNotifier {
   /// 操作一個一個做，免得兩個同時換播放器。
   Future<void> _queue = Future.value();
   int _seeks = 0;
+
+  /// 每叫一次暫停加 1：排在前面的播放就不算數。
+  int _pauses = 0;
   bool _ticking = false;
 
   static Duration Function() _stopwatch() {
@@ -87,14 +90,25 @@ class SequencePlayer extends ChangeNotifier {
     return result;
   }
 
-  Future<void> load() => _run(() async {
-    await _goTo(0);
-    await _findCanvasAspect();
+  /// 開起來並停在整條的第 [frame] 格。
+  Future<void> load([int frame = 0]) => _run(() async {
+    final first = sequence.locate(frame).index == 0;
+    if (!first) await _findCanvasAspect(0);
+    await _goTo(frame);
+    if (first) {
+      _canvasAspect = _aspectOf(_active!);
+      notifyListeners();
+      await _findCanvasAspect(1);
+    }
   });
 
-  /// 第一段打不開：照順序找第一個打得開的，只為了知道畫面比例。
-  Future<void> _findCanvasAspect() async {
-    for (var i = 1; _canvasAspect == null && i < sequence.clips.length; i++) {
+  /// 從第 [from] 段起找第一個打得開的，只為了知道畫面比例。
+  Future<void> _findCanvasAspect(int from) async {
+    for (
+      var i = from;
+      _canvasAspect == null && i < sequence.clips.length;
+      i++
+    ) {
       final probe = _open(i);
       await probe.ready;
       _canvasAspect = _aspectOf(probe);
@@ -109,26 +123,44 @@ class SequencePlayer extends ChangeNotifier {
     return _run(() => mine == _seeks ? _goTo(frame) : Future.value());
   }
 
-  Future<void> play() => _run(() async {
-    if (_playing) return;
-    if (_frame >= sequence.totalFrames) await _goTo(0);
-    _playing = true;
-    await _startActive();
-    notifyListeners();
-  });
+  Future<void> play() {
+    final asked = _pauses;
+    return _run(() async {
+      if (_playing || asked != _pauses) return;
+      if (_frame >= sequence.totalFrames) await _goTo(0);
+      // 準備的時候又按了暫停
+      if (asked != _pauses) return;
+      _playing = true;
+      await _startActive();
+      notifyListeners();
+    });
+  }
 
-  Future<void> pause() => _run(() async {
-    if (!_playing) return;
+  /// 聲音要馬上停，不能排隊：前面可能正在等畫面換好（切到背景後不會再畫）。
+  Future<void> pause() {
+    _pauses++;
+    if (_closed) return Future.value();
+    final wasPlaying = _playing;
     _playing = false;
-    await _active?.control((p) => p.pause());
-    final next = _next;
-    if (next != null && next.started) {
-      next.started = false;
-      await next.control((p) => p.pause());
-      await next.control((p) => p.seekTo(_prerollStart(next.index)));
-    }
-    notifyListeners();
-  });
+    final stopping = wasPlaying
+        ? Future.wait([
+            ?_active?.control((p) => p.pause()),
+            if (_next case final next? when next.started)
+              next.control((p) => p.pause()),
+          ])
+        : Future.value();
+    if (wasPlaying) notifyListeners();
+    return Future.wait([
+      stopping,
+      _run(() async {
+        final next = _next;
+        if (_playing || next == null || !next.started) return;
+        next.started = false;
+        await next.control((p) => p.pause());
+        await next.control((p) => p.seekTo(_prerollStart(next.index)));
+      }),
+    ]);
+  }
 
   /// 播放中每隔一小段時間呼叫一次。
   Future<void> tick() async {
@@ -174,12 +206,20 @@ class SequencePlayer extends ChangeNotifier {
         if (status.width <= 0 || status.height <= 0) {
           throw StateError('播放器讀不到畫面大小');
         }
+        _checkStart(slot.index, status);
       } catch (e, stack) {
         slot.fail(e, stack);
       }
       slot.done = true;
     }();
     return slot;
+  }
+
+  void _checkStart(int index, PreviewStatus status) {
+    final start = frameToDuration(_clip(index).start);
+    if (status.duration > Duration.zero && start >= status.duration) {
+      throw StateError('剪點開頭 $start 超過影片長度 ${status.duration}');
+    }
   }
 
   /// 跳到整條的第 [frame] 格（停著或播放中都可以）。
@@ -193,6 +233,11 @@ class SequencePlayer extends ChangeNotifier {
         _clip(slot.index).file == _clip(at.index).file;
     if (reuse) {
       slot.index = at.index;
+      try {
+        _checkStart(at.index, slot.player.status);
+      } catch (e, stack) {
+        slot.fail(e, stack);
+      }
     } else {
       final next = _next;
       if (next != null && next.index == at.index && !next.started) {
@@ -207,7 +252,6 @@ class SequencePlayer extends ChangeNotifier {
     _active = slot;
     _index = at.index;
     _frame = target;
-    _canvasAspect ??= _aspectOf(slot);
     await slot.control((p) => p.seekTo(frameToDuration(at.sourceFrame)));
     await slot.control((p) => p.setVolume(1));
     _clockStart = _clock();
@@ -239,7 +283,11 @@ class SequencePlayer extends ChangeNotifier {
     final old = _next;
     if (old != null && old.index == wanted && !old.started) return;
     _next = null;
-    await old?.dispose();
+    if (old != null) {
+      // 先通知畫面不要再用它，才能關
+      notifyListeners();
+      await old.dispose();
+    }
     if (wanted >= sequence.clips.length) return;
     final slot = _open(wanted);
     _next = slot;
@@ -285,8 +333,11 @@ class SequencePlayer extends ChangeNotifier {
         unawaited(next.control((p) => p.play()));
       }
     }
-    // 原片可能比剪點結尾短一點，播到底就算到了
-    if (position >= end || (duration > Duration.zero && position >= duration)) {
+    // 原片可能比剪點結尾短一點，播到底就算到了。播到底時問到的位置
+    // 可能還差一點點，所以也看播放器有沒有說播完了
+    if (position >= end ||
+        active.player.status.completed ||
+        (duration > Duration.zero && position >= duration)) {
       return _advance();
     }
     final source = secondsToFrame(
@@ -319,10 +370,9 @@ class SequencePlayer extends ChangeNotifier {
     _active = slot;
     _index = index;
     _frame = sequence.startOf(index);
-    _canvasAspect ??= _aspectOf(slot);
     _clockStart = _clock();
     _clockFrame = _clip(index).start;
-    if (!slot.started) {
+    if (!slot.started && _playing) {
       // 沒來得及先起播：從剪點開頭播
       await slot.control((p) => p.seekTo(frameToDuration(_clip(index).start)));
       await slot.control((p) => p.play());

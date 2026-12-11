@@ -79,12 +79,15 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
           ),
           if (trim is TrimReady && trim.path == state.path)
             ..._trimArea(context, state, trim, imported),
-          if (thumbs is ThumbsActive && thumbs.path == state.path)
-            for (final error in [...thumbs.errors, ...thumbs.warnings])
-              SelectableText(
-                error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+          for (final error in [
+            ...?thumbs[state.path]?.errors,
+            ...?thumbs[state.path]?.warnings,
+            ...thumbs.warnings,
+          ])
+            SelectableText(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
         ],
       ),
     };
@@ -174,9 +177,7 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     Duration position,
   ) {
     // 只用同一支影片的縮圖
-    final active = thumbs is ThumbsActive && thumbs.path == state.path
-        ? thumbs
-        : null;
+    final active = thumbs[state.path];
     final file = active?.fileAt(position);
     if (file == null) {
       final failed = active != null && active.errors.isNotEmpty;

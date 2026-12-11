@@ -1,0 +1,177 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../logic/frame_time.dart';
+import '../logic/trim.dart';
+import '../media/preview_player.dart';
+import 'sequence_controller.dart';
+import 'thumbs_controller.dart';
+
+/// 整條時間軸的預覽：畫面（直橫跟第一段，其他加黑邊）、播放鈕、秒數。
+class SequenceView extends ConsumerStatefulWidget {
+  const SequenceView({super.key});
+
+  @override
+  ConsumerState<SequenceView> createState() => _SequenceViewState();
+}
+
+class _SequenceViewState extends ConsumerState<SequenceView> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // 切到背景就暫停；回來時不自動播
+    _lifecycle = AppLifecycleListener(
+      onHide: () => ref.read(sequenceControllerProvider.notifier).pause(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 播放線到哪一段，那附近的縮圖先做
+    ref.listen(sequenceControllerProvider, (_, next) {
+      final player = next.player;
+      if (player == null) return;
+      ref
+          .read(thumbsControllerProvider.notifier)
+          .focus(player.sequence.locate(next.shownFrame).index);
+    });
+    final state = ref.watch(sequenceControllerProvider);
+    // 一直看著它，整條畫面開著就在做縮圖
+    final thumbs = ref.watch(thumbsControllerProvider);
+    final error = TextStyle(color: Theme.of(context).colorScheme.error);
+    final player = state.player;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (state.notice case final notice?)
+          SelectableText(notice, style: error),
+        if (player != null) ...[
+          _canvas(context, state, thumbs),
+          const SizedBox(height: 8),
+          Text(
+            '${frameToSeconds(state.shownFrame).toStringAsFixed(3)} / '
+            '${frameToSeconds(state.totalFrames).toStringAsFixed(3)} 秒',
+          ),
+          FilledButton(
+            key: const ValueKey('sequence-play'),
+            onPressed: state.scrub != null
+                ? null
+                : () => ref.read(sequenceControllerProvider.notifier).toggle(),
+            child: Text(state.playing ? '暫停' : '播放'),
+          ),
+          for (final problem in {
+            for (final clip in player.sequence.clips) ...[
+              ...?thumbs[clip.file]?.errors,
+              ...?thumbs[clip.file]?.warnings,
+            ],
+            ...thumbs.warnings,
+          })
+            SelectableText(problem, style: error),
+        ],
+      ],
+    );
+  }
+
+  Widget _canvas(
+    BuildContext context,
+    SequenceState state,
+    ThumbsState thumbs,
+  ) {
+    final view = state.view;
+    final standby = state.standbyView;
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.5,
+        ),
+        child: AspectRatio(
+          key: const ValueKey('sequence-canvas'),
+          aspectRatio: state.aspect ?? 16 / 9,
+          child: ColoredBox(
+            color: Colors.black,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // 下一段先畫在底下，換段時直接疊上來
+                if (standby != null && !identical(standby, view))
+                  _video(standby),
+                if (view != null) _video(view),
+                if (state.error case final problem?)
+                  ColoredBox(
+                    color: Colors.black,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(8),
+                      child: SelectableText(
+                        problem,
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                if (state.scrub case final frame?) _thumb(state, thumbs, frame),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 照影片自己的比例放中間，其餘是黑邊。
+  /// key 跟著播放器走，從「下一段」變「目前這段」時畫面不重建。
+  Widget _video(PreviewPlayer player) => ColoredBox(
+    key: ObjectKey(player),
+    color: Colors.black,
+    child: Center(
+      child: AspectRatio(
+        aspectRatio: player.status.width / player.status.height,
+        child: player.buildView(),
+      ),
+    ),
+  );
+
+  /// 拖動時用縮圖蓋住播放器畫面。
+  Widget _thumb(SequenceState state, ThumbsState thumbs, int frame) {
+    final sequence = state.player!.sequence;
+    final at = sequence.locate(frame);
+    final video = thumbs[sequence.clips[at.index].file];
+    final file = video?.fileAt(frameToDuration(at.sourceFrame));
+    if (file == null) {
+      return Align(
+        alignment: Alignment.topCenter,
+        child: ColoredBox(
+          color: Colors.black54,
+          child: Text(
+            video != null && video.errors.isNotEmpty ? '縮圖失敗' : '縮圖準備中',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      );
+    }
+    return ColoredBox(
+      color: Colors.black,
+      child: Image.file(
+        File(file),
+        key: const ValueKey('sequence-thumb'),
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stack) => Center(
+          child: Text(
+            '縮圖讀不到：$file\n$error',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+}

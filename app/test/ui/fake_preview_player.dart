@@ -56,7 +56,11 @@ class FakePreviewPlayer extends ChangeNotifier implements PreviewPlayer {
     width: width,
     height: height,
     error: error,
+    completed: completed,
   );
+
+  /// 播到影片底了。
+  bool completed = false;
 
   @override
   Future<void> play() async {
@@ -83,6 +87,7 @@ class FakePreviewPlayer extends ChangeNotifier implements PreviewPlayer {
     if (seekGates[to.inMilliseconds] case final gate?) await gate.future;
     if (controlError case final e?) throw e;
     position = to;
+    completed = false;
     notifyListeners();
   }
 
@@ -111,13 +116,21 @@ class FakePreviewPlayer extends ChangeNotifier implements PreviewPlayer {
   @override
   Future<Duration> currentPosition() async => position;
 
+  /// 跟真的一樣：關掉後畫面再重畫就丟錯。
   @override
-  Widget buildView() => SizedBox.expand(key: ValueKey('video:$source'));
+  Widget buildView() {
+    if (closed) throw StateError('No active player with ID（$source）');
+    return SizedBox.expand(key: ValueKey('video:$source'));
+  }
+
+  /// [close] 被呼叫時通知測試。
+  void Function()? onClose;
 
   @override
   Future<void> close() async {
     calls.add('close');
     closed = true;
+    onClose?.call();
     if (closeError case final e?) throw e;
   }
 }

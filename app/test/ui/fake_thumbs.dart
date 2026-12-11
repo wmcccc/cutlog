@@ -16,7 +16,8 @@ class FakeThumbStore implements ThumbStore {
   /// 下一次 [open] 要丟的錯誤。
   Object? openError;
   Object? markError;
-  String? discardProblem;
+  List<String> pruneProblems = const [];
+  final pruned = <Set<String>>[];
   List<String> warnings = const [];
 
   /// 有放東西就代表之前做好了。
@@ -51,9 +52,9 @@ class FakeThumbStore implements ThumbStore {
   }
 
   @override
-  Future<String?> discard(ThumbPlace place) async {
-    log.add('discard ${place.directory}');
-    return discardProblem;
+  Future<List<String>> prune(Set<String> inUse) async {
+    pruned.add(inUse);
+    return pruneProblems;
   }
 }
 

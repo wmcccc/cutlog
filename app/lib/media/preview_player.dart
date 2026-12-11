@@ -15,7 +15,12 @@ class PreviewStatus {
     required this.width,
     required this.height,
     this.error,
+    this.completed = false,
   });
+
+  /// 播放器說播到影片底了。這時 [PreviewPlayer.currentPosition] 可能比 [duration]
+  /// 少一點（POCO F7 Pro 量到 1ms），不能只靠位置判斷。
+  final bool completed;
 
   final Duration position;
   final Duration duration;
@@ -96,6 +101,7 @@ class VideoPlayerPreview extends ChangeNotifier implements PreviewPlayer {
       width: v.size.width,
       height: v.size.height,
       error: v.hasError ? v.errorDescription : null,
+      completed: v.isCompleted,
     );
   }
 

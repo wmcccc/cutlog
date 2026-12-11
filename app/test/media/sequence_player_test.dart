@@ -162,6 +162,36 @@ void main() {
     expect(of('/a.mp4').position, ms(1000));
   });
 
+  // 手機實測：播到底後位置停在影片長度少 1ms，播放器自己停了
+  test('播放器說播完了、位置卻差 1ms 到底：照樣換段', () async {
+    players = FakePlayerFactory(
+      (source) => FakePreviewPlayer(source, duration: ms(4000)),
+    );
+    final sequence = await load();
+    await sequence.play();
+    of('/a.mp4')
+      ..position = ms(3999)
+      ..isPlaying = false
+      ..completed = true;
+    await sequence.tick();
+    expect(sequence.index, 1);
+    expect(of('/b.mp4').isPlaying, isTrue);
+  });
+
+  test('最後一段播完了、位置差 1ms 到底：停在結尾', () async {
+    players = FakePlayerFactory(
+      (source) => FakePreviewPlayer(source, duration: ms(3000)),
+    );
+    final sequence = await load([clips[2]]);
+    await sequence.play();
+    of('/c.mp4')
+      ..position = ms(2999)
+      ..completed = true;
+    await sequence.tick();
+    expect(sequence.playing, isFalse);
+    expect(sequence.frame, 180);
+  });
+
   test('原片比剪點短一點：播到影片底就換段', () async {
     players = FakePlayerFactory(
       (source) => FakePreviewPlayer(source, duration: ms(3990)),
@@ -271,6 +301,181 @@ void main() {
     await sequence.tick();
     expect(sequence.index, 1);
     expect(of('/b.mp4').isPlaying, isTrue);
+  });
+
+  test('換畫面還沒完成（切到背景不再畫）時按暫停：聲音馬上停', () async {
+    final frame = Completer<void>();
+    final sequence = SequencePlayer(
+      clips,
+      players.call,
+      clock: () => now,
+      afterFrame: () => frame.future,
+    );
+    await sequence.load();
+    await sequence.play();
+    of('/a.mp4').position = ms(4000);
+    final ticking = sequence.tick();
+    await pumpEventQueue();
+    expect(of('/b.mp4').isPlaying, isTrue);
+
+    final pausing = sequence.pause();
+    await pumpEventQueue();
+    expect(of('/b.mp4').isPlaying, isFalse);
+    expect(sequence.playing, isFalse);
+    frame.complete();
+    await Future.wait([ticking, pausing]);
+    expect(of('/b.mp4').isPlaying, isFalse);
+  });
+
+  test('等下一段開好時按暫停：開好後不會自己播起來', () async {
+    final gate = Completer<void>();
+    players = FakePlayerFactory(
+      (source) =>
+          FakePreviewPlayer(source, openGate: source == '/b.mp4' ? gate : null),
+    );
+    final sequence = await load();
+    await sequence.play();
+    of('/a.mp4').position = ms(4000);
+    final ticking = sequence.tick();
+    await pumpEventQueue();
+    final pausing = sequence.pause();
+    gate.complete();
+    await Future.wait([ticking, pausing]);
+    expect(of('/b.mp4').isPlaying, isFalse);
+    expect(sequence.playing, isFalse);
+    expect(sequence.index, 1);
+
+    await sequence.play();
+    expect(of('/b.mp4').isPlaying, isTrue);
+  });
+
+  test('按播放馬上又按暫停：最後是停著', () async {
+    final sequence = await load();
+    final playing = sequence.play();
+    final pausing = sequence.pause();
+    await Future.wait([playing, pausing]);
+    expect(sequence.playing, isFalse);
+    expect(of('/a.mp4').isPlaying, isFalse);
+  });
+
+  test('可以直接載入在中間的位置，不用先開第一段以外的多餘播放器', () async {
+    final sequence = SequencePlayer(
+      clips,
+      players.call,
+      clock: () => now,
+      afterFrame: () async {},
+    );
+    await sequence.load(200);
+    await pumpEventQueue();
+    expect(sequence.frame, 200);
+    expect(sequence.index, 1);
+    // 第一段只為了決定畫面比例開一下
+    expect(of('/a.mp4').closed, isTrue);
+    expect(sequence.canvasAspect, 1920 / 1080);
+  });
+
+  test('剪點開頭超過影片長度：當成這段播不了', () async {
+    players = FakePlayerFactory(
+      (source) => FakePreviewPlayer(source, duration: ms(1500)),
+    );
+    final sequence = await load();
+    await sequence.seek(200);
+    expect(sequence.view, isNull);
+    expect(sequence.error, contains('剪點'));
+  });
+
+  test('只有一段：沒有下一段，播完停在結尾', () async {
+    final sequence = await load([clips.first]);
+    expect(players.created.length, 1);
+    expect(sequence.standbyView, isNull);
+    await sequence.play();
+    of('/a.mp4').position = ms(4000);
+    await sequence.tick();
+    expect(sequence.playing, isFalse);
+    expect(sequence.frame, 180);
+  });
+
+  test('相鄰兩段是同一支影片：各用一個播放器接', () async {
+    final sequence = await load(const [
+      Clip(file: '/a.mp4', start: 0, end: 60),
+      Clip(file: '/a.mp4', start: 120, end: 180),
+    ]);
+    await sequence.play();
+    final first = players.created[0];
+    first.position = ms(1000);
+    await sequence.tick();
+    await pumpEventQueue();
+    expect(sequence.view, same(players.created[1]));
+    // 提早起播的：從剪點前 110ms 跑起（假播放器不會自己往前走）
+    expect(players.created[1].position, ms(1890));
+    expect(players.created[1].isPlaying, isTrue);
+    expect(first.closed, isTrue);
+  });
+
+  test('全部打不開：照時間走到底，每段有自己的錯誤', () async {
+    players = FakePlayerFactory(
+      (source) => FakePreviewPlayer(source, openError: StateError('不見了')),
+    );
+    final sequence = await load();
+    expect(sequence.canvasAspect, isNull);
+    await sequence.play();
+    for (var i = 0; i < 3; i++) {
+      expect(sequence.error, contains('第 ${i + 1} 段'));
+      now += ms(3000);
+      await sequence.tick();
+      await pumpEventQueue();
+    }
+    expect(sequence.playing, isFalse);
+    expect(sequence.frame, 540);
+  });
+
+  test('播放中跳轉：新位置接著播', () async {
+    final sequence = await load();
+    await sequence.play();
+    await sequence.seek(400);
+    expect(sequence.playing, isTrue);
+    expect(sequence.view!.status.isPlaying, isTrue);
+  });
+
+  test('關掉之後再叫任何操作都沒事', () async {
+    final sequence = await load();
+    await sequence.close();
+    await sequence.play();
+    await sequence.pause();
+    await sequence.seek(10);
+    await sequence.tick();
+    expect(players.created.every((p) => p.closed), isTrue);
+  });
+
+  test('要關掉的播放器，關之前一定先通知畫面不要再用它', () async {
+    final shown = <Object?>[];
+    final closedWhileShown = <String>[];
+    players = FakePlayerFactory((source) {
+      final player = FakePreviewPlayer(source);
+      player.onClose = () {
+        if (shown.contains(player)) closedWhileShown.add(source);
+      };
+      return player;
+    });
+    final sequence = await load();
+    void remember() => shown
+      ..clear()
+      ..addAll([sequence.view, sequence.standbyView]);
+    sequence.addListener(remember);
+    remember();
+
+    await sequence.seek(400); // 跳到第三段：原本墊著的第二段要丟掉
+    await pumpEventQueue();
+    remember();
+    await sequence.seek(0);
+    await pumpEventQueue();
+    await sequence.seek(90); // 同一支裡跳
+    await pumpEventQueue();
+    await sequence.play();
+    players.created.lastWhere((p) => p.source == '/a.mp4').position = ms(4000);
+    await sequence.tick();
+    await pumpEventQueue();
+    expect(closedWhileShown, isEmpty);
   });
 
   test('關掉：所有播放器都關', () async {

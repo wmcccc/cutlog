@@ -7,9 +7,10 @@ import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
 import 'preview_view.dart';
+import 'sequence_view.dart';
 import 'timeline_controller.dart';
 
-/// 剪輯頁：上面是預覽和剪點，中間匯出，下面是片段列和匯入鈕。
+/// 剪輯頁：上面是整條預覽（或打開的那段和剪點），中間匯出，下面是長條時間軸和匯入鈕。
 /// （檔名沿用第 1 步的 import_page.dart。）
 class ImportPage extends ConsumerWidget {
   const ImportPage({super.key});
@@ -25,6 +26,18 @@ class ImportPage extends ConsumerWidget {
     final importing = ref.watch(
       importControllerProvider.select(
         (s) => s is ImportLoading && s.index == null,
+      ),
+    );
+
+    // 打開了某一段（含讀取中、打不開）
+    final single = ref.watch(
+      importControllerProvider.select(
+        (s) => switch (s) {
+          ImportIdle() => false,
+          ImportLoaded() => true,
+          ImportLoading(:final index) => index != null,
+          ImportFailed(:final index) => index != null,
+        },
       ),
     );
 
@@ -65,6 +78,18 @@ class ImportPage extends ConsumerWidget {
                         ),
                       ),
                     _TimelineStatus(timeline: timeline, locked: exporting),
+                    const SequenceView(),
+                    if (single)
+                      TextButton.icon(
+                        key: const ValueKey('back-to-timeline'),
+                        onPressed: exporting
+                            ? null
+                            : () => ref
+                                  .read(importControllerProvider.notifier)
+                                  .reset(),
+                        icon: const Icon(Icons.view_timeline),
+                        label: const Text('回整條'),
+                      ),
                     _OpenedView(timeline: timeline),
                     const SizedBox(height: 16),
                     const PreviewView(),
