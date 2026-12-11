@@ -5,7 +5,6 @@ import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
 import 'package:app/media/exporter.dart';
 import 'package:app/media/media_runner.dart';
-import 'package:app/media/video_info.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_media_runner.dart';
@@ -26,7 +25,7 @@ class Harness {
     base = '${root.path}/out';
     Directory(base).createSync();
     this.sourceJson = sourceJson ?? probeJson();
-    this.outputJson = outputJson ?? ((_) => probeJson(duration: '4.000000'));
+    this.outputJson = outputJson ?? ((_) => outJson());
     runner = FakeMediaRunner(onFfmpeg: _ffmpeg, onProbe: _probe);
     exporter = Exporter(runner);
     clip = Clip(file: src, start: 60, end: 300);
@@ -51,12 +50,26 @@ class Harness {
   String get finalPath => '$cutlogDir/out.mp4';
   String get tmpPath => Exporter.tempPathFor(finalPath);
 
-  Future<ExportResult> export({Clip? clip, String fileName = 'out.mp4'}) =>
-      exporter.export(
-        clip ?? this.clip,
-        baseDirectory: base,
-        fileName: fileName,
-      );
+  /// 另外幾支原片：路徑 → ffprobe 的輸出。
+  final Map<String, String> others = {};
+
+  /// 再放一支原片進來。
+  String addSource(String name, [String? json]) {
+    final path = '${root.path}/src/$name';
+    File(path).writeAsStringSync('another video');
+    others[path] = json ?? probeJson();
+    return path;
+  }
+
+  Future<ExportResult> export({
+    Clip? clip,
+    List<Clip>? clips,
+    String fileName = 'out.mp4',
+  }) => exporter.export(
+    clips ?? [clip ?? this.clip],
+    baseDirectory: base,
+    fileName: fileName,
+  );
 
   /// 預設的假 FFmpeg：在輸出路徑寫出一個不是空的檔案，回報成功。
   Future<MediaResult> writeFileAndSucceed(List<String> args) async {
@@ -74,15 +87,35 @@ class Harness {
 
   MediaResult _probe(List<String> args) {
     final path = args.last;
-    if (path == src) {
+    if (path == src || others.containsKey(path)) {
       events.add('probe:source');
-      return okResult(args, sourceJson);
+      return okResult(args, others[path] ?? sourceJson);
     }
     events.add('probe:output');
     onOutputProbe?.call(path);
     return okResult(args, outputJson(lastSoftware));
   }
 }
+
+/// 匯出成品的 ffprobe 輸出：固定 30fps。預設是 [Harness.clip] 的 4 秒。
+String outJson({
+  String duration = '4.000000',
+  int width = 1920,
+  int height = 1080,
+  String fps = '30/1',
+  bool video = true,
+  bool audio = true,
+  String bitRate = '16000000',
+}) => probeJson(
+  duration: duration,
+  width: width,
+  height: height,
+  avgFrameRate: fps,
+  rFrameRate: fps,
+  video: video,
+  audio: audio,
+  bitRate: bitRate,
+);
 
 final List<Harness> harnesses = [];
 
@@ -251,11 +284,11 @@ void main() {
     test('11. 上層資料夾不是絕對路徑：ArgumentError', () async {
       final h = Harness();
       await expectLater(
-        h.exporter.export(h.clip, baseDirectory: 'out', fileName: 'o.mp4'),
+        h.exporter.export([h.clip], baseDirectory: 'out', fileName: 'o.mp4'),
         throwsA(isA<ArgumentError>()),
       );
       await expectLater(
-        h.exporter.export(h.clip, baseDirectory: '', fileName: 'o.mp4'),
+        h.exporter.export([h.clip], baseDirectory: '', fileName: 'o.mp4'),
         throwsA(isA<ArgumentError>()),
       );
     });
@@ -324,18 +357,55 @@ void main() {
       expect(h.runner.ffmpegCalls, isEmpty);
     });
 
-    test('13. 讀原片資訊失敗（位元率 N/A）：MediaProbeException 往上丟', () async {
+    test('13. 讀原片資訊失敗（位元率 N/A）：說是第幾段，附完整原因', () async {
       final h = Harness(sourceJson: probeJson(bitRate: 'N/A'));
-      await expectLater(
+      await expectExportError(h.export(), ['第 1 段', 'N/A', h.src]);
+      expect(h.runner.ffmpegCalls, isEmpty);
+    });
+
+    test('71. 好幾段打不開：全部列出第幾段，不匯出', () async {
+      final h = Harness();
+      final gone = '${h.root.path}/src/gone.mp4';
+      final bad = h.addSource('bad.mp4', probeJson(video: false));
+      Object? error;
+      try {
+        await h.export(
+          clips: [
+            h.clip,
+            Clip(file: gone, start: 0, end: 60),
+            h.clip,
+            Clip(file: bad, start: 0, end: 60),
+            Clip(file: gone, start: 60, end: 120),
+          ],
+        );
+      } on ExportException catch (e) {
+        error = e;
+      }
+      final message = '$error';
+      expect(message, contains('第 2 段'));
+      expect(message, contains('第 4 段'));
+      expect(message, contains('第 5 段'));
+      expect(message, isNot(contains('第 1 段')));
+      expect(message, isNot(contains('第 3 段')));
+      expect(message, contains(gone));
+      expect(message, contains('影像串流'));
+      expect(h.runner.ffmpegCalls, isEmpty);
+    });
+
+    test('72. 時間軸沒有片段：報錯', () async {
+      final h = Harness();
+      await expectExportError(h.export(clips: []), ['沒有片段']);
+      expect(h.runner.ffmpegCalls, isEmpty);
+    });
+
+    test('73. 讀資訊途中取消：不執行 FFmpeg', () async {
+      final h = Harness();
+      final done = expectLater(
         h.export(),
-        throwsA(
-          isA<MediaProbeException>().having(
-            (e) => e.message,
-            'message',
-            contains('N/A'),
-          ),
-        ),
+        throwsA(isA<ExportCancelledException>()),
       );
+      await h.exporter.cancel();
+      await done;
       expect(h.runner.ffmpegCalls, isEmpty);
     });
 
@@ -375,8 +445,8 @@ void main() {
       expect(
         h.runner.ffmpegCalls.single,
         buildExportArguments(
-          h.clip,
-          videoLength: 864,
+          [ExportSource(clip: h.clip, videoLength: 864, hasAudio: true)],
+          canvas: const ExportCanvas(1920, 1080),
           bitrate: 16000000,
           outputPath: h.tmpPath,
           encoder: Encoder.hardware,
@@ -384,6 +454,42 @@ void main() {
       );
       expect(h.tmpPath, endsWith('.cutlog-tmp.mp4'));
       expect(h.runner.ffmpegCalls.single.last, h.tmpPath);
+    });
+
+    test('74. 多段混合：每支原片只讀一次；方向跟第一段、位元率用最大的、'
+        '沒聲音的段標記出來', () async {
+      final h = Harness(
+        sourceJson: probeJson(displayMatrixRotation: -90), // 直拍
+        outputJson: (_) =>
+            outJson(duration: '9.000000', width: 1080, height: 1920),
+      );
+      final silent = h.addSource(
+        'silent.mp4',
+        probeJson(audio: false, bitRate: '20000000', width: 1280, height: 720),
+      );
+      final clips = [
+        h.clip, // 4 秒
+        Clip(file: silent, start: 0, end: 180), // 3 秒
+        Clip(file: h.src, start: 0, end: 120), // 2 秒
+      ];
+
+      final result = await h.export(clips: clips);
+
+      expect(result.encoderUsed, Encoder.hardware);
+      expect(h.events.where((e) => e == 'probe:source'), hasLength(2));
+      expect(
+        h.runner.ffmpegCalls.single,
+        buildExportArguments(
+          [
+            ExportSource(clip: clips[0], videoLength: 864, hasAudio: true),
+            ExportSource(clip: clips[1], videoLength: 864, hasAudio: false),
+            ExportSource(clip: clips[2], videoLength: 864, hasAudio: true),
+          ],
+          canvas: const ExportCanvas(1080, 1920),
+          bitrate: 20000000,
+          outputPath: h.tmpPath,
+        ),
+      );
     });
 
     test('18. 驗證輸出時，暫存檔在、正式檔還不在', () async {
@@ -477,8 +583,8 @@ void main() {
       expect(
         h.runner.ffmpegCalls[1],
         buildExportArguments(
-          h.clip,
-          videoLength: 864,
+          [ExportSource(clip: h.clip, videoLength: 864, hasAudio: true)],
+          canvas: const ExportCanvas(1920, 1080),
           bitrate: 16000000,
           outputPath: h.tmpPath,
           encoder: Encoder.software,
@@ -576,7 +682,7 @@ void main() {
     /// 硬體那輪的輸出有問題、x264 那輪正常。
     Harness badHardwareOutput({
       String? hardwareJson,
-      String? softwareJson, // x264 那輪的輸出，要跟原片相符才算正常
+      String? softwareJson, // x264 那輪的輸出
       String? sourceJson,
       bool createFile = true,
       String fileContent = 'video data',
@@ -592,8 +698,8 @@ void main() {
           return okResult(args);
         },
         outputJson: (software) => software
-            ? (softwareJson ?? probeJson(duration: '4.000000'))
-            : (hardwareJson ?? probeJson(duration: '4.000000')),
+            ? (softwareJson ?? outJson())
+            : (hardwareJson ?? outJson()),
       );
     }
 
@@ -612,63 +718,49 @@ void main() {
     });
 
     test('34. 輸出檔沒有影像串流：視為失敗，改用 x264', () async {
-      final h = badHardwareOutput(hardwareJson: probeJson(video: false));
+      final h = badHardwareOutput(hardwareJson: outJson(video: false));
       final result = await h.export();
       expect(result.encoderUsed, Encoder.software);
       expect(result.hardwareFailure, contains('影像串流'));
     });
 
     test('35. 長度差太多（要 4 秒，得到 5 秒）：視為失敗', () async {
-      final h = badHardwareOutput(
-        hardwareJson: probeJson(duration: '5.000000'),
-      );
+      final h = badHardwareOutput(hardwareJson: outJson(duration: '5.000000'));
       final result = await h.export();
       expect(result.encoderUsed, Encoder.software);
       expect(result.hardwareFailure, contains('長度'));
     });
 
-    test('36. 長度誤差在 2 格內通過、超過就失敗（原片 30fps，1 格 = 1/30 秒）', () async {
-      final slow = probeJson(avgFrameRate: '30/1', rFrameRate: '30/1');
+    test('36. 長度誤差在 1 格（1/30 秒）內通過、超過就失敗', () async {
       final within = badHardwareOutput(
-        sourceJson: slow,
-        hardwareJson: probeJson(
-          duration: '4.066667', // 剛好 2 格
-          avgFrameRate: '30/1',
-          rFrameRate: '30/1',
-        ),
+        hardwareJson: outJson(duration: '4.033333'),
       );
       expect((await within.export()).encoderUsed, Encoder.hardware);
 
       final beyond = badHardwareOutput(
-        sourceJson: slow,
-        softwareJson: probeJson(
-          duration: '4.000000',
-          avgFrameRate: '30/1',
-          rFrameRate: '30/1',
-        ),
-        hardwareJson: probeJson(
-          duration: '4.100000', // 3 格
-          avgFrameRate: '30/1',
-          rFrameRate: '30/1',
-        ),
+        hardwareJson: outJson(duration: '4.066667'), // 2 格
       );
       expect((await beyond.export()).encoderUsed, Encoder.software);
     });
 
-    test('36b. 原片 60.024fps、輸出多 1 格（8.016667 秒）：通過（手機實測的情況）', () async {
+    test('36b. 多段的長度是各段相加：只做出第一段會被擋下', () async {
       final h = badHardwareOutput(
-        sourceJson: probeJson(avgFrameRate: '60024/1000'),
-        hardwareJson: probeJson(
-          duration: '4.016667',
-          avgFrameRate: '60024/1000',
-        ),
+        hardwareJson: outJson(), // 4 秒
+        softwareJson: outJson(duration: '6.000000'),
       );
-      expect((await h.export()).encoderUsed, Encoder.hardware);
+      final result = await h.export(
+        clips: [
+          h.clip,
+          Clip(file: h.src, start: 0, end: 120),
+        ],
+      );
+      expect(result.encoderUsed, Encoder.software);
+      expect(result.hardwareFailure, contains('長度'));
     });
 
-    test('37. 解析度跟原片不同：視為失敗', () async {
+    test('37. 解析度不是預定的大小：視為失敗', () async {
       final h = badHardwareOutput(
-        hardwareJson: probeJson(duration: '4.000000', width: 1280, height: 720),
+        hardwareJson: outJson(width: 1280, height: 720),
       );
       final result = await h.export();
       expect(result.encoderUsed, Encoder.software);
@@ -678,11 +770,7 @@ void main() {
     test('38. 直拍：輸出把畫面轉正（1080×1920、旋轉 0）算通過', () async {
       final h = badHardwareOutput(
         sourceJson: probeJson(displayMatrixRotation: -90),
-        hardwareJson: probeJson(
-          duration: '4.000000',
-          width: 1080,
-          height: 1920,
-        ),
+        hardwareJson: outJson(width: 1080, height: 1920),
       );
       expect((await h.export()).encoderUsed, Encoder.hardware);
     });
@@ -690,55 +778,41 @@ void main() {
     test('39. 直拍：輸出的畫面方向沒轉正（1920×1080、旋轉 0）：視為失敗', () async {
       final h = badHardwareOutput(
         sourceJson: probeJson(displayMatrixRotation: -90),
-        softwareJson: probeJson(
-          duration: '4.000000',
-          width: 1080,
-          height: 1920,
-        ),
-        hardwareJson: probeJson(duration: '4.000000'),
+        softwareJson: outJson(width: 1080, height: 1920),
+        hardwareJson: outJson(),
       );
       final result = await h.export();
       expect(result.encoderUsed, Encoder.software);
       expect(result.hardwareFailure, contains('解析度'));
     });
 
-    test('40. 幀率被改了（30 變 60）：視為失敗', () async {
-      final h = badHardwareOutput(
-        sourceJson: probeJson(avgFrameRate: '30/1', rFrameRate: '30/1'),
-        softwareJson: probeJson(
-          duration: '4.000000',
-          avgFrameRate: '30/1',
-          rFrameRate: '30/1',
-        ),
-        hardwareJson: probeJson(duration: '4.000000'),
-      );
+    test('40. 幀率不是 30：視為失敗', () async {
+      final h = badHardwareOutput(hardwareJson: outJson(fps: '60/1'));
       final result = await h.export();
       expect(result.encoderUsed, Encoder.software);
       expect(result.hardwareFailure, contains('幀率'));
     });
 
-    test('41. 原片有聲音、輸出沒有：視為失敗', () async {
-      final h = badHardwareOutput(
-        hardwareJson: probeJson(duration: '4.000000', audio: false),
-      );
+    test('41. 輸出沒有音軌：視為失敗', () async {
+      final h = badHardwareOutput(hardwareJson: outJson(audio: false));
       final result = await h.export();
       expect(result.encoderUsed, Encoder.software);
       expect(result.hardwareFailure, contains('音軌'));
     });
 
-    test('42. 原片沒有聲音、輸出也沒有：通過', () async {
+    test('42. 原片沒有聲音：輸出仍然要有（靜音的）音軌', () async {
       final h = badHardwareOutput(
         sourceJson: probeJson(audio: false),
-        hardwareJson: probeJson(duration: '4.000000', audio: false),
+        hardwareJson: outJson(audio: false),
+        softwareJson: outJson(),
       );
-      expect((await h.export()).encoderUsed, Encoder.hardware);
+      expect((await h.export()).encoderUsed, Encoder.software);
     });
 
     test('43. x264 的輸出也沒通過：ExportException 兩份原因都有，沒有殘留', () async {
       final h = Harness(
-        outputJson: (software) => software
-            ? probeJson(duration: '9.000000')
-            : probeJson(video: false),
+        outputJson: (software) =>
+            software ? outJson(duration: '9.000000') : outJson(video: false),
       );
       await expectExportError(h.export(), ['影像串流', '長度', 'libx264']);
       expect(File(h.tmpPath).existsSync(), isFalse);
@@ -746,9 +820,7 @@ void main() {
     });
 
     test('44. 輸出的位元率跟原片不同：不檢查（只比長度、解析度、幀率、音軌）', () async {
-      final h = Harness(
-        outputJson: (_) => probeJson(duration: '4.000000', bitRate: '12345678'),
-      );
+      final h = Harness(outputJson: (_) => outJson(bitRate: '12345678'));
       expect((await h.export()).encoderUsed, Encoder.hardware);
     });
   });
@@ -1061,8 +1133,14 @@ void main() {
 
     test('61. 轉出來的暫存檔名，一定能通過邏輯層的輸出路徑檢查', () {
       final args = buildExportArguments(
-        const Clip(file: '/a/in.mp4', start: 0, end: 60),
-        videoLength: 600,
+        [
+          const ExportSource(
+            clip: Clip(file: '/a/in.mp4', start: 0, end: 60),
+            videoLength: 600,
+            hasAudio: true,
+          ),
+        ],
+        canvas: const ExportCanvas(1920, 1080),
         bitrate: 1000,
         outputPath: Exporter.tempPathFor('/a/b.mp4'),
       );

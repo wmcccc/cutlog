@@ -2,6 +2,7 @@ import 'package:app/main.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,6 +69,18 @@ Future<void> pick(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// 匯入後會停在那一段；按「回整條」才有匯出鈕。
+Future<void> pickThenTimeline(WidgetTester tester) async {
+  await pick(tester);
+  final back = find.byKey(const ValueKey('back-to-timeline'));
+  await tester.ensureVisible(back);
+  await tester.tap(back);
+  await tester.pumpAndSettle();
+}
+
+ProviderContainer containerOf(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+
 Future<void> show(WidgetTester tester, ExportState state) async {
   export.show(state);
   await tester.pump();
@@ -87,33 +100,38 @@ void main() {
 
   testWidgets('檢查還沒做完 → 顯示檢查中，匯出停用', (tester) async {
     await openApp(tester, initial: const ExportState());
-    await pick(tester);
+    await pickThenTimeline(tester);
     expect(find.textContaining('檢查中'), findsOneWidget);
     expect(enabled(tester, '匯出'), isFalse);
   });
 
-  testWidgets('選好影片 → 可以按匯出', (tester) async {
+  testWidgets('整條畫面有片段 → 可以按匯出', (tester) async {
     await openApp(tester);
-    await pick(tester);
+    await pickThenTimeline(tester);
     await tap(tester, '匯出');
     expect(export.calls, ['check', 'export']);
     expect(find.text('取消匯出'), findsNothing);
   });
 
-  testWidgets('拖動中 → 匯出停用', (tester) async {
+  testWidgets('打開某一段 → 沒有匯出鈕', (tester) async {
     await openApp(tester);
     await pick(tester);
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(MaterialApp)),
-    );
-    await container.read(previewControllerProvider.notifier).startScrub();
+    expect(button('匯出'), findsNothing);
+  });
+
+  testWidgets('拖整條時間軸中 → 匯出停用', (tester) async {
+    await openApp(tester);
+    await pickThenTimeline(tester);
+    final sequence = containerOf(tester)
+        .read(sequenceControllerProvider.notifier);
+    await sequence.startScrub();
     await tester.pump();
     expect(enabled(tester, '匯出'), isFalse);
   });
 
-  testWidgets('匯出中 → 匯出、選影片、設剪點都停用，有取消按鈕', (tester) async {
+  testWidgets('匯出中 → 匯出、播放、選影片都停用，有取消按鈕', (tester) async {
     await openApp(tester);
-    await pick(tester);
+    await pickThenTimeline(tester);
 
     await show(
       tester,
@@ -123,8 +141,7 @@ void main() {
     expect(find.textContaining('匯出中'), findsOneWidget);
     expect(enabled(tester, '匯出'), isFalse);
     expect(enabled(tester, '從相簿匯入'), isFalse);
-    expect(enabled(tester, '設為開頭'), isFalse);
-    expect(enabled(tester, '設為結尾'), isFalse);
+    expect(enabled(tester, '播放'), isFalse);
     await tap(tester, '取消匯出');
     expect(export.calls.last, 'cancel');
   });
@@ -142,9 +159,20 @@ void main() {
     expect(enabled(tester, '取消中…'), isFalse);
   });
 
-  testWidgets('存相簿中 → 沒有取消按鈕，其他仍停用', (tester) async {
+  testWidgets('打開某一段時在忙 → 設剪點停用', (tester) async {
     await openApp(tester);
     await pick(tester);
+    await show(
+      tester,
+      const ExportState(checked: true, phase: ExportPhase.exporting),
+    );
+    expect(enabled(tester, '設為開頭'), isFalse);
+    expect(enabled(tester, '設為結尾'), isFalse);
+  });
+
+  testWidgets('存相簿中 → 沒有取消按鈕，其他仍停用', (tester) async {
+    await openApp(tester);
+    await pickThenTimeline(tester);
     await show(
       tester,
       const ExportState(checked: true, phase: ExportPhase.saving),
@@ -153,12 +181,11 @@ void main() {
     expect(find.text('取消匯出'), findsNothing);
     expect(enabled(tester, '匯出'), isFalse);
     expect(enabled(tester, '從相簿匯入'), isFalse);
-    expect(enabled(tester, '設為開頭'), isFalse);
   });
 
   testWidgets('做完 → 按鈕恢復；訊息和完整錯誤可以選取複製', (tester) async {
     await openApp(tester);
-    await pick(tester);
+    await pickThenTimeline(tester);
     await show(
       tester,
       const ExportState(
@@ -173,7 +200,6 @@ void main() {
     }
     expect(enabled(tester, '匯出'), isTrue);
     expect(enabled(tester, '從相簿匯入'), isTrue);
-    expect(enabled(tester, '設為開頭'), isTrue);
   });
 
   testWidgets('還沒存的影片：沒選影片也列出來，一支一個按鈕', (tester) async {

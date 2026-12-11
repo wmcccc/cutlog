@@ -7,6 +7,7 @@ import '../logic/frame_time.dart';
 import '../logic/trim.dart';
 import '../media/preview_player.dart';
 import 'covers_controller.dart';
+import 'export_controller.dart';
 import 'sequence_controller.dart';
 import 'thumbs_controller.dart';
 
@@ -47,6 +48,8 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
           .focus(player.sequence.locate(next.shownFrame).index);
     });
     final state = ref.watch(sequenceControllerProvider);
+    // 匯出中不能播，免得跟匯出搶解碼器
+    final exporting = ref.watch(exportControllerProvider.select((s) => s.busy));
     // 一直看著它，整條畫面開著就在做縮圖
     final thumbs = ref.watch(thumbsControllerProvider);
     final error = TextStyle(color: Theme.of(context).colorScheme.error);
@@ -70,7 +73,7 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
           ),
           FilledButton(
             key: const ValueKey('sequence-play'),
-            onPressed: state.scrub != null
+            onPressed: state.scrub != null || exporting
                 ? null
                 : () => ref.read(sequenceControllerProvider.notifier).toggle(),
             child: Text(state.playing ? '暫停' : '播放'),

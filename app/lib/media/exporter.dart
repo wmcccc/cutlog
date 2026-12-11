@@ -1,9 +1,9 @@
 import 'dart:io';
+import 'dart:math';
 
 import '../logic/clip.dart';
 import '../logic/export_command.dart';
 import '../logic/video_source.dart';
-import '../logic/frame_time.dart';
 import 'media_runner.dart';
 import 'video_info.dart';
 
@@ -48,6 +48,16 @@ class CleanupReport {
   final List<String> failures;
 }
 
+/// 這次匯出應該做出什麼，驗證輸出時對照。
+class _Plan {
+  const _Plan({required this.canvas, required this.frames});
+
+  final ExportCanvas canvas;
+
+  /// 總格數（[exportFps]）。
+  final int frames;
+}
+
 /// 暫存檔（還沒驗證完的匯出）的結尾。
 const tempSuffix = '.cutlog-tmp.mp4';
 
@@ -63,13 +73,13 @@ class Exporter {
   bool _cancelRequested = false;
   FfmpegJob? _job;
 
-  /// 把 [clip] 匯出到 `<baseDirectory>/cutlog/<fileName>`。
+  /// 把 [clips]（整條時間軸）接起來匯出到 `<baseDirectory>/cutlog/<fileName>`。
   ///
   /// 檔名或上層路徑不合法丟 [ArgumentError]；剪點不合理丟 [ClipException]；
-  /// 讀不到影片資訊丟 [MediaProbeException]；使用者取消丟 [ExportCancelledException]；
-  /// 其他失敗丟 [ExportException]（訊息有完整錯誤）。
+  /// 使用者取消丟 [ExportCancelledException]；有片段打不開、其他失敗丟
+  /// [ExportException]（訊息有第幾段和完整錯誤）。
   Future<ExportResult> export(
-    Clip clip, {
+    List<Clip> clips, {
     required String baseDirectory,
     required String fileName,
   }) async {
@@ -82,7 +92,8 @@ class Exporter {
     _busy = true;
     _cancelRequested = false;
     try {
-      return await _run(clip, base: base, fileName: fileName);
+      // 複製一份：匯出途中時間軸改了也不影響這次
+      return await _run(List.of(clips), base: base, fileName: fileName);
     } finally {
       _busy = false;
       _job = null;
@@ -136,18 +147,34 @@ class Exporter {
   // ---------------------------------------------------------------------------
 
   Future<ExportResult> _run(
-    Clip clip, {
+    List<Clip> clips, {
     required String base,
     required String fileName,
   }) async {
-    _checkSource(clip.file);
+    if (clips.isEmpty) throw const ExportException('時間軸沒有片段，不能匯出');
     final cutlogDir = '$base/cutlog';
     _prepareDirectories(base, cutlogDir);
     final finalPath = '$cutlogDir/$fileName';
     _checkFinalPathFree(finalPath);
 
-    final info = await readVideoInfo(runner, clip.file);
-    validateClip(clip, videoLength: info.lengthInFrames);
+    final infos = await _readSources(clips);
+    final sources = [
+      for (var i = 0; i < clips.length; i++)
+        ExportSource(
+          clip: clips[i],
+          videoLength: infos[i].lengthInFrames,
+          hasAudio: infos[i].hasAudio,
+        ),
+    ];
+    final plan = _Plan(
+      canvas: exportCanvas([
+        for (final info in infos)
+          (width: info.displayWidth, height: info.displayHeight),
+      ]),
+      frames: exportFrameCounts(clips).fold(0, (sum, n) => sum + n),
+    );
+    // 用所有片段裡最大的位元率：寧願檔案大，不讓畫質掉
+    final bitrate = infos.map((i) => i.bitrate).reduce(max);
 
     final tmpPath = tempPathFor(finalPath);
     final staleError = await _deleteIfExists(tmpPath);
@@ -159,13 +186,13 @@ class Exporter {
         if (_cancelRequested) throw const ExportCancelledException();
 
         final args = buildExportArguments(
-          clip,
-          videoLength: info.lengthInFrames,
-          bitrate: info.bitrate,
+          sources,
+          canvas: plan.canvas,
+          bitrate: bitrate,
           outputPath: tmpPath,
           encoder: encoder,
         );
-        final failure = await _attempt(clip, info, args, tmpPath, encoder);
+        final failure = await _attempt(plan, args, tmpPath, encoder);
         if (failure == null) {
           await _publish(tmpPath, finalPath);
           return ExportResult(
@@ -201,11 +228,44 @@ class Exporter {
     }
   }
 
+  /// 讀每一段原片的資訊（同一支只讀一次）。有打不開的就全部列出來、不匯出。
+  Future<List<VideoInfo>> _readSources(List<Clip> clips) async {
+    final read = <String, VideoInfo>{};
+    final broken = <String, Object>{};
+    final infos = <VideoInfo>[];
+    final problems = <String>[];
+    for (var i = 0; i < clips.length; i++) {
+      if (_cancelRequested) throw const ExportCancelledException();
+      final file = clips[i].file;
+      if (!read.containsKey(file) && !broken.containsKey(file)) {
+        try {
+          _checkSource(file);
+          read[file] = await readVideoInfo(runner, file);
+        } on ExportException catch (e) {
+          broken[file] = e;
+        } on MediaProbeException catch (e) {
+          broken[file] = e;
+        }
+      }
+      if (read[file] case final info?) {
+        infos.add(info);
+      } else {
+        problems.add('第 ${i + 1} 段打不開：\n${broken[file]}');
+      }
+    }
+    if (_cancelRequested) throw const ExportCancelledException();
+    if (problems.isNotEmpty) {
+      throw ExportException(
+        '有 ${problems.length} 段打不開，沒有匯出。\n\n${problems.join('\n\n')}',
+      );
+    }
+    return infos;
+  }
+
   /// 跑一次 FFmpeg 並驗證輸出。成功回傳 null，失敗回傳完整的失敗說明。
   /// 使用者取消時清掉暫存檔並丟 [ExportCancelledException]。
   Future<String?> _attempt(
-    Clip clip,
-    VideoInfo source,
+    _Plan plan,
     List<String> args,
     String tmpPath,
     Encoder encoder,
@@ -240,7 +300,7 @@ class Exporter {
           '指令：$command\n輸出：\n${result.output}';
     }
 
-    final problem = await _verifyOutput(clip, source, tmpPath);
+    final problem = await _verifyOutput(plan, tmpPath);
     if (problem != null) {
       return '用 $name 匯出失敗：FFmpeg 回報成功，但輸出檔不能用：$problem\n'
           '指令：$command\n輸出：\n${result.output}';
@@ -249,11 +309,7 @@ class Exporter {
   }
 
   /// 輸出檔沒問題回傳 null，否則回傳原因。
-  Future<String?> _verifyOutput(
-    Clip clip,
-    VideoInfo source,
-    String tmpPath,
-  ) async {
+  Future<String?> _verifyOutput(_Plan plan, String tmpPath) async {
     final file = File(tmpPath);
     if (!file.existsSync()) return '沒有產生輸出檔 $tmpPath';
     if (file.lengthSync() == 0) return '輸出檔是空的（0 位元組）：$tmpPath';
@@ -265,25 +321,24 @@ class Exporter {
       return e.message;
     }
 
-    final expected = frameToSeconds(clip.end - clip.start);
-    // 允許差 2 格：原片實際幀率常略高於 60（例如 60.024），8 秒會多出 1 格；
+    final expected = plan.frames / exportFps;
+    // 每段的格數是指令指定的，只允許差 1 格；
     // 再加 0.00001 秒，因為 ffprobe 的長度只印到小數點後 6 位。
-    final tolerance = 2 / source.fps + 0.00001;
+    const tolerance = 1 / exportFps + 0.00001;
     if ((output.videoSeconds - expected).abs() > tolerance) {
       return '長度不對：應該是 $expected 秒，實際 ${output.videoSeconds} 秒'
           '（誤差上限 $tolerance 秒）';
     }
-    if (output.displayWidth != source.displayWidth ||
-        output.displayHeight != source.displayHeight) {
-      return '解析度（轉正後）不對：原片 ${source.displayWidth}×${source.displayHeight}，'
+    final canvas = plan.canvas;
+    if (output.displayWidth != canvas.width ||
+        output.displayHeight != canvas.height) {
+      return '解析度（轉正後）不對：應該是 $canvas，'
           '輸出 ${output.displayWidth}×${output.displayHeight}';
     }
-    if ((output.fps - source.fps).abs() > 0.5) {
-      return '幀率不對：原片 ${source.fps}，輸出 ${output.fps}';
+    if ((output.fps - exportFps).abs() > 0.5) {
+      return '幀率不對：應該是 $exportFps，輸出 ${output.fps}';
     }
-    if (source.hasAudio && !output.hasAudio) {
-      return '原片有聲音，輸出的音軌不見了';
-    }
+    if (!output.hasAudio) return '輸出沒有音軌';
     return null;
   }
 

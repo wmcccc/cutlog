@@ -20,6 +20,7 @@ cd /mnt/c/Users/ninaw/platform-tools
 ./adb.exe -P 5038 logcat -d -s flutter
 ```
 - 手機測試版（`device_test`）的 `--dart-define`：`FORCE_X264`、`GALLERY_ONLY`、`P6_ONLY`（都是 `=true`；不加就跑匯出的自動測試）。
+- 驗「相簿位置（content URI）多段匯出」不用點選片器：4 支測試影片（規格見 `device_test/main.dart` 的 `_safTimeline`）推到 `Movies/cutlog-m3/`，查出 `_id` 後打包加 `--dart-define=SAF_IDS=a,b,c,d的編號`；成品在 `Movies/cutlog/saf_timeline.mp4`，看完刪掉。
 
 ## 注意事項
 - 能自動做的測試 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器。

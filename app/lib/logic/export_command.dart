@@ -5,36 +5,192 @@ import 'video_source.dart';
 /// 用哪種編碼器：硬體（h264_mediacodec）或軟體（x264）。
 enum Encoder { hardware, software }
 
-/// 把一個片段變成 FFmpeg 匯出指令的參數（只產生參數，不執行）。
+/// 匯出的幀率（產品第 47 題：先固定 30fps）。
+const int exportFps = 30;
+
+/// 時間軸上的一段，加上匯出時要知道的原片資訊。
+class ExportSource {
+  const ExportSource({
+    required this.clip,
+    required this.videoLength,
+    required this.hasAudio,
+  });
+
+  final Clip clip;
+
+  /// 原片長度（格數），用來檢查剪點。
+  final int videoLength;
+
+  /// 原片沒有聲音時，那段放靜音。
+  final bool hasAudio;
+}
+
+/// 匯出影片的寬高（轉正後看到的）。
+class ExportCanvas {
+  const ExportCanvas(this.width, this.height);
+
+  final int width;
+  final int height;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ExportCanvas && other.width == width && other.height == height;
+
+  @override
+  int get hashCode => Object.hash(width, height);
+
+  @override
+  String toString() => '$width×$height';
+}
+
+/// 決定匯出畫面大小。[sizes] 是每段轉正後的寬高，照時間軸順序。
+///
+/// 規則（`specs/product.md`「匯出」）：方向和比例跟第一段；短邊預設 1080，
+/// 但不超過最大的片段（不放大）；全部是 4K（短邊至少 2160）時是 4K。
+/// 寬高一律是偶數（yuv420p 的要求）。
+ExportCanvas exportCanvas(List<({int width, int height})> sizes) {
+  if (sizes.isEmpty) throw ArgumentError('時間軸沒有片段，不能決定匯出大小');
+  for (final size in sizes) {
+    if (size.width <= 0 || size.height <= 0) {
+      throw ArgumentError('片段的寬高不正確：${size.width}×${size.height}');
+    }
+  }
+  int shortOf(({int width, int height}) s) =>
+      s.width < s.height ? s.width : s.height;
+
+  final shorts = sizes.map(shortOf);
+  final int target;
+  if (shorts.every((s) => s >= 2160)) {
+    target = 2160;
+  } else {
+    final largest = shorts.reduce((a, b) => a > b ? a : b);
+    target = largest < 1080 ? largest : 1080;
+  }
+
+  final first = sizes.first;
+  final firstShort = shortOf(first);
+  final firstLong = first.width < first.height ? first.height : first.width;
+  final shortSide = _even(target);
+  // 用整數算長邊，避免小數誤差：短邊 × 第一段長邊 ÷ 第一段短邊，四捨五入
+  final longSide = _even(
+    (target * firstLong * 2 + firstShort) ~/ (firstShort * 2),
+  );
+  return first.width < first.height
+      ? ExportCanvas(shortSide, longSide)
+      : ExportCanvas(longSide, shortSide);
+}
+
+/// 往下取到偶數，最小 2。
+int _even(int value) => value < 2 ? 2 : value - value % 2;
+
+/// 把整條時間軸變成一次 FFmpeg 匯出指令的參數（只產生參數，不執行）。
+///
+/// 每段用 `-ss`／`-t` 讀進來，各自換成 [exportFps]、切到剪點長度、縮放加黑邊，
+/// 再用 concat 接起來，只編碼一次。沒聲音的段放靜音，輸出一定有聲音。
 ///
 /// 每個選項都是獨立的一項，路徑有空格或引號也不會出錯。
-/// 剪點不合理時丟出 [ClipException]；路徑或位元率有問題時丟出 [ArgumentError]。
+/// 剪點不合理時丟出 [ClipException]（訊息有第幾段）；其他問題丟出 [ArgumentError]。
 /// [encoder] 預設是硬體編碼；x264 不用位元率，但位元率仍要大於 0（兩條路規則一致）。
-/// 好幾個錯誤同時發生時，只報第一個，順序：片段 → 輸入路徑 → 輸出路徑 → 位元率。
+/// 好幾個錯誤同時發生時，只報第一個，順序：
+/// 沒有片段 → 各段（片段 → 輸入路徑）→ 畫面大小 → 輸出路徑 → 位元率。
 List<String> buildExportArguments(
-  Clip clip, {
-  required int videoLength,
+  List<ExportSource> sources, {
+  required ExportCanvas canvas,
   required int bitrate,
   required String outputPath,
   Encoder encoder = Encoder.hardware,
 }) {
-  validateClip(clip, videoLength: videoLength);
-  _checkInputPath(clip.file);
-  _checkOutputPath(outputPath, input: clip.file);
+  if (sources.isEmpty) throw ArgumentError('時間軸沒有片段，不能匯出');
+  for (var i = 0; i < sources.length; i++) {
+    final source = sources[i];
+    try {
+      validateClip(source.clip, videoLength: source.videoLength);
+    } on ClipException catch (e) {
+      throw ClipException('第 ${i + 1} 段：${e.message}');
+    }
+    _checkInputPath(source.clip.file, index: i);
+  }
+  if (canvas.width <= 0 ||
+      canvas.height <= 0 ||
+      canvas.width.isOdd ||
+      canvas.height.isOdd) {
+    throw ArgumentError('匯出畫面大小必須是正的偶數：$canvas');
+  }
+  _checkOutputPath(outputPath, inputs: [for (final s in sources) s.clip.file]);
   if (bitrate <= 0) {
     throw ArgumentError('位元率必須大於 0：$bitrate');
   }
 
   return [
     '-n', // 輸出檔已存在時由 ffmpeg 拒絕，不覆蓋
-    '-ss', _seconds(clip.start),
-    '-t', _seconds(clip.end - clip.start), // 用格數相減再換算，避免四捨五入的誤差
-    '-i', clip.file,
+    for (final source in sources) ...[
+      '-ss', _seconds(source.clip.start),
+      // 用格數相減再換算，避免四捨五入的誤差
+      '-t', _seconds(source.clip.end - source.clip.start),
+      '-i', source.clip.file,
+    ],
+    '-filter_complex', _filterGraph(sources, canvas),
+    '-map', '[v]',
+    '-map', '[a]',
     ..._videoOptions(encoder, bitrate),
     '-c:a', 'aac',
     '-b:a', '192k',
     outputPath,
   ];
+}
+
+/// 匯出時每段要幾格（[exportFps]）。
+///
+/// 按整條累計的位置分配：剪點是 1/60 秒、匯出是 1/30 秒，每段各自進位
+/// 的話誤差會一段一段累加。每段至少 1 格。
+List<int> exportFrameCounts(List<Clip> clips) {
+  const perFrame = framesPerSecond ~/ exportFps;
+  var source = 0;
+  var used = 0;
+  final counts = <int>[];
+  for (final clip in clips) {
+    source += clip.end - clip.start;
+    final wanted = (source + perFrame ~/ 2) ~/ perFrame - used;
+    final count = wanted < 1 ? 1 : wanted;
+    counts.add(count);
+    used += count;
+  }
+  return counts;
+}
+
+/// 每段：影像換幀率、切長度、縮放加黑邊；聲音統一格式、補滿或切到同樣長度。
+/// 最後全部接起來成為 [v]、[a]。
+String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
+  final w = canvas.width;
+  final h = canvas.height;
+  const audioFormat = 'aformat=sample_fmts=fltp:channel_layouts=stereo';
+  final parts = <String>[];
+  final pairs = StringBuffer();
+  final counts = exportFrameCounts([for (final s in sources) s.clip]);
+  const samplesPerFrame = 48000 ~/ exportFps;
+  for (var i = 0; i < sources.length; i++) {
+    final source = sources[i];
+    final samples = counts[i] * samplesPerFrame;
+    // 換幀率後照格數切：原片實際幀率不是整數（如 60.024）時 FFmpeg 會多收
+    // 1 格；tpad 是反過來少 1 格時用最後一格補上
+    parts.add(
+      '[$i:v]fps=$exportFps,tpad=stop_mode=clone:stop_duration=1,'
+      'trim=end_frame=${counts[i]},setpts=PTS-STARTPTS,'
+      'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+      'pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p'
+      '[v$i]',
+    );
+    parts.add(
+      source.hasAudio
+          ? '[$i:a]aresample=48000,$audioFormat,apad,'
+                'atrim=end_sample=$samples,asetpts=PTS-STARTPTS[a$i]'
+          : 'anullsrc=channel_layout=stereo:sample_rate=48000,'
+                '$audioFormat,atrim=end_sample=$samples[a$i]',
+    );
+    pairs.write('[v$i][a$i]');
+  }
+  parts.add('${pairs}concat=n=${sources.length}:v=1:a=1[v][a]');
+  return parts.join(';');
 }
 
 /// 影像編碼的參數。x264 用 crf 控制畫質，不用位元率。
@@ -61,16 +217,16 @@ List<String> _videoOptions(Encoder encoder, int bitrate) {
 String _seconds(int frames) => frameToSeconds(frames).toStringAsFixed(6);
 
 /// 輸入可以是檔案路徑或相簿位置；輸出只能是檔案路徑。
-void _checkInputPath(String path) {
+void _checkInputPath(String path, {required int index}) {
   if (!path.startsWith('/') && !isContentUri(path)) {
-    throw ArgumentError('輸入路徑必須是絕對路徑（以 / 開頭）：$path');
+    throw ArgumentError('第 ${index + 1} 段的路徑必須是絕對路徑（以 / 開頭）：$path');
   }
   if (path.contains('\u0000')) {
-    throw ArgumentError('輸入路徑含有空字元，不能使用');
+    throw ArgumentError('第 ${index + 1} 段的路徑含有空字元，不能使用');
   }
 }
 
-void _checkOutputPath(String path, {required String input}) {
+void _checkOutputPath(String path, {required List<String> inputs}) {
   if (path.trim().isEmpty) {
     throw ArgumentError('輸出路徑是空的');
   }
@@ -84,7 +240,7 @@ void _checkOutputPath(String path, {required String input}) {
   if (!path.endsWith('.mp4')) {
     throw ArgumentError('輸出檔必須是 .mp4（副檔名只能小寫）：$path');
   }
-  if (path == input) {
+  if (inputs.contains(path)) {
     throw ArgumentError('輸出不能跟原片是同一個檔案：$path');
   }
 }

@@ -221,15 +221,11 @@ void main() {
       expect(cell(19), findsOneWidget);
     });
 
-    testWidgets('26. 還沒點任何一段：提示、沒有剪點與匯出可用', (tester) async {
+    testWidgets('26. 還沒點任何一段：提示、沒有剪點按鈕', (tester) async {
       store.stored = [rec(1)];
       await show(tester);
       expect(find.text('點下面的一段來打開'), findsOneWidget);
       expect(find.text('設為開頭'), findsNothing);
-      final export = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, '匯出'),
-      );
-      expect(export.onPressed, isNull);
     });
 
     testWidgets('27. 點一格：有框、預覽換成那段', (tester) async {
