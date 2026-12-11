@@ -191,9 +191,10 @@ class ThumbsController extends Notifier<ThumbsState> {
     if (listEquals(paths, _paths) && _paths.isNotEmpty) return;
     _paths = paths;
     _needsPrune = true;
-    final used = paths.toSet();
     final work = _work;
-    if (work != null && !used.contains(work.path)) _stopWork();
+    if (work != null && !paths.contains(work.path)) _stopWork();
+    // 刪掉的段復原回來不用重做：復原紀錄裡的也留著
+    final used = {...paths, ..._undoable()};
     if (state.videos.keys.any((path) => !used.contains(path))) {
       state = ThumbsState({
         for (final entry in state.videos.entries)
@@ -202,6 +203,9 @@ class ThumbsController extends Notifier<ThumbsState> {
     }
     _wake();
   }
+
+  Set<String> _undoable() =>
+      ref.read(timelineControllerProvider.notifier).filesInHistory;
 
   void _follow(ImportState next) {
     if (next is! ImportLoaded) {
@@ -278,7 +282,7 @@ class ThumbsController extends Notifier<ThumbsState> {
     _needsPrune = false;
     try {
       final opened = _opened?.path;
-      final problems = await _store.prune({..._paths, ?opened});
+      final problems = await _store.prune({..._paths, ..._undoable(), ?opened});
       if (problems.isEmpty || !ref.mounted) return;
       state = ThumbsState(state.videos, [...state.warnings, ...problems]);
     } catch (e, stack) {

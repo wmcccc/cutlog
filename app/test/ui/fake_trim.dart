@@ -52,25 +52,38 @@ class FakeTimelineStore implements TimelineStore {
   }
 
   @override
-  Future<List<Clip>> append(Clip clip) async {
-    final changed = appendClip(await load() ?? const [], clip);
+  Future<List<Clip>> append(Clip clip) =>
+      change((clips) => appendClip(clips, clip));
+
+  @override
+  Future<List<Clip>> appendAll(List<Clip> added) =>
+      change((clips) => [...clips, ...added]);
+
+  @override
+  Future<List<Clip>> replaceAt(int index, Clip clip) =>
+      change((clips) => replaceClip(clips, index, clip));
+
+  @override
+  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async {
+    final before = await load() ?? const <Clip>[];
+    final changed = edit(before);
     await save(changed);
+    final used = {for (final c in changed) c.file};
+    pending = {
+      ...pending,
+      for (final c in before)
+        if (!c.file.startsWith('content://')) c.file,
+    }.difference(used);
     return changed;
   }
 
-  @override
-  Future<List<Clip>> appendAll(List<Clip> added) async {
-    final changed = [...await load() ?? const <Clip>[], ...added];
-    await save(changed);
-    return changed;
-  }
+  Set<String> pending = {};
 
   @override
-  Future<List<Clip>> replaceAt(int index, Clip clip) async {
-    final changed = replaceClip(await load() ?? const [], index, clip);
-    await save(changed);
-    return changed;
-  }
+  Future<Set<String>> pendingDeletes() async => pending;
+
+  @override
+  Future<void> setPendingDeletes(Set<String> files) async => pending = files;
 }
 
 /// 假的收檔器：預設原路徑照用。
@@ -102,7 +115,10 @@ class FakeVideoKeeper implements VideoKeeper {
     orphanAsked = inUse;
     if (orphanError case final e?) throw e;
     if (orphanGate case final gate?) await gate.future;
-    return orphans;
+    return [
+      for (final file in orphans)
+        if (!inUse.contains(file)) file,
+    ];
   }
 
   @override

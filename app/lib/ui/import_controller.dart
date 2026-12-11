@@ -277,11 +277,16 @@ class ImportController extends Notifier<ImportState> {
     } catch (e, stack) {
       if (!ref.mounted) return;
       String? problem;
-      // 同一支影片的別段還在用，權限不能放
-      final used = ref
-          .read(timelineControllerProvider)
-          .clips
-          .any((c) => c.file == path);
+      // 同一支影片的別段還在用、或復原可能用到，權限不能放
+      final used =
+          ref
+              .read(timelineControllerProvider)
+              .clips
+              .any((c) => c.file == path) ||
+          ref
+              .read(timelineControllerProvider.notifier)
+              .filesInHistory
+              .contains(path);
       if (!used) {
         try {
           await content.release(path);

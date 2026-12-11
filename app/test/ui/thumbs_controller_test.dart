@@ -380,6 +380,21 @@ void main() {
       expect(env.store.pruned.last, isEmpty);
     });
 
+    test('刪掉的段：縮圖留著，復原回來不重做', () async {
+      final env = Env();
+      await env.start([pathA, pathB]);
+      await env.done(0);
+      await env.done(1);
+      final timeline = env.container.read(timelineControllerProvider.notifier);
+      await timeline.remove(0, clip(pathA));
+      await pumpEventQueue();
+      expect(env.store.pruned.last, contains(pathA));
+      await timeline.undo();
+      await pumpEventQueue();
+      expect(env.started, [pathA, pathB]);
+      expect(env.state[pathA]?.settled, isTrue);
+    });
+
     test('開始前先整理：只留時間軸用到的', () async {
       final env = Env();
       await env.start([pathA, pathB]);

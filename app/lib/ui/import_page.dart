@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'clip_strip.dart';
 import 'covers_controller.dart';
+import 'edit_bar.dart';
 import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
@@ -99,6 +100,7 @@ class ImportPage extends ConsumerWidget {
                 ),
               ),
             ),
+            const EditBar(),
             const ClipStrip(),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

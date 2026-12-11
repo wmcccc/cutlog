@@ -144,20 +144,16 @@ void main() {
     expect(runner.ffmpegCalls, hasLength(1));
   });
 
-  test('64b. 開頭改了：做新的、刪舊的；別支影片的封面不動', () async {
-    final other = const Clip(file: '/videos/rec_10.mp4', start: 12, end: 50);
-    await maker().make(other);
+  test('64b. 同一支影片不同開頭（分割、復原）的封面都留著，開 app 才清', () async {
     await maker().make(clip);
-
-    final result = await maker().make(
+    await maker().make(
       const Clip(file: '/videos/rec_100.mp4', start: 30, end: 300),
     );
 
-    expect(result.warning, isNull);
     final names = Directory(
       '${dir.path}/covers',
     ).listSync().map((e) => e.uri.pathSegments.last).toList()..sort();
-    expect(names, ['rec_100@30.jpg', 'rec_10@12.jpg']);
+    expect(names, ['rec_100@12.jpg', 'rec_100@30.jpg']);
   });
 
   test('65. 已經做好的（重開 app）不重做', () async {

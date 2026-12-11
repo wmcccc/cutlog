@@ -137,10 +137,7 @@ class CoversController extends Notifier<CoversState> {
           if (!ref.mounted) return;
           state = CoversState(
             ready: {...state.ready, key: result.path},
-            errors: {
-              ...state.errors,
-              if (result.warning != null) '$key (舊封面)': result.warning!,
-            },
+            errors: state.errors,
             unreadable: state.unreadable,
           );
         } catch (e, stack) {

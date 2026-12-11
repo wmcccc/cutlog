@@ -35,6 +35,46 @@ void main() {
       await db.close();
     });
 
+    group('下次開 app 要刪的影片', () {
+      const rec = Clip(file: '/app/videos/rec_1.mp4', start: 0, end: 60);
+      const half = Clip(file: '/app/videos/rec_1.mp4', start: 30, end: 60);
+      const gallery = Clip(file: 'content://media/7', start: 0, end: 60);
+
+      test('改掉後時間軸完全不用的檔案才記；相簿位置不記', () async {
+        await store.save([rec, half, gallery]);
+        await store.change((_) => [half, gallery]);
+        expect(await store.pendingDeletes(), isEmpty);
+        await store.change((_) => []);
+        expect(await store.pendingDeletes(), {rec.file});
+      });
+
+      test('又放回時間軸（復原）就拿掉', () async {
+        await store.save([rec]);
+        await store.change((_) => []);
+        await store.change((_) => [rec]);
+        expect(await store.pendingDeletes(), isEmpty);
+      });
+
+      test('清空（save）不記', () async {
+        await store.save([rec]);
+        await store.save([]);
+        expect(await store.pendingDeletes(), isEmpty);
+      });
+
+      test('紀錄讀不懂：丟錯，時間軸不變；重設後可以再改', () async {
+        await store.save([rec]);
+        await db
+            .into(db.timelines)
+            .insert(TimelinesCompanion.insert(id: const Value(2), json: '壞掉'));
+        await expectLater(store.pendingDeletes(), throwsA(anything));
+        await expectLater(store.change((_) => []), throwsA(anything));
+        expectSame(await store.load(), [rec]);
+        await store.setPendingDeletes({});
+        await store.change((_) => []);
+        expect(await store.pendingDeletes(), {rec.file});
+      });
+    });
+
     test('appendAll：一次加好幾段，照順序接在原有的後面（案例 78）', () async {
       await store.save([clipA]);
       final result = await store.appendAll([clipB, clipA]);

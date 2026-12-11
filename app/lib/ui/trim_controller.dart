@@ -62,6 +62,9 @@ class TrimController extends Notifier<TrimState> {
   /// 每要求存一次加 1；只有最新那次的結果顯示在畫面上。
   int _latest = 0;
 
+  /// 目前排著的存檔都做完。
+  Future<void> get saved => _queue;
+
   @override
   TrimState build() {
     ref.listen<ImportState>(importControllerProvider, (_, next) {

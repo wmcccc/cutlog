@@ -136,6 +136,9 @@ class SequenceController extends Notifier<SequenceState> {
     return const SequenceState();
   }
 
+  /// 下次開整條時播放線停在 [frame]（分割、刪除時用，這時在看單段）。
+  void jumpTo(int frame) => _frame = frame;
+
   /// 照目前的時間軸和「有沒有打開某一段」決定要不要開播放器。
   void _sync() {
     final shown = ref.read(importControllerProvider);
