@@ -1,4 +1,4 @@
-/// 打開時間軸上的一段（docs/archive/02-recording.md 6c 的案例 33～50）和剪點只存回那一段。
+/// 打開時間軸上的一段和剪點只存回那一段。
 library;
 
 import 'dart:async';
