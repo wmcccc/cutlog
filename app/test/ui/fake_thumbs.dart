@@ -15,6 +15,9 @@ class FakeThumbStore implements ThumbStore {
 
   /// 下一次 [open] 要丟的錯誤。
   Object? openError;
+
+  /// 依路徑決定 [open] 要不要丟錯（錯誤訊息帶路徑才分得出是哪一支）。
+  bool failWithPath = false;
   Object? markError;
   List<String> pruneProblems = const [];
   final pruned = <Set<String>>[];
@@ -33,6 +36,7 @@ class FakeThumbStore implements ThumbStore {
     openGate = null;
     if (gate != null) await gate.future;
     if (openError case final e?) throw e;
+    if (failWithPath) throw StateError('縮圖壞了 $videoPath');
     return ThumbPlace(
       directory: '/t$videoPath',
       coarse: cached?.$1,

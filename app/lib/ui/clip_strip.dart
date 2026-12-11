@@ -153,9 +153,11 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
                     selected: index == selected,
                     failed: index == failed,
                     cover: covers.ready[CoverMaker.nameFor(clips[index])],
-                    coverError: covers.errors.containsKey(
-                      CoverMaker.nameFor(clips[index]),
-                    ),
+                    coverError:
+                        covers.unreadable.contains(clips[index].file) ||
+                        covers.errors.containsKey(
+                          CoverMaker.nameFor(clips[index]),
+                        ),
                     onTap: exporting
                         ? null
                         : () => ref

@@ -182,7 +182,13 @@ List<Override> trimOverrides({
   /// 整條預覽用的播放器（跟單段預覽的分開）和聲音焦點。
   FakePlayerFactory? sequencePlayers,
   FakeAudioFocus? focus,
+
+  /// 這些影片當作原檔讀不到。
+  Set<String> missing = const {},
 }) => [
+  videoCheckProvider.overrideWithValue((file) async {
+    if (missing.contains(file)) throw StateError('原檔不見了：$file');
+  }),
   sequencePlayerFactoryProvider.overrideWithValue(
     (sequencePlayers ?? FakePlayerFactory()).call,
   ),

@@ -67,6 +67,11 @@ class SequencePlayer extends ChangeNotifier {
   int get frame => _frame;
   bool get playing => _playing;
 
+  final _broken = <int>{};
+
+  /// 第 [index] 段開過而且知道播不了（沒開過的算好的）。
+  bool isBroken(int index) => _broken.contains(index);
+
   /// 目前這段的完整錯誤；沒問題是 null。
   String? get error => _active?.failure;
 
@@ -197,7 +202,7 @@ class SequencePlayer extends ChangeNotifier {
 
   _Slot _open(int index) {
     final file = _clip(index).file;
-    final slot = _Slot(index, file, _factory(file));
+    final slot = _Slot(index, file, _factory(file), _broken.add);
     slot.ready = () async {
       try {
         await slot.player.open();
@@ -388,8 +393,9 @@ class SequencePlayer extends ChangeNotifier {
 
 /// 一個播放器和它在放哪一段。
 class _Slot {
-  _Slot(this.index, this.file, this.player);
+  _Slot(this.index, this.file, this.player, this.onFail);
 
+  final void Function(int index) onFail;
   int index;
   final String file;
   final PreviewPlayer player;
@@ -402,6 +408,7 @@ class _Slot {
   String? failure;
 
   void fail(Object error, StackTrace stack) {
+    onFail(index);
     failure ??= '第 ${index + 1} 段播不了\n檔案：$file\n$error\n$stack';
   }
 

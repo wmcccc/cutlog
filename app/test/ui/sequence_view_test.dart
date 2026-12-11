@@ -28,14 +28,16 @@ const clips = [
 ];
 
 class Page {
-  Page(this.tester, {FakePlayerFactory? players})
+  Page(this.tester, {FakePlayerFactory? players, this.missing = const {}})
     : players = players ?? FakePlayerFactory();
 
+  final Set<String> missing;
   final WidgetTester tester;
   final FakePlayerFactory players;
   final focus = FakeAudioFocus();
   final store = FakeTimelineStore();
   final thumbs = FakeThumbStarter();
+  final thumbStore = FakeThumbStore();
   late ProviderContainer container;
 
   Future<void> show([List<Clip> list = clips]) async {
@@ -50,6 +52,7 @@ class Page {
             store: store,
             sequencePlayers: players,
             focus: focus,
+            missing: missing,
           ),
           fakeExport(),
           videoPickerProvider.overrideWithValue(
@@ -64,7 +67,7 @@ class Page {
           previewPlayerFactoryProvider.overrideWithValue(
             FakePlayerFactory().call,
           ),
-          thumbStoreProvider.overrideWithValue(FakeThumbStore()),
+          thumbStoreProvider.overrideWithValue(thumbStore),
           thumbStarterProvider.overrideWithValue(thumbs.call),
         ],
         child: const MaterialApp(home: ImportPage()),
@@ -252,6 +255,43 @@ void main() {
     );
     expect(video.width, closeTo(before.width, 0.5));
     expect(video.height, closeTo(before.width * 1080 / 1920, 0.5));
+  });
+
+  testWidgets('拖到原檔讀不到的片段：只有黑畫面', (tester) async {
+    final page = Page(tester, missing: {'/videos/b.mp4'});
+    // 縮圖也會為同一支不見的影片報錯，不用再顯示一次
+    page.thumbStore.failWithPath = true;
+    await page.show();
+    expect(find.textContaining('縮圖壞了 /videos/a.mp4'), findsOneWidget);
+    expect(find.textContaining('縮圖壞了 /videos/b.mp4'), findsNothing);
+    // 格子上有圖示，頁面上沒有一長串錯誤
+    expect(find.byIcon(Icons.image_not_supported), findsOneWidget);
+    expect(find.textContaining('原檔不見了'), findsNothing);
+    final gesture = await page.dragStrip(400);
+    expect(find.byKey(const ValueKey('sequence-broken')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sequence-thumb')), findsNothing);
+    expect(find.text('縮圖準備中'), findsNothing);
+    expect(find.text('縮圖失敗'), findsNothing);
+    await page.release(gesture);
+  });
+
+  testWidgets('拖到播放器開不起來的片段：只有黑畫面；拖回好的片段照常', (tester) async {
+    final page = Page(
+      tester,
+      players: FakePlayerFactory(
+        (source) => FakePreviewPlayer(
+          source,
+          openError: source == '/videos/b.mp4' ? StateError('不見了') : null,
+        ),
+      ),
+    );
+    await page.show();
+    final gesture = await page.dragStrip(400);
+    expect(find.byKey(const ValueKey('sequence-broken')), findsOneWidget);
+    await gesture.moveBy(const Offset(300, 0));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('sequence-broken')), findsNothing);
+    await page.release(gesture);
   });
 
   testWidgets('打不開的片段：畫面上顯示完整錯誤', (tester) async {

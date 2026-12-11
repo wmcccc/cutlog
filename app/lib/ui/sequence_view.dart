@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/frame_time.dart';
 import '../logic/trim.dart';
 import '../media/preview_player.dart';
+import 'covers_controller.dart';
 import 'sequence_controller.dart';
 import 'thumbs_controller.dart';
 
@@ -50,6 +51,10 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
     final thumbs = ref.watch(thumbsControllerProvider);
     final error = TextStyle(color: Theme.of(context).colorScheme.error);
     final player = state.player;
+    // 原檔不見的片段，格子上已經有圖示，不用再列縮圖的錯誤
+    final unreadable = ref.watch(
+      coversControllerProvider.select((s) => s.unreadable),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -71,10 +76,11 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
             child: Text(state.playing ? '暫停' : '播放'),
           ),
           for (final problem in {
-            for (final clip in player.sequence.clips) ...[
-              ...?thumbs[clip.file]?.errors,
-              ...?thumbs[clip.file]?.warnings,
-            ],
+            for (final clip in player.sequence.clips)
+              if (!unreadable.contains(clip.file)) ...[
+                ...?thumbs[clip.file]?.errors,
+                ...?thumbs[clip.file]?.warnings,
+              ],
             ...thumbs.warnings,
           })
             SelectableText(problem, style: error),
@@ -144,6 +150,17 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
   Widget _thumb(SequenceState state, ThumbsState thumbs, int frame) {
     final sequence = state.player!.sequence;
     final at = sequence.locate(frame);
+    // 知道打不開的段落只給黑畫面：存著的舊縮圖是已經不在的影片
+    final unreadable = ref.watch(
+      coversControllerProvider.select((s) => s.unreadable),
+    );
+    if (state.player!.isBroken(at.index) ||
+        unreadable.contains(sequence.clips[at.index].file)) {
+      return const ColoredBox(
+        key: ValueKey('sequence-broken'),
+        color: Colors.black,
+      );
+    }
     final video = thumbs[sequence.clips[at.index].file];
     final file = video?.fileAt(frameToDuration(at.sourceFrame));
     if (file == null) {
