@@ -242,24 +242,22 @@ void main() {
     expect(state().scrub, isNull);
   });
 
-  test('打開某一段：整條的播放器全部關掉、放掉焦點；回整條停在原位置', () async {
+  test('選一段：整條照開、位置不變，再點同一段取消', () async {
     await start();
     await controller().startScrub();
     controller().scrubTo(240);
     await controller().endScrub();
-    await controller().toggle();
+    final player = state().player;
 
     await import().open(0);
     await pumpEventQueue();
-    expect(state().player, isNull);
-    expect(state().playing, isFalse);
-    expect(players.created.every((p) => p.closed), isTrue);
-    expect(focus.calls.last, 'release');
-
-    import().reset();
-    await pumpEventQueue();
+    expect(state().player, same(player));
     expect(state().frame, 240);
-    expect(playing('/b.mp4').position, const Duration(seconds: 1));
+
+    await import().open(0);
+    await pumpEventQueue();
+    expect(state().player, same(player));
+    expect(state().frame, 240);
   });
 
   test('開相簿時整條留著；按取消不重開', () async {

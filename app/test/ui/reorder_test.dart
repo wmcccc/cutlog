@@ -2,7 +2,6 @@ import 'package:app/logic/clip.dart';
 import 'package:app/main.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/gestures.dart';
@@ -45,7 +44,6 @@ Future<void> openApp(WidgetTester tester, {List<Clip>? clips}) async {
             onProbe: (args) => okResult(args, probeJson()),
           ),
         ),
-        previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(
@@ -143,11 +141,16 @@ void main() {
     expect(store.saved, isEmpty);
   });
 
-  testWidgets('點一下仍是打開；一般左右拖不會進換順序', (tester) async {
+  testWidgets('點一下仍是選取；一般左右拖不會進換順序', (tester) async {
     await openApp(tester);
     await tapClip(tester, 1);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('back-to-timeline')), findsOneWidget);
+    expect(
+      ProviderScope.containerOf(
+        tester.element(find.byKey(const ValueKey('clip-strip'))),
+      ).read(importControllerProvider),
+      isA<ImportLoaded>(),
+    );
 
     final g = await tester.startGesture(cellCenter(tester, 0));
     await g.moveBy(const Offset(-30, 0));
@@ -212,7 +215,7 @@ void main() {
     expect(stored().first, '/data/1.mp4');
   });
 
-  testWidgets('打開了一段（單段畫面，沒有播放線）再長按：方塊列要看得到', (tester) async {
+  testWidgets('選了一段再長按：方塊列要看得到', (tester) async {
     final long = [
       a,
       b,

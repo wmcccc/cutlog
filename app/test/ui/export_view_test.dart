@@ -1,7 +1,6 @@
 import 'package:app/main.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_camera_app.dart';
 import 'fake_export.dart';
-import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
 import 'fake_trim.dart';
 import 'fake_video_picker.dart';
@@ -36,9 +34,6 @@ Future<void> openApp(
             onFfmpeg: (a, c) async => throw StateError('不該執行 FFmpeg'),
             onProbe: (args) => okResult(args, probeJson()),
           ),
-        ),
-        previewPlayerFactoryProvider.overrideWithValue(
-          FakePlayerFactory().call,
         ),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
@@ -69,14 +64,8 @@ Future<void> pick(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// 匯入後會停在那一段；按「回整條」才有匯出鈕。
-Future<void> pickThenTimeline(WidgetTester tester) async {
-  await pick(tester);
-  final back = find.byKey(const ValueKey('back-to-timeline'));
-  await tester.ensureVisible(back);
-  await tester.tap(back);
-  await tester.pumpAndSettle();
-}
+/// 匯入後會選取新的那一段；匯出照樣可以按。
+Future<void> pickThenTimeline(WidgetTester tester) => pick(tester);
 
 ProviderContainer containerOf(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
@@ -113,10 +102,10 @@ void main() {
     expect(find.text('取消匯出'), findsNothing);
   });
 
-  testWidgets('打開某一段 → 沒有匯出鈕', (tester) async {
+  testWidgets('選了某一段 → 照樣有匯出鈕、可以按', (tester) async {
     await openApp(tester);
     await pick(tester);
-    expect(button('匯出'), findsNothing);
+    expect(enabled(tester, '匯出'), isTrue);
   });
 
   testWidgets('拖整條時間軸中 → 匯出停用', (tester) async {

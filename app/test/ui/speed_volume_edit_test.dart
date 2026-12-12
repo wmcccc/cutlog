@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:app/logic/clip.dart';
-import 'package:app/main.dart';
+import 'package:app/ui/import_page.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +12,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
 import '../media/fake_media_runner.dart';
-import 'fake_camera_app.dart';
 import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
@@ -30,6 +32,9 @@ Future<void> openApp(
   players = FakePlayerFactory(
     (s) => FakePreviewPlayer(s, duration: const Duration(milliseconds: 14400)),
   );
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -39,22 +44,22 @@ Future<void> openApp(
             onProbe: (args) => okResult(args, probeJson(audio: audio)),
           ),
         ),
-        previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(
           store: store,
           content: FakeContentVideos(),
-          readyTimeline: false,
+          sequencePlayers: players,
         ),
         fakeExport(),
-        ...cameraOverrides(),
       ],
-      child: const MainApp(),
+      child: const MaterialApp(home: ImportPage()),
     ),
   );
+  await ProviderScope.containerOf(tester.element(find.byType(ImportPage)))
+      .read(timelineControllerProvider.notifier)
+      .load();
   await tester.pumpAndSettle();
-  await openEditorPage(tester);
 }
 
 bool enabled(WidgetTester tester, String key) =>
@@ -81,16 +86,43 @@ Future<void> setSlider(
   await tester.pumpAndSettle();
 }
 
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+ProviderContainer containerOf(WidgetTester tester) => ProviderScope.containerOf(
+  tester.element(find.byKey(const ValueKey('clip-strip'))),
+);
+
+int? selectedIndex(WidgetTester tester) =>
+    switch (containerOf(tester).read(importControllerProvider)) {
+      ImportLoaded(:final index) => index,
+      _ => null,
+    };
+
+/// 把紅線放到整條的第 [frame] 格（跟手指拖時間軸一樣的流程）。
+Future<void> lineAt(WidgetTester tester, int frame) async {
+  final c = containerOf(tester).read(sequenceControllerProvider.notifier);
+  unawaited(c.startScrub());
+  await settle(tester);
+  c.scrubTo(frame);
+  unawaited(c.endScrub());
+  await settle(tester);
+}
+
 Future<void> closeSheet(WidgetTester tester) async {
   await tester.tapAt(const Offset(5, 5));
   await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('沒打開任何一段：速度、音量鈕不能按', (tester) async {
+  testWidgets('沒選任何一段：速度、音量鈕不能按，寫「先點一段」', (tester) async {
     await openApp(tester);
     expect(enabled(tester, 'speed'), isFalse);
     expect(enabled(tester, 'volume'), isFalse);
+    expect(find.text('先點一段'), findsOneWidget);
   });
 
   testWidgets('打開一段改速度：存進時間軸、留在那段、播放器拿到新速度、復原一步回原狀', (tester) async {
@@ -100,9 +132,8 @@ void main() {
     await setSlider(tester, 'speed', 'speed-slider', 15); // 1.5 倍
     expect(store.stored![1].speed, 150);
     expect(store.stored![0].speed, 100);
-    expect(players.created.last.speed, 1.5);
-    // 還在單段畫面
-    expect(find.byKey(const ValueKey('back-to-timeline')), findsOneWidget);
+    // 選取還在（預覽用的速度和音量由整條播放器管，見 sequence_player_test）
+    expect(selectedIndex(tester), 1);
     // 同一個畫面上拉兩次也只多一步：放手才算
     await closeSheet(tester);
     expect(enabled(tester, 'undo'), isTrue);
@@ -117,7 +148,6 @@ void main() {
     await open(tester, 0);
     await setSlider(tester, 'volume', 'volume-slider', 150);
     expect(store.stored![0].volume, 150);
-    expect(players.created.last.gain, 1.5);
     // 面板還開著：直接再拉一次
     final slider = tester.widget<Slider>(
       find.byKey(const ValueKey('volume-slider')),
@@ -126,8 +156,6 @@ void main() {
     slider.onChangeEnd!(40);
     await tester.pumpAndSettle();
     expect(store.stored![0].volume, 40);
-    expect(players.created.last.gain, 1);
-    expect(players.created.last.volume, 0.4);
     await closeSheet(tester);
     await tester.tap(find.byKey(const ValueKey('undo')));
     await tester.pumpAndSettle();
@@ -139,8 +167,7 @@ void main() {
     await open(tester, 1);
     await setSlider(tester, 'speed', 'speed-slider', 15);
     await closeSheet(tester);
-    players.created.last.advanceTo(const Duration(milliseconds: 4000));
-    await tester.pumpAndSettle();
+    await lineAt(tester, 300 + 180); // 1.5 倍的第二段，開頭後 180 格
     await tester.tap(find.byKey(const ValueKey('split')));
     await tester.pumpAndSettle();
     expect(store.stored, hasLength(3));
@@ -153,20 +180,6 @@ void main() {
     expect(enabled(tester, 'volume'), isFalse);
     expect(find.text('這段沒有聲音'), findsOneWidget);
     expect(enabled(tester, 'speed'), isTrue);
-  });
-
-  testWidgets('打開一段時用它存的速度和音量播', (tester) async {
-    await openApp(
-      tester,
-      clips: const [
-        Clip(file: '/data/a.mp4', start: 0, end: 300, speed: 200, volume: 150),
-      ],
-    );
-    await open(tester, 0);
-    final p = players.created.last;
-    expect(p.speed, 2);
-    expect(p.gain, 1.5);
-    expect(p.volume, 1);
   });
 
   testWidgets('片段列：長度用變速後的、有「2.0x」、音量 0 有靜音記號', (tester) async {

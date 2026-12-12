@@ -1,7 +1,9 @@
+import 'dart:async';
+
 import 'package:app/logic/clip.dart';
-import 'package:app/main.dart';
+import 'package:app/ui/import_page.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
@@ -10,7 +12,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
 import '../media/fake_media_runner.dart';
-import 'fake_camera_app.dart';
 import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
@@ -27,6 +28,9 @@ Future<void> openApp(WidgetTester tester) async {
   players = FakePlayerFactory(
     (s) => FakePreviewPlayer(s, duration: const Duration(milliseconds: 14400)),
   );
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -36,22 +40,22 @@ Future<void> openApp(WidgetTester tester) async {
             onProbe: (args) => okResult(args, probeJson()),
           ),
         ),
-        previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(
           store: store,
           content: FakeContentVideos(),
-          readyTimeline: false,
+          sequencePlayers: players,
         ),
         fakeExport(),
-        ...cameraOverrides(),
       ],
-      child: const MainApp(),
+      child: const MaterialApp(home: ImportPage()),
     ),
   );
+  await ProviderScope.containerOf(tester.element(find.byType(ImportPage)))
+      .read(timelineControllerProvider.notifier)
+      .load();
   await tester.pumpAndSettle();
-  await openEditorPage(tester);
 }
 
 bool enabled(WidgetTester tester, String key) =>
@@ -67,10 +71,25 @@ Future<void> open(WidgetTester tester, int index) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> moveTo(WidgetTester tester, int ms) async {
-  players.created.last.advanceTo(Duration(milliseconds: ms));
-  await tester.pumpAndSettle();
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
+
+/// 把紅線放到整條的第 [frame] 格（跟手指拖時間軸一樣的流程）。
+Future<void> lineAt(WidgetTester tester, int frame) async {
+  final c = container(tester).read(sequenceControllerProvider.notifier);
+  unawaited(c.startScrub());
+  await settle(tester);
+  c.scrubTo(frame);
+  unawaited(c.endScrub());
+  await settle(tester);
+}
+
+/// 紅線放到第二段（從原片 1 秒起、前面一段 300 格）的原片第 [ms] 毫秒。
+Future<void> moveTo(WidgetTester tester, int ms) =>
+    lineAt(tester, 300 + ms * 60 ~/ 1000 - 60);
 
 List<String> kinds() => [
   for (final c in store.stored!) '${c.type.name} ${c.start}-${c.end}',
@@ -85,9 +104,8 @@ ProviderContainer container(WidgetTester tester) => ProviderScope.containerOf(
 );
 
 void main() {
-  testWidgets('打開第 2 段停在中間按定格：前半、定格、後半，播放線停在定格開頭', (tester) async {
+  testWidgets('紅線在第 2 段中間按定格：前半、定格、後半，播放線停在定格開頭', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
     await moveTo(tester, 4000); // 第 240 格
     expect(enabled(tester, 'freeze'), isTrue);
     await press(tester, 'freeze');
@@ -102,9 +120,9 @@ void main() {
     expect(playhead(tester), 300 + 180);
   });
 
-  testWidgets('停在剪點開頭按定格：定格排在這段前面，停的還是那一格', (tester) async {
+  testWidgets('紅線在剪點開頭按定格：定格排在這段前面，停的還是那一格', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
+    await lineAt(tester, 300);
     await press(tester, 'freeze');
     expect(kinds(), ['video 0-300', 'freeze 0-180', 'video 60-600']);
     expect(store.stored![1].freezeAt, 60);
@@ -113,25 +131,22 @@ void main() {
 
   testWidgets('復原一次：定格和切開一起回來', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
     await moveTo(tester, 4000);
     await press(tester, 'freeze');
     await press(tester, 'undo');
     expect(kinds(), ['video 0-300', 'video 60-600']);
   });
 
-  testWidgets('沒打開影片、或打開的是靜止段：定格鈕不能按，寫原因', (tester) async {
+  testWidgets('紅線在靜止段上：定格鈕不能按，寫原因', (tester) async {
     await openApp(tester);
-    expect(enabled(tester, 'freeze'), isFalse);
+    expect(enabled(tester, 'freeze'), isTrue);
     await press(tester, 'add-black');
-    await open(tester, 0);
     expect(enabled(tester, 'freeze'), isFalse);
     expect(find.text('黑畫面不能做定格'), findsOneWidget);
   });
 
-  testWidgets('打開定格：速度、音量、定格都不能按', (tester) async {
+  testWidgets('選定格：速度、音量、定格都不能按', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
     await moveTo(tester, 4000);
     await press(tester, 'freeze');
     await open(tester, 2);

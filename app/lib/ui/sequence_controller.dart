@@ -108,9 +108,6 @@ class SequenceController extends Notifier<SequenceState> {
   /// 關掉播放器後還記得停在哪。
   int _frame = 0;
 
-  /// 正在看某一段（整條要讓出播放器）。
-  bool _single = false;
-
   Timer? _ticker;
   int? _scrub;
   int _drag = 0;
@@ -126,7 +123,7 @@ class SequenceController extends Notifier<SequenceState> {
   SequenceState build() {
     _focus = ref.watch(audioFocusProvider);
     _focus.onLost = () => unawaited(pause());
-    ref.listen(importControllerProvider, (_, _) => _sync());
+    ref.listen(importControllerProvider, (_, next) => _onSelect(next));
     ref.listen(timelineControllerProvider, (_, _) => _sync());
     ref.onDispose(() {
       _focus.onLost = null;
@@ -138,23 +135,30 @@ class SequenceController extends Notifier<SequenceState> {
     return const SequenceState();
   }
 
-  /// 下次開整條時播放線停在 [frame]（分割、刪除時用，這時在看單段）。
+  /// 下次開整條時播放線停在 [frame]（分割、刪除等改了時間軸之後用）。
   void jumpTo(int frame) => _frame = frame;
 
-  /// 照目前的時間軸和「有沒有打開某一段」決定要不要開播放器。
+  ImportLoaded? _fresh;
+
+  /// 剛匯入而選取的那一段：紅線對準它的開頭。
+  void _onSelect(ImportState next) {
+    if (next is! ImportLoaded || !next.fresh || identical(next, _fresh)) return;
+    _fresh = next;
+    final clips = ref.read(timelineControllerProvider).clips;
+    if (next.index >= clips.length) return;
+    _frame = Sequence(clips).startOf(next.index);
+    final player = _player;
+    if (player == null) return;
+    unawaited(_guard(player, '跳到新片段失敗', () => player.seek(_frame)));
+    _emit();
+  }
+
+  /// 照目前的時間軸決定要不要開播放器。
   void _sync() {
-    final shown = ref.read(importControllerProvider);
-    _single = switch (shown) {
-      ImportIdle() => false,
-      ImportLoaded() => true,
-      // 沒有第幾段 = 開相簿中或匯入失敗：開相簿時維持原樣
-      ImportLoading(:final index) => index != null || _single,
-      ImportFailed(:final index) => index != null,
-    };
     final timeline = ref.read(timelineControllerProvider);
     final clips = timeline.ready ? timeline.clips : const <Clip>[];
 
-    if (_single || clips.isEmpty) {
+    if (clips.isEmpty) {
       _close();
       _clips = const [];
       _notice = null;

@@ -34,9 +34,6 @@ class ClipStrip extends ConsumerStatefulWidget {
 class _ClipStripState extends ConsumerState<ClipStrip> {
   final _scroll = ScrollController();
 
-  /// 已經捲過去看的那次打開。
-  ImportLoaded? _revealed;
-
   @override
   void dispose() {
     _autoScroll?.cancel();
@@ -253,26 +250,6 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
   /// 使用者正在拖（含放手後的滑行）。
   bool _userScrolling = false;
 
-  /// 打開（或匯入）的那段完全不在畫面上時，捲到看得到。
-  void _reveal(StripLayout layout, int index) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      final position = _scroll.position;
-      final left = layout.startOf(index);
-      final right = left + layout.widthOf(index);
-      // 捲動量 = 中間那條線在時間軸上的位置
-      final half = position.viewportDimension / 2;
-      if (right > position.pixels - half && left < position.pixels + half) {
-        return;
-      }
-      _scroll.animateTo(
-        (left + right) / 2,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
-    });
-  }
-
   /// 讓播放線指到 [offset]。
   void _follow(double offset) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -320,11 +297,6 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
       ),
     );
 
-    // 打開（或匯入）了新的一段：在這一格畫面量好新長度之後捲過去
-    if (opened is ImportLoaded && !identical(opened, _revealed)) {
-      _revealed = opened;
-      if (opened.index < clips.length) _reveal(layout, opened.index);
-    }
     if (whole) {
       _follow(layout.offsetOf(frame));
     } else {

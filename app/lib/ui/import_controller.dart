@@ -42,9 +42,13 @@ class ImportLoaded extends ImportState {
     required this.info,
     required this.clip,
     required this.index,
+    this.fresh = false,
   });
 
   final String path;
+
+  /// 剛從相簿匯入而選取的（紅線要對準它的開頭）；點選的不是。
+  final bool fresh;
 
   /// 黑白、照片沒有影片資訊（null）；定格是來源影片的資訊。
   final VideoInfo? info;
@@ -163,7 +167,12 @@ class ImportController extends Notifier<ImportState> {
     final timeline = ref.read(timelineControllerProvider);
     if (!timeline.ready) return;
     final shown = state;
-    if (shown is ImportLoaded && shown.index == index) return;
+    // 再點已選的同一段 = 取消選取
+    if ((shown is ImportLoaded && shown.index == index) ||
+        (shown is ImportFailed && shown.index == index)) {
+      reset();
+      return;
+    }
     if (shown is ImportLoading && shown.index == index) return;
 
     void fail(String message) {
@@ -362,7 +371,13 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
     if (!ref.mounted || token != _openToken) return;
-    state = ImportLoaded(path: path, info: info, clip: clip, index: index);
+    state = ImportLoaded(
+      path: path,
+      info: info,
+      clip: clip,
+      index: index,
+      fresh: true,
+    );
   }
 
   /// 選到的是照片：讀得到才保留權限、加到時間軸最後面（預設 3 秒），再打開它。
@@ -419,6 +434,12 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
     if (!ref.mounted || token != _openToken) return;
-    state = ImportLoaded(path: path, info: null, clip: clip, index: index);
+    state = ImportLoaded(
+      path: path,
+      info: null,
+      clip: clip,
+      index: index,
+      fresh: true,
+    );
   }
 }

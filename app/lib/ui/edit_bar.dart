@@ -2,14 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
-import '../logic/frame_time.dart';
+import '../logic/sequence.dart';
 import '../logic/timeline.dart';
 import 'edit_controller.dart';
 import 'export_controller.dart';
 import 'import_controller.dart';
-import 'preview_controller.dart';
 import 'timeline_controller.dart';
-import 'trim_controller.dart';
+import 'sequence_controller.dart';
 
 /// 長條時間軸上面的一排：復原、重做、分割、刪除。
 class EditBar extends ConsumerWidget {
@@ -20,8 +19,6 @@ class EditBar extends ConsumerWidget {
     final edit = ref.watch(editControllerProvider);
     final timeline = ref.watch(timelineControllerProvider);
     final opened = ref.watch(importControllerProvider);
-    final trim = ref.watch(trimControllerProvider);
-    final preview = ref.watch(previewControllerProvider);
     final exporting = ref.watch(exportControllerProvider.select((s) => s.busy));
     final controller = ref.read(editControllerProvider.notifier);
 
@@ -35,39 +32,30 @@ class EditBar extends ConsumerWidget {
         (opened is ImportLoaded ||
             (opened is ImportFailed && opened.index != null));
 
-    // 分割切在目前預覽的位置；拖動中位置還沒定
-    Duration? position;
-    var tooClose = false;
-    if (opened is ImportLoaded &&
-        trim is TrimReady &&
-        preview is PreviewReady &&
-        preview.path == trim.path &&
-        preview.scrub == null) {
-      final at = preview.status.position;
-      final frame = secondsToFrame(
-        at.inMicroseconds / Duration.microsecondsPerSecond,
-      );
-      if (canSplitAt(trim.clip, frame)) {
-        position = at;
-      } else {
-        tooClose = true;
-      }
-    }
+    // 紅線那一格在哪一段（拖動中位置還沒定，不算）
+    final (line, dragging, hasPlayer) = ref.watch(
+      sequenceControllerProvider.select(
+        (s) => (s.shownFrame, s.scrub != null, s.player != null),
+      ),
+    );
+    final spot = hasPlayer && !dragging && timeline.clips.isNotEmpty
+        ? Sequence(timeline.clips).locate(line)
+        : null;
+    final lineClip = spot == null ? null : timeline.clips[spot.index];
+    final canSplit =
+        lineClip != null && canSplitAt(lineClip, spot!.sourceFrame);
+    final tooClose = lineClip != null && !canSplit;
 
-    // 速度、音量：要打開一段才能改；打不開的段不能改（沒辦法預覽）
+    // 速度、音量：要選一段才能改；打不開的段不能改（沒辦法預覽）
     final loaded = opened is ImportLoaded ? opened : null;
     final still = loaded != null && loaded.clip.isStill;
     final canTune = free && loaded != null && !still;
-    // 定格：打開的要是影片，而且預覽已經停在某一格
-    final canFreeze =
-        free &&
-        loaded != null &&
-        !still &&
-        trim is TrimReady &&
-        preview is PreviewReady &&
-        preview.path == trim.path &&
-        preview.scrub == null;
+    // 定格：紅線那一段要是影片
+    final lineStill = lineClip != null && lineClip.isStill;
+    final canFreeze = free && lineClip != null && !lineStill;
     final noSound = loaded != null && !still && loaded.info?.hasAudio == false;
+    final nothingSelected =
+        opened is ImportIdle && timeline.ready && timeline.clips.isNotEmpty;
 
     Widget button(String key, String label, VoidCallback? onPressed) =>
         Expanded(
@@ -104,13 +92,7 @@ class EditBar extends ConsumerWidget {
               '重做',
               free && timeline.canRedo ? controller.redo : null,
             ),
-            button(
-              'split',
-              '分割',
-              free && position != null
-                  ? () => controller.split(position!)
-                  : null,
-            ),
+            button('split', '分割', free && canSplit ? controller.split : null),
             button('delete', '刪除', canDelete ? controller.delete : null),
           ],
         ),
@@ -132,10 +114,9 @@ class EditBar extends ConsumerWidget {
           ],
         ),
         if (noSound) const Text('這段沒有聲音'),
-        if (still) ...[
-          Text('${_stillName(loaded.clip)}沒有速度和音量'),
-          Text('${_stillName(loaded.clip)}不能做定格'),
-        ],
+        if (still) Text('${_stillName(loaded.clip)}沒有速度和音量'),
+        if (lineStill) Text('${_stillName(lineClip)}不能做定格'),
+        if (nothingSelected) const Text('先點一段'),
         Row(
           children: [
             button(

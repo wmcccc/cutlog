@@ -4,14 +4,12 @@ import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_picker.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
-import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
 import 'fake_video_picker.dart';
 import 'slow_probe_runner.dart';
@@ -37,7 +35,6 @@ Future<void> showPage(
       videoPickerProvider.overrideWithValue(picker),
       mediaRunnerProvider.overrideWithValue(runner),
       // 電腦上不能真的播影片，一律用假播放器
-      previewPlayerFactoryProvider.overrideWithValue(FakePlayerFactory().call),
       thumbStoreProvider.overrideWithValue(FakeThumbStore()),
       thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
     ],
@@ -50,6 +47,17 @@ Finder get button => find.widgetWithText(FilledButton, buttonLabel);
 Future<void> tapPick(WidgetTester tester) async {
   await tester.tap(button);
   await tester.pumpAndSettle();
+}
+
+/// 匯入後選取的那一段（畫面上不再顯示解析度、長度、檔案，資料看狀態）。
+ImportLoaded picked(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(ImportPage)))
+            .read(importControllerProvider)
+        as ImportLoaded;
+
+String sizeText(WidgetTester tester) {
+  final info = picked(tester).info!;
+  return '${info.displayWidth} × ${info.displayHeight}';
 }
 
 /// 畫面上可以選取複製的錯誤文字；沒有就是 null。
@@ -102,9 +110,9 @@ void main() {
 
     await tapPick(tester);
 
-    expect(find.text('解析度：1920 × 1080'), findsOneWidget);
-    expect(find.text('長度：14.400 秒'), findsOneWidget);
-    expect(find.text('檔案：$pathA'), findsOneWidget);
+    expect(sizeText(tester), '1920 × 1080');
+    expect(picked(tester).info!.videoSeconds.toStringAsFixed(3), '14.400');
+    expect(picked(tester).path, pathA);
   });
 
   testWidgets('4. 直拍（檔案 1920×1080、旋轉 -90°）：顯示轉正後的 1080 × 1920', (tester) async {
@@ -121,8 +129,8 @@ void main() {
 
     await tapPick(tester);
 
-    expect(find.text('解析度：1080 × 1920'), findsOneWidget);
-    expect(find.text('長度：10.200 秒'), findsOneWidget);
+    expect(sizeText(tester), '1080 × 1920');
+    expect(picked(tester).info!.videoSeconds.toStringAsFixed(3), '10.200');
   });
 
   testWidgets('5. 失敗：顯示完整錯誤，而且能選取複製', (tester) async {
@@ -161,7 +169,7 @@ void main() {
     await tapPick(tester);
 
     expect(errorText(tester), isNull);
-    expect(find.text('解析度：1920 × 1080'), findsOneWidget);
+    expect(sizeText(tester), '1920 × 1080');
   });
 
   testWidgets('7. 錯誤訊息很長時可以捲動，不會超出畫面', (tester) async {
@@ -212,7 +220,7 @@ void main() {
 
     release.complete();
     await tester.pumpAndSettle();
-    expect(find.text('解析度：1920 × 1080'), findsOneWidget);
+    expect(sizeText(tester), '1920 × 1080');
     expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
   });
 
@@ -228,7 +236,7 @@ void main() {
     await tapPick(tester);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('檔案：$longPath'), findsOneWidget);
+    expect(picked(tester).path, longPath);
   });
 
   testWidgets('11. 長片 145 秒：顯示 145.000 秒', (tester) async {
@@ -240,6 +248,6 @@ void main() {
 
     await tapPick(tester);
 
-    expect(find.text('長度：145.000 秒'), findsOneWidget);
+    expect(picked(tester).info!.videoSeconds.toStringAsFixed(3), '145.000');
   });
 }

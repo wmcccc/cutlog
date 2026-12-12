@@ -75,17 +75,17 @@ final pauseThumbsOnExportProvider = Provider<bool>(
       const bool.fromEnvironment('EXPORT_PAUSE_THUMBS', defaultValue: true),
 );
 
-/// 現在是整條畫面嗎（沒有打開某一段、也不是正在開相簿）。
+/// 不是正在開相簿或匯入。
 final _wholeTimelineProvider = Provider<bool>(
   (ref) => switch (ref.watch(importControllerProvider)) {
     ImportIdle() => true,
-    // 沒有第幾段 = 匯入失敗，畫面還是整條
-    ImportFailed(:final index) => index == null,
-    ImportLoading() || ImportLoaded() => false,
+    // 選了一段（含打不開的）照樣可以匯出整條；只有開相簿、匯入中不行
+    ImportFailed() || ImportLoaded() => true,
+    ImportLoading(:final index) => index != null,
   },
 );
 
-/// 現在可以匯出的整條時間軸；沒有片段、打開了某一段時是 null。
+/// 現在可以匯出的整條時間軸；沒有片段、匯入中時是 null。
 final exportableClipsProvider = Provider<List<Clip>?>((ref) {
   if (!ref.watch(_wholeTimelineProvider)) return null;
   final timeline = ref.watch(timelineControllerProvider);

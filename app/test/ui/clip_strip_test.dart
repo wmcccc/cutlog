@@ -7,17 +7,14 @@ import 'package:app/media/cover_maker.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
-import 'package:app/ui/trim_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
 import 'fake_export.dart';
-import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
 import 'fake_trim.dart';
 import 'fake_video_picker.dart';
@@ -62,9 +59,6 @@ Future<void> show(
               return okResult(args, probeJson());
             },
           ),
-        ),
-        previewPlayerFactoryProvider.overrideWithValue(
-          FakePlayerFactory().call,
         ),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
@@ -224,11 +218,11 @@ void main() {
     testWidgets('26. 還沒點任何一段：提示、沒有剪點按鈕', (tester) async {
       store.stored = [rec(1)];
       await show(tester);
-      expect(find.text('點下面的一段來打開'), findsOneWidget);
+      expect(find.text('點一段可以選取'), findsOneWidget);
       expect(find.text('設為開頭'), findsNothing);
     });
 
-    testWidgets('27. 點一格：有框、預覽換成那段', (tester) async {
+    testWidgets('27. 點一格：有框、選取那段', (tester) async {
       store.stored = [rec(1), rec(2)];
       await show(tester);
 
@@ -238,8 +232,8 @@ void main() {
       expect(frameOf(tester, 1).border!.top.width, 3);
       expect(frameOf(tester, 0).border!.top.width, 1);
       expect(
-        container.read(previewControllerProvider),
-        isA<PreviewReady>().having((s) => s.path, 'path', '/videos/rec_2.mp4'),
+        container.read(importControllerProvider),
+        isA<ImportLoaded>().having((s) => s.index, 'index', 1),
       );
     });
 
@@ -284,7 +278,7 @@ void main() {
       await show(tester);
       await tapClip(tester, 0);
       await tester.pumpAndSettle();
-      final before = container.read(trimControllerProvider) as TrimReady;
+      final before = container.read(importControllerProvider) as ImportLoaded;
 
       await container.read(timelineControllerProvider.notifier).append(rec(2));
       await tester.pumpAndSettle();
@@ -292,7 +286,7 @@ void main() {
       expect(cell(1), findsOneWidget);
       expect(frameOf(tester, 0).border!.top.width, 3);
       expect(frameOf(tester, 1).border!.top.width, 1);
-      final after = container.read(trimControllerProvider) as TrimReady;
+      final after = container.read(importControllerProvider) as ImportLoaded;
       expect(
         (after.index, after.clip.start, after.clip.end),
         (before.index, before.clip.start, before.clip.end),

@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:app/logic/clip.dart';
-import 'package:app/main.dart';
+import 'package:app/ui/import_page.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
@@ -12,7 +12,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
 import '../media/fake_media_runner.dart';
-import 'fake_camera_app.dart';
 import 'fake_export.dart';
 import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
@@ -29,6 +28,9 @@ Future<void> openApp(WidgetTester tester) async {
   players = FakePlayerFactory(
     (s) => FakePreviewPlayer(s, duration: const Duration(milliseconds: 14400)),
   );
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -38,22 +40,22 @@ Future<void> openApp(WidgetTester tester) async {
             onProbe: (args) => okResult(args, probeJson()),
           ),
         ),
-        previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(
           store: store,
           content: FakeContentVideos(),
-          readyTimeline: false,
+          sequencePlayers: players,
         ),
         fakeExport(),
-        ...cameraOverrides(),
       ],
-      child: const MainApp(),
+      child: const MaterialApp(home: ImportPage()),
     ),
   );
+  await ProviderScope.containerOf(tester.element(find.byType(ImportPage)))
+      .read(timelineControllerProvider.notifier)
+      .load();
   await tester.pumpAndSettle();
-  await openEditorPage(tester);
 }
 
 bool enabled(WidgetTester tester, String key) =>
@@ -69,10 +71,27 @@ Future<void> open(WidgetTester tester, int index) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> moveTo(WidgetTester tester, int ms) async {
-  players.created.last.advanceTo(Duration(milliseconds: ms));
-  await tester.pumpAndSettle();
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
+
+/// 把紅線放到整條的第 [frame] 格（跟手指拖時間軸一樣的流程）。
+Future<void> lineAt(WidgetTester tester, int frame) async {
+  final c = ProviderScope.containerOf(
+    tester.element(find.byKey(const ValueKey('clip-strip'))),
+  ).read(sequenceControllerProvider.notifier);
+  unawaited(c.startScrub());
+  await settle(tester);
+  c.scrubTo(frame);
+  unawaited(c.endScrub());
+  await settle(tester);
+}
+
+/// 紅線放到第二段（原片 1 秒起、前面一段 300 格）的原片第 [ms] 毫秒。
+Future<void> moveTo(WidgetTester tester, int ms) =>
+    lineAt(tester, 300 + ms * 60 ~/ 1000 - 60);
 
 List<String> stored() => [
   for (final c in store.stored!) '${c.file} ${c.start}-${c.end}',
@@ -85,21 +104,22 @@ int playhead(WidgetTester tester) => ProviderScope.containerOf(
 const noSplit = '離剪點頭尾不到 0.1 秒，不能分割';
 
 void main() {
-  testWidgets('沒打開任何一段：分割、刪除、復原、重做都不能按', (tester) async {
+  testWidgets('紅線在最前面、沒選任何一段：分割、刪除、復原、重做都不能按', (tester) async {
     await openApp(tester);
     for (final key in ['split', 'delete', 'undo', 'redo']) {
       expect(enabled(tester, key), isFalse, reason: key);
     }
-    expect(find.text(noSplit), findsNothing);
+    // 紅線在最前面（剪點開頭）：寫出不能分割的原因；沒選段：寫「先點一段」
+    expect(find.text(noSplit), findsOneWidget);
+    expect(find.text('先點一段'), findsOneWidget);
   });
 
-  testWidgets('打開第 2 段停在中間按分割：兩段、回整條、播放線在剪點', (tester) async {
+  testWidgets('紅線在第 2 段中間按分割：兩段、播放線在剪點', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
-    // 停在剪點開頭：不能分割、寫出原因
+    // 紅線在剪點開頭：不能分割、寫出原因
+    await lineAt(tester, 300);
     expect(enabled(tester, 'split'), isFalse);
     expect(find.text(noSplit), findsOneWidget);
-    expect(enabled(tester, 'delete'), isTrue);
 
     await moveTo(tester, 4000); // 第 240 格
     await press(tester, 'split');
@@ -132,7 +152,6 @@ void main() {
 
   testWidgets('離結尾不到 0.1 秒也不能分割', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
     await moveTo(tester, 9950); // 第 597 格，結尾 600
     expect(enabled(tester, 'split'), isFalse);
     expect(find.text(noSplit), findsOneWidget);
@@ -164,16 +183,6 @@ void main() {
     gate.complete();
     await tester.pumpAndSettle();
     expect(stored(), ['/data/b.mp4 60-600']);
-  });
-
-  testWidgets('打開一段：沒有設為開頭／結尾，滑桿只涵蓋剪點範圍', (tester) async {
-    await openApp(tester);
-    await open(tester, 1); // b：第 60～600 格 = 1～10 秒
-    expect(find.text('設為開頭'), findsNothing);
-    expect(find.text('設為結尾'), findsNothing);
-    final slider = tester.widget<Slider>(find.byType(Slider));
-    expect(slider.min, 1000000);
-    expect(slider.max, 10000000);
   });
 
   testWidgets('存檔失敗：顯示完整錯誤，片段不變', (tester) async {

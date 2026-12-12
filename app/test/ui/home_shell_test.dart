@@ -8,7 +8,6 @@ import 'package:app/media/exporter.dart' show CleanupReport;
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/home_shell.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/recording_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
@@ -44,7 +43,12 @@ class ShellRig {
 
   Widget get app => ProviderScope(
     overrides: [
-      ...trimOverrides(store: store, keeper: keeper, covers: covers),
+      ...trimOverrides(
+        store: store,
+        keeper: keeper,
+        covers: covers,
+        sequencePlayers: players,
+      ),
       fakeExport(exportController),
       videoPickerProvider.overrideWithValue(
         FakeVideoPicker(() async => '/data/a.mp4'),
@@ -55,7 +59,6 @@ class ShellRig {
           onProbe: (args) => okResult(args, probeJson(duration: '3.000000')),
         ),
       ),
-      previewPlayerFactoryProvider.overrideWithValue(players.call),
       thumbStoreProvider.overrideWithValue(FakeThumbStore()),
       thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
       cameraSessionProvider.overrideWithValue(CameraSession(camera)),
@@ -280,7 +283,7 @@ void main() {
 
       await tester.tap(importButton);
       await tester.pumpAndSettle();
-      final play = find.byKey(const ValueKey('preview-play'));
+      final play = find.byKey(const ValueKey('sequence-play'));
       await tester.ensureVisible(play);
       await tester.tap(play);
       await tester.pump();

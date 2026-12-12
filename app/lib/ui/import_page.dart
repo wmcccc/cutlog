@@ -7,7 +7,6 @@ import 'edit_bar.dart';
 import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
-import 'preview_view.dart';
 import 'sequence_view.dart';
 import 'timeline_controller.dart';
 
@@ -27,18 +26,6 @@ class ImportPage extends ConsumerWidget {
     final importing = ref.watch(
       importControllerProvider.select(
         (s) => s is ImportLoading && s.index == null,
-      ),
-    );
-
-    // 打開了某一段（含讀取中、打不開）
-    final single = ref.watch(
-      importControllerProvider.select(
-        (s) => switch (s) {
-          ImportIdle() => false,
-          ImportLoaded() => true,
-          ImportLoading(:final index) => index != null,
-          ImportFailed(:final index) => index != null,
-        },
       ),
     );
 
@@ -80,20 +67,7 @@ class ImportPage extends ConsumerWidget {
                       ),
                     _TimelineStatus(timeline: timeline, locked: exporting),
                     const SequenceView(),
-                    if (single)
-                      TextButton.icon(
-                        key: const ValueKey('back-to-timeline'),
-                        onPressed: exporting
-                            ? null
-                            : () => ref
-                                  .read(importControllerProvider.notifier)
-                                  .reset(),
-                        icon: const Icon(Icons.view_timeline),
-                        label: const Text('回整條'),
-                      ),
                     _OpenedView(timeline: timeline),
-                    const SizedBox(height: 16),
-                    PreviewView(maxHeightFraction: single ? 0.3 : 0.6),
                     const SizedBox(height: 16),
                     const ExportView(),
                   ],
@@ -186,7 +160,7 @@ class _TimelineStatus extends ConsumerWidget {
   }
 }
 
-/// 打開的那一段：讀取中、完整錯誤、解析度與長度；還沒點任何一段時的提示。
+/// 選的那一段：讀取中、打不開的完整錯誤；還沒選時的提示。
 class _OpenedView extends ConsumerWidget {
   const _OpenedView({required this.timeline});
 
@@ -198,21 +172,10 @@ class _OpenedView extends ConsumerWidget {
     return switch (state) {
       ImportIdle() =>
         timeline.ready && timeline.clips.isNotEmpty
-            ? const Text('點下面的一段來打開')
+            ? const Text('點一段可以選取')
             : const SizedBox.shrink(),
       ImportLoading() => const Text('讀取中…'),
-      ImportLoaded(:final path, :final info, :final index) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('第 ${index + 1} 段'),
-          if (info != null) ...[
-            Text('解析度：${info.displayWidth} × ${info.displayHeight}'),
-            Text('長度：${info.videoSeconds.toStringAsFixed(3)} 秒'),
-          ] else
-            const Text('靜止畫面（沒有影片資訊）'),
-          Text('檔案：$path'),
-        ],
-      ),
+      ImportLoaded() => const SizedBox.shrink(),
       ImportFailed(:final message) => SelectableText(
         message,
         style: TextStyle(color: Theme.of(context).colorScheme.error),

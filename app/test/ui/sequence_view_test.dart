@@ -5,7 +5,6 @@ import 'package:app/logic/clip.dart';
 import 'package:app/logic/thumb_index.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
@@ -63,9 +62,6 @@ class Page {
               onFfmpeg: (a, c) async => throw StateError('不該執行 FFmpeg'),
               onProbe: (args) => okResult(args, probeJson()),
             ),
-          ),
-          previewPlayerFactoryProvider.overrideWithValue(
-            FakePlayerFactory().call,
           ),
           thumbStoreProvider.overrideWithValue(thumbStore),
           thumbStarterProvider.overrideWithValue(thumbs.call),
@@ -313,38 +309,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('點一段：換成單段畫面；按回整條回到原位置', (tester) async {
+  testWidgets('點一段：只是選取，整條預覽和紅線都不動', (tester) async {
     final page = Page(tester);
     await page.show();
     await tester.drag(page.strip, const Offset(-150, 0));
     await tester.pumpAndSettle();
     final frame = page.state.frame;
+    final player = page.state.player;
 
     await tapClip(tester, 0);
     await tester.pumpAndSettle();
-    expect(page.playButton, findsNothing);
-    expect(find.byKey(const ValueKey('playhead')), findsNothing);
-    expect(find.byKey(const ValueKey('preview-play')), findsOneWidget);
-    expect(find.textContaining('開頭：'), findsOneWidget);
-
-    await tester.ensureVisible(page.back);
-    await tester.tap(page.back);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('開頭：'), findsNothing);
     expect(page.playButton, findsOneWidget);
+    expect(find.byKey(const ValueKey('playhead')), findsOneWidget);
+    expect(find.byKey(const ValueKey('back-to-timeline')), findsNothing);
+    expect(page.state.player, same(player));
     expect(page.state.frame, frame);
     expect(page.scrolled, closeTo(frame.toDouble(), 1));
   });
 
-  testWidgets('單段畫面時拖時間軸只是捲動，不會跳整條', (tester) async {
+  testWidgets('選了一段後拖時間軸：照樣換整條的位置', (tester) async {
     final page = Page(tester);
     await page.show();
     await tapClip(tester, 0);
     await tester.pumpAndSettle();
     await tester.drag(page.strip, const Offset(-300, 0));
     await tester.pumpAndSettle();
-    expect(page.state.scrub, isNull);
-    expect(page.state.player, isNull);
+    expect(page.state.player, isNotNull);
+    expect(page.state.frame, greaterThan(0));
     expect(tester.takeException(), isNull);
   });
 

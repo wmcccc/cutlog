@@ -4,14 +4,11 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
-import '../logic/frame_time.dart';
 import '../logic/sequence.dart';
 import '../logic/timeline.dart';
 import 'import_controller.dart';
-import 'preview_controller.dart';
 import 'sequence_controller.dart';
 import 'timeline_controller.dart';
-import 'trim_controller.dart';
 
 class EditState {
   const EditState({this.busy = false, this.error});
@@ -30,18 +27,19 @@ class EditController extends Notifier<EditState> {
   @override
   EditState build() => const EditState();
 
-  /// 把打開的那段在 [position]（影片裡的時間）切開。
-  Future<void> split(Duration position) => _run('分割失敗', () async {
-    final trim = ref.read(trimControllerProvider);
-    if (trim is! TrimReady) return;
-    final frame = secondsToFrame(
-      position.inMicroseconds / Duration.microsecondsPerSecond,
-    );
-    _jump(trim.index, frame - trim.clip.start);
-    await _timeline.split(trim.index, trim.clip, frame);
+  /// 把紅線那一格所在的段切成兩段（播放中先暫停）；切完紅線還在切點。
+  Future<void> split() => _run('分割失敗', () async {
+    await _sequence.pause();
+    final clips = ref.read(timelineControllerProvider).clips;
+    final at = ref.read(sequenceControllerProvider).shownFrame;
+    final spot = Sequence(clips).locate(at);
+    final clip = clips[spot.index];
+    final after = splitClip(clips, spot.index, clip, spot.sourceFrame);
+    _sequence.jumpTo(Sequence(after).startOf(spot.index + 1));
+    await _timeline.split(spot.index, clip, spot.sourceFrame);
   });
 
-  /// 刪掉打開的那段；打不開的段也能刪。
+  /// 刪掉選的那段；打不開的段也能刪。
   Future<void> delete() => _run('刪除失敗', () async {
     final index = switch (ref.read(importControllerProvider)) {
       ImportLoaded(:final index) => index,
@@ -65,53 +63,44 @@ class EditController extends Notifier<EditState> {
   });
 
   /// 在播放線插入黑或白的畫面（播放中先暫停）；做完回到整條，播放線停在它的開頭。
-  Future<void> addSolid(ClipType type) => _run(
-    '加${_solidName(type)}失敗',
-    () async {
-      if (type != ClipType.black && type != ClipType.white) {
-        throw ArgumentError('只有黑、白可以直接加：$type');
-      }
-      await ref.read(previewControllerProvider.notifier).pause();
-      await ref.read(sequenceControllerProvider.notifier).pause();
-      final frame = _playhead();
-      final added = type == ClipType.black
-          ? Clip.black(frames: defaultStillFrames)
-          : Clip.white(frames: defaultStillFrames);
-      final clips = ref.read(timelineControllerProvider).clips;
-      final inserted = insertAtPlayhead(clips, frame, added);
-      ref.read(sequenceControllerProvider.notifier).jumpTo(inserted.startFrame);
-      await _timeline.insertAt(frame, added);
-    },
-  );
+  Future<void> addSolid(ClipType type) =>
+      _run('加${_solidName(type)}失敗', () async {
+        if (type != ClipType.black && type != ClipType.white) {
+          throw ArgumentError('只有黑、白可以直接加：$type');
+        }
+        await _sequence.pause();
+        final frame = ref.read(sequenceControllerProvider).shownFrame;
+        final added = type == ClipType.black
+            ? Clip.black(frames: defaultStillFrames)
+            : Clip.white(frames: defaultStillFrames);
+        final clips = ref.read(timelineControllerProvider).clips;
+        final inserted = insertAtPlayhead(clips, frame, added);
+        _sequence.jumpTo(inserted.startFrame);
+        await _timeline.insertAt(frame, added);
+      });
 
-  /// 打開那段（影片）停在目前預覽的那一格做定格：從那格切開，中間插入定格，
-  /// 做完回到整條，播放線停在定格開頭。
+  /// 紅線那一格（要是影片）做定格：從那格切開，中間插入定格，
+  /// 紅線停在定格開頭。
   Future<void> freeze() => _run('定格失敗', () async {
-    final trim = ref.read(trimControllerProvider);
-    final preview = ref.read(previewControllerProvider);
-    if (trim is! TrimReady ||
-        preview is! PreviewReady ||
-        preview.path != trim.path) {
-      return;
-    }
-    await ref.read(previewControllerProvider.notifier).pause();
-    final at = secondsToFrame(
-      preview.status.position.inMicroseconds / Duration.microsecondsPerSecond,
-    );
-    // 播到剪點結尾那一格時，停在最後一格
-    final frame = at.clamp(trim.clip.start, trim.clip.end - 1);
+    await _sequence.pause();
     final clips = ref.read(timelineControllerProvider).clips;
+    final at = ref.read(sequenceControllerProvider).shownFrame;
+    final spot = Sequence(clips).locate(at);
+    final clip = clips[spot.index];
+    if (clip.isStill) throw const ClipException('只有影片可以做定格');
+    // 播到剪點結尾那一格時，停在最後一格
+    final frame = spot.sourceFrame.clamp(clip.start, clip.end - 1);
     final inserted = insertFreeze(
       clips,
-      trim.index,
+      spot.index,
       frame,
       frames: defaultStillFrames,
-      expected: trim.clip,
+      expected: clip,
     );
-    ref.read(sequenceControllerProvider.notifier).jumpTo(inserted.startFrame);
+    _sequence.jumpTo(inserted.startFrame);
     await _timeline.freezeAt(
-      trim.index,
-      trim.clip,
+      spot.index,
+      clip,
       frame,
       frames: defaultStillFrames,
     );
@@ -120,30 +109,11 @@ class EditController extends Notifier<EditState> {
   static String _solidName(ClipType type) =>
       type == ClipType.black ? '黑畫面' : '白畫面';
 
-  /// 播放線在整條的第幾格：打開某一段時是那一段預覽的位置，否則是整條預覽的位置。
-  int _playhead() {
-    final clips = ref.read(timelineControllerProvider).clips;
-    final trim = ref.read(trimControllerProvider);
-    final preview = ref.read(previewControllerProvider);
-    if (trim is TrimReady && trim.index < clips.length) {
-      final sequence = Sequence(clips);
-      var source = trim.clip.start;
-      if (preview is PreviewReady && preview.path == trim.path) {
-        source = secondsToFrame(
-          preview.status.position.inMicroseconds /
-              Duration.microsecondsPerSecond,
-        );
-      }
-      return sequence.globalOf(trim.index, source);
-    }
-    return ref.read(sequenceControllerProvider).shownFrame;
-  }
-
-  /// 改打開那段的速度（整數百分比）。改完留在那段，用新的設定播。
+  /// 改選的那段的速度（整數百分比）。改完選取留著，紅線停在同一個畫面。
   Future<void> setSpeed(int percent) =>
       _stay('改速度失敗', (clip) => clip.copyWith(speed: percent));
 
-  /// 改打開那段的音量（整數百分比）。
+  /// 改選的那段的音量（整數百分比）。
   Future<void> setVolume(int percent) =>
       _stay('改音量失敗', (clip) => clip.copyWith(volume: percent));
 
@@ -157,6 +127,12 @@ class EditController extends Notifier<EditState> {
       if (shown.index >= clips.length) return;
       final changed = change(shown.clip);
       validateClip(changed, videoLength: shown.info?.lengthInFrames ?? 0);
+      // 紅線停在同一個畫面：改完這段的長度變了，位置要重算
+      await _sequence.pause();
+      final at = ref.read(sequenceControllerProvider).shownFrame;
+      final spot = Sequence(clips).locate(at);
+      final after = replaceClip(clips, shown.index, changed);
+      _sequence.jumpTo(Sequence(after).globalOf(spot.index, spot.sourceFrame));
       await _timeline.replaceAt(shown.index, changed, expected: shown.clip);
       if (!ref.mounted) return;
       ref.read(importControllerProvider.notifier).refreshClip(changed);
@@ -173,6 +149,9 @@ class EditController extends Notifier<EditState> {
   Future<void> undo() => _run('復原失敗', () => _timeline.undo());
 
   Future<void> redo() => _run('重做失敗', () => _timeline.redo());
+
+  SequenceController get _sequence =>
+      ref.read(sequenceControllerProvider.notifier);
 
   TimelineController get _timeline =>
       ref.read(timelineControllerProvider.notifier);
