@@ -17,14 +17,13 @@ import 'unified_timeline_test.dart' hide main;
 
 Finder handle(String side) => find.byKey(ValueKey('trim-$side'));
 
-/// 抓把手拖 [dx] 點（1 點 = 1 格）。第一下先拉開 40 點讓 Flutter 認出在拖，
-/// 認出之後才算移動量，所以邊緣實際移動的就是 [dx]。
+/// 抓把手拖 [dx] 點（1 點 = 1 格）。手指一按到把手就算開始拖，
+/// 邊緣實際移動的就是 [dx]。
 Future<TestGesture> grab(WidgetTester tester, String side) async =>
     tester.startGesture(tester.getCenter(handle(side)));
 
 Future<void> dragHandle(WidgetTester tester, String side, double dx) async {
   final g = await grab(tester, side);
-  await g.moveBy(Offset(dx.sign * 40, 0));
   await g.moveBy(Offset(dx, 0));
   await settle(tester);
   await g.up();
@@ -119,9 +118,8 @@ void main() {
       await select(tester, 0);
       await lineAt(tester, 300);
       final g = await grab(tester, 'right');
-      await g.moveBy(const Offset(40, 0)); // 認出在拖
-      await g.moveBy(const Offset(5, 0));
-      await g.moveBy(const Offset(-5, 0)); // 回到認出在拖的那個位置 = 原位
+      await g.moveBy(const Offset(45, 0));
+      await g.moveBy(const Offset(-45, 0)); // 回到按下去的位置 = 原位
       await settle(tester);
       await g.up();
       await settle(tester);
@@ -139,7 +137,6 @@ void main() {
       await select(tester, 0);
       await lineAt(tester, 300);
       final g = await grab(tester, 'right');
-      await g.moveBy(const Offset(-40, 0));
       await g.moveBy(const Offset(-60, 0));
       await settle(tester);
       final c = container(tester);
@@ -148,6 +145,60 @@ void main() {
       await g.up();
       await settle(tester);
       expect(c.read(trimTotalProvider), isNull);
+    });
+  });
+
+  group('拖的時候預覽新畫面', () {
+    testWidgets('右邊往外拉過原本的結尾：預覽用原片第 399 格，放手後收掉', (tester) async {
+      await openApp(tester);
+      await select(tester, 0);
+      await lineAt(tester, 300);
+      final g = await grab(tester, 'right');
+      await g.moveBy(const Offset(100, 0));
+      await settle(tester);
+      final c = container(tester);
+      expect(c.read(sequenceControllerProvider).scrubSource, (0, 399));
+      // 拉到原片盡頭（864 格）就停在最後一格
+      await g.moveBy(const Offset(900, 0));
+      await settle(tester);
+      expect(c.read(sequenceControllerProvider).scrubSource, (0, 863));
+      await g.up();
+      await settle(tester);
+      expect(c.read(sequenceControllerProvider).scrubSource, isNull);
+    });
+
+    testWidgets('左邊往外拉過原本的開頭：預覽用新的第一格', (tester) async {
+      await openApp(tester);
+      await select(tester, 1);
+      await lineAt(tester, 300);
+      final g = await grab(tester, 'left');
+      await g.moveBy(const Offset(-30, 0));
+      await settle(tester);
+      expect(container(tester).read(sequenceControllerProvider).scrubSource, (
+        1,
+        30,
+      ));
+      await g.up();
+      await settle(tester);
+    });
+  });
+
+  group('按住把手', () {
+    testWidgets('按住超過 0.5 秒再拖：照樣是改長短，不會變成換順序', (tester) async {
+      await openApp(tester);
+      await select(tester, 0);
+      await lineAt(tester, 300);
+      final g = await grab(tester, 'right');
+      await tester.pump(const Duration(milliseconds: 800));
+      await g.moveBy(const Offset(-60, 0));
+      await settle(tester);
+      expect(container(tester).read(sequenceControllerProvider).scrubSource, (
+        0,
+        239,
+      ));
+      await g.up();
+      await settle(tester);
+      expect(kinds(), ['video 0-240', 'video 60-600']);
     });
   });
 
@@ -231,7 +282,6 @@ void main() {
       await select(tester, 0);
       await lineAt(tester, 300);
       final g = await grab(tester, 'right');
-      await g.moveBy(const Offset(40, 0));
       await g.moveBy(const Offset(380, 0)); // 移到螢幕右邊緣附近
       for (var i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 16));

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,6 +20,20 @@ import 'export_controller.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'timeline_controller.dart';
+
+/// 手指一按到把手就算開始拖，不用先移動一段、也不用等：
+/// 不然按住不動超過 0.5 秒，外面「長按換順序」會搶走，變成在換順序。
+class _HandleDragRecognizer extends HorizontalDragGestureRecognizer {
+  _HandleDragRecognizer({super.debugOwner}) {
+    dragStartBehavior = DragStartBehavior.down;
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
 
 /// 窄於這個寬度的格子不放文字（放不下）。
 const double _labelMinWidth = 48;
@@ -330,13 +345,16 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
       videoLength: _trimVideoLength,
     );
     if (!sameClips([to], [_trimTo!])) setState(() => _trimTo = to);
-    final source = (_trimStart ? to.start : to.end - 1).clamp(
-      from.start,
-      from.end - 1,
-    );
+    // 時間軸上的位置還是看原本的範圍；縮圖則直接顯示新邊緣那一格原片
+    final newEdge = _trimStart ? to.start : to.end - 1;
+    final inOld = newEdge.clamp(from.start, from.end - 1);
     ref
         .read(sequenceControllerProvider.notifier)
-        .scrubTo(Sequence(_trimOriginal).globalOf(index, source));
+        .scrubClipTo(
+          Sequence(_trimOriginal).globalOf(index, inOld),
+          index,
+          newEdge,
+        );
     ref
         .read(trimTotalProvider.notifier)
         .show(Sequence([..._trimOriginal]..[index] = to).totalFrames);
@@ -394,15 +412,23 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
     top: 0,
     bottom: 0,
     width: 40,
-    child: GestureDetector(
+    child: RawGestureDetector(
       key: ValueKey(fromStart ? 'trim-left' : 'trim-right'),
       behavior: HitTestBehavior.opaque,
-      onTap: () {},
-      onHorizontalDragStart: (d) =>
-          _trimBegin(index, clips, layout, fromStart, videoLength, d),
-      onHorizontalDragUpdate: _trimMove,
-      onHorizontalDragEnd: (_) => unawaited(_trimEnd()),
-      onHorizontalDragCancel: () => unawaited(_trimEnd()),
+      gestures: {
+        _HandleDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<_HandleDragRecognizer>(
+              _HandleDragRecognizer.new,
+              (r) {
+                r.onStart = (d) {
+                  _trimBegin(index, clips, layout, fromStart, videoLength, d);
+                };
+                r.onUpdate = _trimMove;
+                r.onEnd = (_) => unawaited(_trimEnd());
+                r.onCancel = () => unawaited(_trimEnd());
+              },
+            ),
+      },
       child: Align(
         alignment: fromStart ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(

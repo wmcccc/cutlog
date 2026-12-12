@@ -40,6 +40,7 @@ class SequenceState {
     this.totalFrames = 0,
     this.playing = false,
     this.scrub,
+    this.scrubSource,
     this.error,
     this.view,
     this.standbyView,
@@ -55,6 +56,10 @@ class SequenceState {
 
   /// 正在拖（或放手後還在跳）時的位置。
   final int? scrub;
+
+  /// 拖邊緣改長短時，縮圖要顯示「第幾段的原片第幾格」。可以超出這段原本的
+  /// 範圍（把剪掉的部分拉回來）。沒在拖邊緣時是 null。
+  final (int, int)? scrubSource;
 
   /// 目前這段播不了的完整錯誤。
   final String? error;
@@ -74,6 +79,7 @@ class SequenceState {
     totalFrames,
     playing,
     scrub,
+    scrubSource,
     error,
     view,
     standbyView,
@@ -120,6 +126,7 @@ class SequenceController extends Notifier<SequenceState> {
 
   Timer? _ticker;
   int? _scrub;
+  (int, int)? _scrubSource;
   int _drag = 0;
   bool _dragging = false;
   String? _notice;
@@ -242,6 +249,7 @@ class SequenceController extends Notifier<SequenceState> {
       totalFrames: player?.sequence.totalFrames ?? 0,
       playing: player?.playing ?? false,
       scrub: _scrub,
+      scrubSource: _scrubSource,
       error: player?.error,
       view: player?.view,
       standbyView: player?.standbyView,
@@ -256,6 +264,7 @@ class SequenceController extends Notifier<SequenceState> {
     _drag++;
     _dragging = false;
     _scrub = null;
+    _scrubSource = null;
     _stopTicking();
     unawaited(_releaseFocus());
     final player = _player;
@@ -350,12 +359,21 @@ class SequenceController extends Notifier<SequenceState> {
     _emit();
   }
 
+  /// 拖邊緣時：[global] 是時間軸上的位置（顯示秒數用），縮圖另外指定
+  /// 第 [index] 段的原片第 [sourceFrame] 格（可以超出這段原本的範圍）。
+  void scrubClipTo(int global, int index, int sourceFrame) {
+    if (!_dragging || _player == null) return;
+    _scrubSource = (index, sourceFrame);
+    scrubTo(global);
+  }
+
   /// 拖了又沒要跳（拖邊緣放回原位）：收掉縮圖，位置不變。
   void cancelScrub() {
     if (!_dragging) return;
     _dragging = false;
     _drag++;
     _scrub = null;
+    _scrubSource = null;
     _emit();
   }
 
@@ -365,6 +383,7 @@ class SequenceController extends Notifier<SequenceState> {
     final target = _scrub;
     if (!_dragging || player == null || target == null) return;
     _dragging = false;
+    _scrubSource = null;
     final drag = _drag;
     await _guard(player, '拖動後跳轉失敗', () => player.seek(target));
     if (!ref.mounted || drag != _drag || !identical(player, _player)) return;

@@ -157,7 +157,11 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
   /// 拖動時用縮圖蓋住播放器畫面。
   Widget _thumb(SequenceState state, ThumbsState thumbs, int frame) {
     final sequence = state.player!.sequence;
-    final at = sequence.locate(frame);
+    var at = sequence.locate(frame);
+    // 拖邊緣時指定看哪一段的哪一格（可能超出這段原本的範圍）
+    if (state.scrubSource case (final index, final source)) {
+      at = (index: index, sourceFrame: source);
+    }
     final still = sequence.clips[at.index];
     if (still.isSolid) {
       return ColoredBox(
