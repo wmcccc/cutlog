@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'export_controller.dart';
+import 'import_controller.dart';
 import 'import_page.dart';
 import 'sequence_controller.dart';
 
@@ -38,6 +39,8 @@ class EditorRoute extends ConsumerWidget {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) return;
         ref.read(sequenceControllerProvider.notifier).pause();
+        // 離開就取消選取：回來時那段可能已換位置
+        ref.read(importControllerProvider.notifier).reset();
         unawaited(
           SystemChrome.setPreferredOrientations(cameraPageOrientations),
         );

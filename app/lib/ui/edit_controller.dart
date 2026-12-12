@@ -146,6 +146,42 @@ class EditController extends Notifier<EditState> {
     }
   }
 
+  /// 拖邊緣放手：第 [index] 段（[expected] 是拖之前的）換成 [changed]。
+  /// 改完選取留著，紅線移到拖的那一邊（[fromStart]：那段第一格；否則最後一格）。
+  Future<void> resize(
+    int index,
+    Clip expected,
+    Clip changed, {
+    required bool fromStart,
+  }) async {
+    if (state.busy) return;
+    state = const EditState(busy: true);
+    try {
+      final shown = ref.read(importControllerProvider);
+      if (shown is! ImportLoaded) return;
+      validateClip(changed, videoLength: shown.info?.lengthInFrames ?? 0);
+      await _sequence.pause();
+      final clips = ref.read(timelineControllerProvider).clips;
+      final after = replaceClip(clips, index, changed);
+      final seq = Sequence(after);
+      _sequence.jumpTo(
+        fromStart
+            ? seq.startOf(index)
+            : seq.startOf(index) + clipFrames(changed) - 1,
+      );
+      await _timeline.replaceAt(index, changed, expected: expected);
+      if (!ref.mounted) return;
+      ref.read(importControllerProvider.notifier).refreshClip(changed);
+      state = const EditState();
+    } catch (e, stack) {
+      if (ref.mounted) {
+        state = EditState(
+          error: e is ClipException ? '改長短失敗：$e' : '改長短失敗：$e\n$stack',
+        );
+      }
+    }
+  }
+
   Future<void> undo() => _run('復原失敗', () => _timeline.undo());
 
   Future<void> redo() => _run('重做失敗', () => _timeline.redo());

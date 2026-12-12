@@ -332,7 +332,11 @@ void main() {
     await page.show();
     await tapClip(tester, 0);
     await tester.pumpAndSettle();
-    await tester.drag(page.strip, const Offset(-300, 0));
+    // 從中間拖會抓到選取那段的把手（時間軸最前面就在中間），所以從別處起拖
+    await tester.dragFrom(
+      tester.getTopLeft(page.strip) + const Offset(700, 44),
+      const Offset(-300, 0),
+    );
     await tester.pumpAndSettle();
     expect(page.state.player, isNotNull);
     expect(page.state.frame, greaterThan(0));

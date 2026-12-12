@@ -71,7 +71,7 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
           const SizedBox(height: 8),
           Text(
             '${frameToSeconds(state.shownFrame).toStringAsFixed(3)} / '
-            '${frameToSeconds(state.totalFrames).toStringAsFixed(3)} 秒',
+            '${frameToSeconds(ref.watch(trimTotalProvider) ?? state.totalFrames).toStringAsFixed(3)} 秒',
           ),
           FilledButton(
             key: const ValueKey('sequence-play'),

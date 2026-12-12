@@ -8,6 +8,7 @@ import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
@@ -27,6 +28,7 @@ late FakeTimelineStore store;
 Future<void> openApp(
   WidgetTester tester, {
   List<Clip> clips = const [a, b],
+  List<Override> extra = const [],
 }) async {
   tester.view.physicalSize = const Size(800, 1600);
   tester.view.devicePixelRatio = 1;
@@ -52,6 +54,7 @@ Future<void> openApp(
           sequencePlayers: players,
         ),
         fakeExport(),
+        ...extra,
         videoPickerProvider.overrideWithValue(
           FakeVideoPicker(() async => '/data/c.mp4'),
         ),

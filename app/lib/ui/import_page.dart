@@ -48,49 +48,55 @@ class ImportPage extends ConsumerWidget {
               )
             : null,
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final note in notes) SelectableText(note),
-                    for (final error in coverErrors)
-                      SelectableText(
-                        error,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+      // 點空白處（沒被按鈕、片段接走的點擊）取消選取，播放照舊
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => ref.read(importControllerProvider.notifier).reset(),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final note in notes) SelectableText(note),
+                      for (final error in coverErrors)
+                        SelectableText(
+                          error,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
                         ),
-                      ),
-                    _TimelineStatus(timeline: timeline, locked: exporting),
-                    const SequenceView(),
-                    _OpenedView(timeline: timeline),
-                    const SizedBox(height: 16),
-                    const ExportView(),
-                  ],
+                      _TimelineStatus(timeline: timeline, locked: exporting),
+                      const SequenceView(),
+                      _OpenedView(timeline: timeline),
+                      const SizedBox(height: 16),
+                      const ExportView(),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const EditBar(),
-            const ClipStrip(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  // 匯入中、匯出中、整理中、存檔壞掉時停用
-                  onPressed: importing || exporting || !timeline.ready
-                      ? null
-                      : () =>
-                            ref.read(importControllerProvider.notifier).pick(),
-                  child: const Text('從相簿匯入'),
+              const EditBar(),
+              const ClipStrip(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    // 匯入中、匯出中、整理中、存檔壞掉時停用
+                    onPressed: importing || exporting || !timeline.ready
+                        ? null
+                        : () => ref
+                              .read(importControllerProvider.notifier)
+                              .pick(),
+                    child: const Text('從相簿匯入'),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

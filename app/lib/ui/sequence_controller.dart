@@ -96,6 +96,16 @@ class SequenceState {
   int get hashCode => Object.hashAll(_fields);
 }
 
+/// 拖邊緣的過程中，整條「照目前拖的長度」的總格數；沒在拖是 null。
+final trimTotalProvider = NotifierProvider<TrimTotal, int?>(TrimTotal.new);
+
+class TrimTotal extends Notifier<int?> {
+  @override
+  int? build() => null;
+
+  void show(int? frames) => state = frames;
+}
+
 final sequenceControllerProvider =
     NotifierProvider.autoDispose<SequenceController, SequenceState>(
       SequenceController.new,
@@ -337,6 +347,15 @@ class SequenceController extends Notifier<SequenceState> {
     final player = _player;
     if (!_dragging || player == null) return;
     _scrub = frame.clamp(0, player.sequence.totalFrames);
+    _emit();
+  }
+
+  /// 拖了又沒要跳（拖邊緣放回原位）：收掉縮圖，位置不變。
+  void cancelScrub() {
+    if (!_dragging) return;
+    _dragging = false;
+    _drag++;
+    _scrub = null;
     _emit();
   }
 

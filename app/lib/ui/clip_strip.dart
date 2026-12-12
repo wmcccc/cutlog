@@ -8,7 +8,10 @@ import '../logic/clip.dart';
 import '../logic/clip_kind.dart';
 import '../logic/frame_time.dart';
 import '../logic/reorder_layout.dart';
+import '../logic/resize.dart';
+import '../logic/sequence.dart';
 import '../logic/strip_layout.dart';
+import '../logic/timeline.dart';
 import '../media/cover_maker.dart';
 import 'covers_controller.dart';
 import 'edit_controller.dart';
@@ -244,6 +247,177 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
     );
   }
 
+  // ---- 拖邊緣改長短 ----
+
+  /// 正在拖邊緣的那一段（從 0 算起）；null = 沒在拖。放手後存好之前也還是它。
+  int? _trimIndex;
+  bool _trimStart = false;
+  Clip? _trimFrom;
+  Clip? _trimTo;
+  int _trimVideoLength = 0;
+  int _trimFrames0 = 0;
+  double _trimO0 = 0;
+  double _trimW0 = 0;
+  double _trimFx = 0;
+  double _trimFx0 = 0;
+
+  /// 手指靠邊自動捲了多少。
+  double _trimAuto = 0;
+
+  /// 拖開頭時左邊多墊的空白：結尾留在原處、整條往右退，需要往左捲的空間。
+  double _extraLeft = 0;
+  Timer? _trimTimer;
+  List<Clip> _trimOriginal = const [];
+
+  double _localX(Offset global) =>
+      (context.findRenderObject()! as RenderBox).globalToLocal(global).dx;
+
+  void _trimBegin(
+    int index,
+    List<Clip> clips,
+    StripLayout layout,
+    bool fromStart,
+    int videoLength,
+    DragStartDetails d,
+  ) {
+    if (_trimIndex != null) return;
+    unawaited(ref.read(sequenceControllerProvider.notifier).startScrub());
+    _viewport = (context.findRenderObject()! as RenderBox).size.width;
+    _trimOriginal = clips;
+    _trimFrom = clips[index];
+    _trimTo = clips[index];
+    _trimStart = fromStart;
+    _trimVideoLength = videoLength;
+    _trimFrames0 = clipFrames(clips[index]);
+    _trimO0 = _scroll.offset;
+    _trimW0 = layout.widthOf(index);
+    _trimAuto = 0;
+    _trimFx = _trimFx0 = _localX(d.globalPosition);
+    setState(() {
+      _trimIndex = index;
+      _extraLeft = fromStart ? _trimW0 : 0;
+    });
+    _trimTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      var step = 0.0;
+      if (_trimFx < 48) step = -6;
+      if (_trimFx > _viewport - 48) step = 6;
+      if (step == 0 || !_scroll.hasClients) return;
+      if (step < 0 && _scroll.offset <= 0.5) return;
+      _trimAuto += step;
+      _trimRecompute();
+    });
+  }
+
+  void _trimMove(DragUpdateDetails d) {
+    if (_trimIndex == null) return;
+    _trimFx = _localX(d.globalPosition);
+    _trimRecompute();
+  }
+
+  /// 手指現在的位置 → 這段該有幾格 → 新的剪點，預覽跟到那一格。
+  void _trimRecompute() {
+    final index = _trimIndex;
+    final from = _trimFrom;
+    if (index == null || from == null || !mounted) return;
+    // 手指從按下去起移動多少（加上靠邊自動捲的），就是這邊移動多少
+    final moved = _trimFx - _trimFx0;
+    final delta = _trimStart ? -moved - _trimAuto : moved + _trimAuto;
+    final frames = (_trimFrames0 + delta / pointsPerFrame).round();
+    final to = resizeClip(
+      from,
+      fromStart: _trimStart,
+      frames: frames,
+      videoLength: _trimVideoLength,
+    );
+    if (!sameClips([to], [_trimTo!])) setState(() => _trimTo = to);
+    final source = (_trimStart ? to.start : to.end - 1).clamp(
+      from.start,
+      from.end - 1,
+    );
+    ref
+        .read(sequenceControllerProvider.notifier)
+        .scrubTo(Sequence(_trimOriginal).globalOf(index, source));
+    ref
+        .read(trimTotalProvider.notifier)
+        .show(Sequence([..._trimOriginal]..[index] = to).totalFrames);
+  }
+
+  Future<void> _trimEnd() async {
+    final index = _trimIndex;
+    final from = _trimFrom;
+    final to = _trimTo;
+    _trimTimer?.cancel();
+    _trimTimer = null;
+    if (index == null || from == null || to == null) return;
+    final sequence = ref.read(sequenceControllerProvider.notifier);
+    if (sameClips([from], [to])) {
+      sequence.cancelScrub();
+    } else {
+      await ref
+          .read(editControllerProvider.notifier)
+          .resize(index, from, to, fromStart: _trimStart);
+    }
+    if (!mounted) return;
+    ref.read(trimTotalProvider.notifier).show(null);
+    setState(() {
+      _trimIndex = null;
+      _extraLeft = 0;
+    });
+  }
+
+  /// 拖的時候照目前的長短捲：拖結尾，開頭那邊不動；拖開頭，結尾留在螢幕原處。
+  void _trimScroll(StripLayout layout) {
+    final index = _trimIndex;
+    if (index == null) return;
+    final grown = layout.widthOf(index) - _trimW0;
+    final wanted = _trimStart
+        ? _trimO0 + _extraLeft + grown + _trimAuto
+        : _trimO0 + _trimAuto;
+    final target = wanted.clamp(0.0, layout.width + _extraLeft);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients || _trimIndex == null) return;
+      if ((_scroll.position.pixels - target).abs() > 0.5) {
+        _scroll.jumpTo(target);
+      }
+    });
+  }
+
+  Widget _handle({
+    required double left,
+    required bool fromStart,
+    required int index,
+    required List<Clip> clips,
+    required StripLayout layout,
+    required int videoLength,
+  }) => Positioned(
+    left: left,
+    top: 0,
+    bottom: 0,
+    width: 40,
+    child: GestureDetector(
+      key: ValueKey(fromStart ? 'trim-left' : 'trim-right'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {},
+      onHorizontalDragStart: (d) =>
+          _trimBegin(index, clips, layout, fromStart, videoLength, d),
+      onHorizontalDragUpdate: _trimMove,
+      onHorizontalDragEnd: (_) => unawaited(_trimEnd()),
+      onHorizontalDragCancel: () => unawaited(_trimEnd()),
+      child: Align(
+        alignment: fromStart ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(
+          width: 14,
+          height: 56,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: Colors.deepPurple, width: 2),
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ),
+      ),
+    ),
+  );
+
   /// 手指按在上面：這時自己捲會把手指的拖動吃掉。
   int _fingers = 0;
 
@@ -277,7 +451,7 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
 
   @override
   Widget build(BuildContext context) {
-    final clips = ref.watch(timelineControllerProvider.select((s) => s.clips));
+    var clips = ref.watch(timelineControllerProvider.select((s) => s.clips));
     final opened = ref.watch(importControllerProvider);
     final exporting = ref.watch(exportControllerProvider.select((s) => s.busy));
     final covers = ref.watch(coversControllerProvider);
@@ -289,6 +463,13 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
     };
     final failed = opened is ImportFailed ? opened.index : null;
 
+    // 拖邊緣時，那一段先照拖的長度畫
+    final trimmed = _trimIndex;
+    final trimTo = _trimTo;
+    final stored = clips;
+    if (trimmed != null && trimTo != null && trimmed < clips.length) {
+      clips = [...clips]..[trimmed] = trimTo;
+    }
     final layout = StripLayout(clips);
     // 整條畫面開著時，播放線跟著它
     final (whole, frame) = ref.watch(
@@ -296,8 +477,27 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
         (s) => (s.player != null, s.shownFrame),
       ),
     );
+    _trimScroll(layout);
 
-    if (whole) {
+    // 選到的那段有把手：影片要讀得到原片長度，靜止段沒有上限
+    var handleIndex = trimmed;
+    var videoLength = _trimVideoLength;
+    if (handleIndex == null && opened is ImportLoaded && !exporting) {
+      final i = opened.index;
+      final base = i < stored.length ? stored[i] : null;
+      if (base != null && whole) {
+        final length = opened.info?.lengthInFrames ?? 0;
+        try {
+          validateClip(base, videoLength: length);
+          handleIndex = i;
+          videoLength = length;
+        } on ClipException {
+          // 存檔不合理的段：不給把手（選取時上面已有完整錯誤）
+        }
+      }
+    }
+
+    if (whole && trimmed == null) {
       _follow(layout.offsetOf(frame));
     } else {
       _userScrolling = false;
@@ -332,8 +532,9 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
                       controller: _scroll,
                       scrollDirection: Axis.horizontal,
                       // 兩端留半個畫面，頭尾才對得到中間
-                      padding: EdgeInsets.symmetric(
-                        horizontal: constraints.maxWidth / 2,
+                      padding: EdgeInsets.only(
+                        left: constraints.maxWidth / 2 + _extraLeft,
+                        right: constraints.maxWidth / 2,
                       ),
                       itemExtentBuilder: (index, _) =>
                           index < clips.length ? layout.widthOf(index) : null,
@@ -368,6 +569,42 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
                         height: double.infinity,
                         child: ColoredBox(color: Colors.red),
                       ),
+                    ),
+                  ),
+                if (handleIndex != null && _from == null)
+                  Positioned.fill(
+                    child: AnimatedBuilder(
+                      animation: _scroll,
+                      builder: (context, _) {
+                        final offset = _scroll.hasClients ? _scroll.offset : 0;
+                        final origin =
+                            constraints.maxWidth / 2 + _extraLeft - offset;
+                        final i = handleIndex!;
+                        return Stack(
+                          children: [
+                            _handle(
+                              left: origin + layout.startOf(i) - 34,
+                              fromStart: true,
+                              index: i,
+                              clips: stored,
+                              layout: layout,
+                              videoLength: videoLength,
+                            ),
+                            _handle(
+                              left:
+                                  origin +
+                                  layout.startOf(i) +
+                                  layout.widthOf(i) -
+                                  6,
+                              fromStart: false,
+                              index: i,
+                              clips: stored,
+                              layout: layout,
+                              videoLength: videoLength,
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 if (_from != null) _reorderLayer(clips, covers),
