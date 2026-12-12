@@ -6,6 +6,7 @@ import 'package:app/media/exporter.dart';
 import 'package:app/media/video_info.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
@@ -224,8 +225,8 @@ void main() {
       await env.container.read(importControllerProvider.notifier).pick();
       await pumpEventQueue();
       await env.container
-          .read(trimControllerProvider.notifier)
-          .setStart(const Duration(seconds: 2));
+          .read(timelineControllerProvider.notifier)
+          .replaceAt(0, const Clip(file: pathA, start: 120, end: 864));
       env.container.read(importControllerProvider.notifier).reset();
       await pumpEventQueue();
 

@@ -325,12 +325,12 @@ void main() {
     expect(page.playButton, findsNothing);
     expect(find.byKey(const ValueKey('playhead')), findsNothing);
     expect(find.byKey(const ValueKey('preview-play')), findsOneWidget);
-    expect(find.text('設為開頭'), findsOneWidget);
+    expect(find.textContaining('開頭：'), findsOneWidget);
 
     await tester.ensureVisible(page.back);
     await tester.tap(page.back);
     await tester.pumpAndSettle();
-    expect(find.text('設為開頭'), findsNothing);
+    expect(find.textContaining('開頭：'), findsNothing);
     expect(page.playButton, findsOneWidget);
     expect(page.state.frame, frame);
     expect(page.scrolled, closeTo(frame.toDouble(), 1));

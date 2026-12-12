@@ -85,28 +85,12 @@ void main() {
     expect(find.text('設為結尾'), findsNothing);
   });
 
-  testWidgets('選好影片顯示整支；按兩個按鈕會更新秒數並存檔', (tester) async {
+  testWidgets('選好影片顯示整支剪點；沒有設開頭／結尾按鈕', (tester) async {
     await openApp(tester);
     await tap(tester, '從相簿匯入');
     expect(find.text('開頭：0.000 秒　結尾：14.400 秒'), findsOneWidget);
-
-    await moveTo(tester, 2000);
-    await tap(tester, '設為開頭');
-    await moveTo(tester, 10000);
-    await tap(tester, '設為結尾');
-
-    expect(find.text('開頭：2.000 秒　結尾：10.000 秒'), findsOneWidget);
-    expect(store.stored!.single.start, 120);
-    expect(store.stored!.single.end, 600);
-  });
-
-  testWidgets('被拒絕時顯示原因', (tester) async {
-    await openApp(tester);
-    await tap(tester, '從相簿匯入');
-
-    await tap(tester, '設為結尾'); // 位置 0
-
-    expect(find.textContaining('開頭要在結尾之前'), findsOneWidget);
+    expect(find.text('設為開頭'), findsNothing);
+    expect(find.text('設為結尾'), findsNothing);
   });
 
   testWidgets('匯入的影片加不進時間軸 → 畫面有完整錯誤，影片放掉', (tester) async {
@@ -118,20 +102,6 @@ void main() {
     expect(find.textContaining('加不進時間軸'), findsOneWidget);
     expect(find.textContaining('磁碟滿了'), findsOneWidget);
     expect(content.released, [pathA]);
-  });
-
-  testWidgets('拖動中按鈕停用', (tester) async {
-    await openApp(tester);
-    await tap(tester, '從相簿匯入');
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(Scaffold)),
-    );
-
-    await container.read(previewControllerProvider.notifier).startScrub();
-    await tester.pumpAndSettle();
-
-    expect(buttonOf(tester, '設為開頭').onPressed, isNull);
-    expect(buttonOf(tester, '設為結尾').onPressed, isNull);
   });
 
   testWidgets('播放器長度跟影片資訊差超過 1 秒 → 兩個數字都顯示', (tester) async {

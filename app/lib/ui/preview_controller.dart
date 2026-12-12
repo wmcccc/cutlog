@@ -97,11 +97,6 @@ class PreviewController extends Notifier<PreviewState> {
     ref.listen<ImportState>(importControllerProvider, (_, next) {
       _follow(next);
     });
-    // 播放中改了剪點，新的結尾可能已經過了
-    ref.listen<TrimState>(trimControllerProvider, (_, _) {
-      final player = _player;
-      if (player != null) _stopAtEnd(_session, player);
-    });
     ref.onDispose(() {
       _session++;
       final old = _player;

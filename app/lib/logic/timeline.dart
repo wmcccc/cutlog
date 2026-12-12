@@ -54,6 +54,17 @@ void _checkShown(List<Clip> clips, int index, Clip expected) {
   }
 }
 
+/// 把第 [from] 段移到第 [to] 個位置（移完後的位置，從 0 開始）。
+/// [expected] 是畫面上拖的那一段；對不上就丟 [ClipException]，避免移錯段。
+List<Clip> moveClip(List<Clip> clips, int from, int to, Clip expected) {
+  _checkShown(clips, from, expected);
+  if (to < 0 || to >= clips.length) {
+    throw ClipException('不能移到第 ${to + 1} 個位置（共 ${clips.length} 段）');
+  }
+  final moved = [...clips]..removeAt(from);
+  return moved..insert(to, expected);
+}
+
 /// 把第 [index] 段（從 0 開始）換成 [changed]（改剪點用）。
 /// 沒有那一段，或那一段已經是別支影片時丟 [ClipException]，避免改錯段。
 List<Clip> replaceClip(List<Clip> clips, int index, Clip changed) {

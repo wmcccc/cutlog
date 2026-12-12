@@ -290,6 +290,10 @@ class TimelineController extends Notifier<TimelineState> {
   Future<List<Clip>> remove(int index, Clip expected) =>
       _edit((clips) => removeClip(clips, index, expected));
 
+  /// 把第 [from] 段移到第 [to] 個位置；規則見 [moveClip]。
+  Future<List<Clip>> move(int from, int to, Clip expected) =>
+      _edit((clips) => moveClip(clips, from, to, expected));
+
   /// 回到上一步／重做；沒得做時什麼都不做。寫入失敗時丟錯，紀錄不變。
   Future<void> undo() =>
       _travel(() => _history.undoTarget, (c) => _history.undone(c));

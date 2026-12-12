@@ -272,8 +272,8 @@ void main() {
       expect(find.text('10.0 秒'), findsOneWidget);
 
       await container
-          .read(trimControllerProvider.notifier)
-          .setStart(const Duration(seconds: 5));
+          .read(timelineControllerProvider.notifier)
+          .replaceAt(0, rec(1, start: 300, end: 600));
       await tester.pumpAndSettle();
 
       expect(find.text('5.0 秒'), findsOneWidget);

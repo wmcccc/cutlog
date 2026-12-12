@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/clip.dart';
 import '../logic/clip_kind.dart';
 import '../logic/frame_time.dart';
+import '../logic/reorder_layout.dart';
 import '../logic/strip_layout.dart';
 import '../media/cover_maker.dart';
 import 'covers_controller.dart';
+import 'edit_controller.dart';
 import 'export_controller.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
@@ -36,8 +39,206 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
 
   @override
   void dispose() {
+    _autoScroll?.cancel();
     _scroll.dispose();
+    _tiles.dispose();
     super.dispose();
+  }
+
+  // ---- 長按換順序 ----
+
+  /// 正在拖的那一段（從 0 算起）；null = 沒在換順序。
+  int? _from;
+
+  /// 長按那一刻畫面上的那一段，移的時候拿來核對。
+  Clip? _held;
+
+  /// 手指在這條時間軸上的水平位置。
+  double _fingerX = 0;
+  double _viewport = 0;
+
+  /// 放手了，正在存新順序；這時還顯示新順序的方塊。
+  bool _settling = false;
+
+  ScrollController _tiles = ScrollController();
+  double _tilesStart = 0;
+  Timer? _autoScroll;
+
+  double get _tilesOffset => _tiles.hasClients ? _tiles.offset : _tilesStart;
+
+  /// 被拖的方塊現在對著第幾個位置。
+  int _dropIndex(int count) =>
+      reorderIndexAt(_tilesOffset + _fingerX - _viewport, count);
+
+  void _beginReorder(
+    LongPressStartDetails details,
+    StripLayout layout,
+    List<Clip> clips,
+    double viewport,
+  ) {
+    final busy =
+        ref.read(exportControllerProvider).busy ||
+        ref.read(editControllerProvider).busy ||
+        !ref.read(timelineControllerProvider).ready;
+    if (busy || clips.isEmpty || _from != null || !_scroll.hasClients) return;
+    final x = _scroll.offset + details.localPosition.dx - viewport / 2;
+    int? hit;
+    for (var i = 0; i < clips.length; i++) {
+      if (x >= layout.startOf(i) && x < layout.startOf(i) + layout.widthOf(i)) {
+        hit = i;
+      }
+    }
+    if (hit == null) return;
+    // 整條在播就先停：換順序時預覽用不到，也不要一直播著
+    unawaited(ref.read(sequenceControllerProvider.notifier).pause());
+    _tiles.dispose();
+    // 讓被按的那個方塊先在手指底下（方塊列左右各留一個畫面寬，不會被捲動範圍擋住）
+    _tilesStart =
+        hit * reorderTileWidth +
+        reorderTileWidth / 2 -
+        (details.localPosition.dx - viewport);
+    _tiles = ScrollController(initialScrollOffset: _tilesStart);
+    setState(() {
+      _from = hit;
+      _held = clips[hit!];
+      _fingerX = details.localPosition.dx;
+      _viewport = viewport;
+      _settling = false;
+    });
+    _autoScroll?.cancel();
+    _autoScroll = Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _autoScrollTick(),
+    );
+  }
+
+  void _autoScrollTick() {
+    if (!mounted || _from == null || _settling || !_tiles.hasClients) return;
+    final delta = autoScrollDelta(
+      _fingerX,
+      _viewport,
+      pixels: _tiles.offset,
+      maxScroll: _tiles.position.maxScrollExtent,
+    );
+    if (delta == 0) return;
+    _tiles.jumpTo(_tiles.offset + delta);
+    setState(() {});
+  }
+
+  void _moveFinger(LongPressMoveUpdateDetails details) {
+    if (_from == null || _settling) return;
+    setState(() => _fingerX = details.localPosition.dx);
+  }
+
+  Future<void> _endReorder(int count) async {
+    final from = _from;
+    final held = _held;
+    if (from == null || held == null || _settling) return;
+    final to = _dropIndex(count);
+    if (to == from) return _leaveReorder();
+    setState(() => _settling = true);
+    try {
+      await ref.read(editControllerProvider.notifier).move(from, to, held);
+    } finally {
+      if (mounted) _leaveReorder();
+    }
+  }
+
+  /// 手勢被打斷（來電、切到背景）：不換。
+  void _cancelReorder() {
+    if (_from != null && !_settling) _leaveReorder();
+  }
+
+  void _leaveReorder() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    setState(() {
+      _from = null;
+      _held = null;
+      _settling = false;
+    });
+  }
+
+  /// 換順序時畫在最上面的方塊列。
+  Widget _reorderLayer(List<Clip> clips, CoversState covers) {
+    final from = _from!;
+    final to = _dropIndex(clips.length);
+    final order = [for (var i = 0; i < clips.length; i++) i]
+      ..removeAt(from)
+      ..insert(to, from);
+    final scheme = Theme.of(context).colorScheme;
+    Widget tile(int position, {required bool floating}) {
+      final clip = clips[order[position]];
+      final cover = covers.ready[CoverMaker.nameFor(clip)];
+      return Container(
+        key: floating ? const ValueKey('reorder-drag') : null,
+        width: reorderTileWidth,
+        margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 1),
+        decoration: BoxDecoration(
+          color: Colors.black12,
+          border: Border.all(
+            color: floating ? scheme.primary : Colors.black26,
+            width: floating ? 3 : 1,
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (cover != null)
+              Image.file(
+                File(cover),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) =>
+                    const Icon(Icons.broken_image, size: 16),
+              ),
+            Align(
+              alignment: Alignment.bottomLeft,
+              child: Container(
+                color: Colors.black54,
+                padding: const EdgeInsets.all(2),
+                child: Text(
+                  '${order[position] + 1}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Positioned.fill(
+      child: ColoredBox(
+        color: Theme.of(context).colorScheme.surface,
+        child: Stack(
+          children: [
+            ListView.builder(
+              controller: _tiles,
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: _viewport),
+              itemExtent: reorderTileWidth,
+              itemCount: clips.length,
+              itemBuilder: (context, position) => Opacity(
+                opacity: position == to ? 0.35 : 1,
+                child: SizedBox(
+                  key: ValueKey('reorder-tile-$position'),
+                  width: reorderTileWidth,
+                  child: tile(position, floating: false),
+                ),
+              ),
+            ),
+            if (!_settling)
+              Positioned(
+                left: _fingerX - reorderTileWidth / 2,
+                top: 0,
+                bottom: 0,
+                child: IgnorePointer(child: tile(to, floating: true)),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// 手指按在上面：這時自己捲會把手指的拖動吃掉。
@@ -129,55 +330,71 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
       child: Listener(
         onPointerDown: (_) => _fingers++,
         onPointerUp: (_) => _fingers--,
-        onPointerCancel: (_) => _fingers--,
+        onPointerCancel: (_) {
+          _fingers--;
+          _cancelReorder();
+        },
         child: LayoutBuilder(
-          builder: (context, constraints) => Stack(
-            children: [
-              NotificationListener<ScrollNotification>(
-                onNotification: (note) => whole && _onScroll(note, layout),
-                child: ListView.builder(
-                  key: const ValueKey('clip-strip'),
-                  controller: _scroll,
-                  scrollDirection: Axis.horizontal,
-                  // 兩端留半個畫面，頭尾才對得到中間
-                  padding: EdgeInsets.symmetric(
-                    horizontal: constraints.maxWidth / 2,
-                  ),
-                  itemExtentBuilder: (index, _) =>
-                      index < clips.length ? layout.widthOf(index) : null,
-                  itemCount: clips.length,
-                  itemBuilder: (context, index) => _Cell(
-                    index: index,
-                    clip: clips[index],
-                    width: layout.widthOf(index),
-                    selected: index == selected,
-                    failed: index == failed,
-                    cover: covers.ready[CoverMaker.nameFor(clips[index])],
-                    coverError:
-                        covers.unreadable.contains(clips[index].file) ||
-                        covers.errors.containsKey(
-                          CoverMaker.nameFor(clips[index]),
-                        ),
-                    onTap: exporting
-                        ? null
-                        : () => ref
-                              .read(importControllerProvider.notifier)
-                              .open(index),
-                  ),
-                ),
-              ),
-              if (whole)
-                const IgnorePointer(
-                  child: Center(
-                    child: SizedBox(
-                      key: ValueKey('playhead'),
-                      width: 2,
-                      height: double.infinity,
-                      child: ColoredBox(color: Colors.red),
+          builder: (context, constraints) => GestureDetector(
+            onLongPressStart: (d) =>
+                _beginReorder(d, layout, clips, constraints.maxWidth),
+            onLongPressMoveUpdate: _moveFinger,
+            onLongPressEnd: (_) => unawaited(_endReorder(clips.length)),
+            // 撐滿：換順序時長條被 Offstage 藏起來（大小 0），沒有播放線的單段畫面
+            // 裡 Stack 會縮成 0 寬，蓋在上面的方塊列就看不見
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(
+                  offstage: _from != null,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (note) => whole && _onScroll(note, layout),
+                    child: ListView.builder(
+                      key: const ValueKey('clip-strip'),
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      // 兩端留半個畫面，頭尾才對得到中間
+                      padding: EdgeInsets.symmetric(
+                        horizontal: constraints.maxWidth / 2,
+                      ),
+                      itemExtentBuilder: (index, _) =>
+                          index < clips.length ? layout.widthOf(index) : null,
+                      itemCount: clips.length,
+                      itemBuilder: (context, index) => _Cell(
+                        index: index,
+                        clip: clips[index],
+                        width: layout.widthOf(index),
+                        selected: index == selected,
+                        failed: index == failed,
+                        cover: covers.ready[CoverMaker.nameFor(clips[index])],
+                        coverError:
+                            covers.unreadable.contains(clips[index].file) ||
+                            covers.errors.containsKey(
+                              CoverMaker.nameFor(clips[index]),
+                            ),
+                        onTap: exporting
+                            ? null
+                            : () => ref
+                                  .read(importControllerProvider.notifier)
+                                  .open(index),
+                      ),
                     ),
                   ),
                 ),
-            ],
+                if (whole)
+                  const IgnorePointer(
+                    child: Center(
+                      child: SizedBox(
+                        key: ValueKey('playhead'),
+                        width: 2,
+                        height: double.infinity,
+                        child: ColoredBox(color: Colors.red),
+                      ),
+                    ),
+                  ),
+                if (_from != null) _reorderLayer(clips, covers),
+              ],
+            ),
           ),
         ),
       ),

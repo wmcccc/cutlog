@@ -166,26 +166,14 @@ void main() {
     expect(stored(), ['/data/b.mp4 60-600']);
   });
 
-  testWidgets('剛按設為開頭、還沒存好就分割：兩個都留下', (tester) async {
+  testWidgets('打開一段：沒有設為開頭／結尾，滑桿只涵蓋剪點範圍', (tester) async {
     await openApp(tester);
-    await open(tester, 1);
-    await moveTo(tester, 2000); // 第 120 格
-    final gate = store.saveGate = Completer<void>();
-    final setStart = find.widgetWithText(FilledButton, '設為開頭');
-    await tester.ensureVisible(setStart);
-    await tester.tap(setStart);
-    await tester.pump();
-    expect(store.saved, isEmpty, reason: '還卡在存檔');
-    await moveTo(tester, 4000);
-    await tester.tap(find.byKey(const ValueKey('split')));
-    await tester.pump();
-    gate.complete();
-    await tester.pumpAndSettle();
-    expect(stored(), [
-      '/data/a.mp4 0-300',
-      '/data/b.mp4 120-240',
-      '/data/b.mp4 240-600',
-    ]);
+    await open(tester, 1); // b：第 60～600 格 = 1～10 秒
+    expect(find.text('設為開頭'), findsNothing);
+    expect(find.text('設為結尾'), findsNothing);
+    final slider = tester.widget<Slider>(find.byType(Slider));
+    expect(slider.min, 1000000);
+    expect(slider.max, 10000000);
   });
 
   testWidgets('存檔失敗：顯示完整錯誤，片段不變', (tester) async {

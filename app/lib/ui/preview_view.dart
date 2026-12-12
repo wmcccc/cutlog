@@ -1,10 +1,11 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/frame_time.dart';
-import 'export_controller.dart';
+import '../logic/trim.dart';
 import 'import_controller.dart';
 import 'preview_controller.dart';
 import 'thumbs_controller.dart';
@@ -63,7 +64,7 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
         children: [
           _video(context, state, thumbs),
           const SizedBox(height: 8),
-          _scrubBar(state),
+          _scrubBar(state, trim),
           Text(
             '${_seconds(state.scrub ?? state.status.position)} / '
             '${_seconds(state.status.duration)} 秒',
@@ -96,45 +97,20 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     };
   }
 
-  /// 剪點按鈕、目前的剪點、提示和錯誤。
+  /// 目前的剪點和提示。
   List<Widget> _trimArea(
     BuildContext context,
     PreviewReady state,
     TrimReady trim,
     ImportState imported,
   ) {
-    final controller = ref.read(trimControllerProvider.notifier);
-    // 拖動中（還沒跳到位）不能設，播放器的位置還是舊的；匯出中也不能改
-    final enabled =
-        state.scrub == null &&
-        !ref.watch(exportControllerProvider.select((s) => s.busy));
-    final position = state.status.position;
     final playerSeconds = _seconds(state.status.duration);
     final error = TextStyle(color: Theme.of(context).colorScheme.error);
     return [
-      const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: FilledButton.tonal(
-              onPressed: enabled ? () => controller.setStart(position) : null,
-              child: const Text('設為開頭'),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: FilledButton.tonal(
-              onPressed: enabled ? () => controller.setEnd(position) : null,
-              child: const Text('設為結尾'),
-            ),
-          ),
-        ],
-      ),
       Text(
         '開頭：${frameToSeconds(trim.clip.start).toStringAsFixed(3)} 秒　'
         '結尾：${frameToSeconds(trim.clip.end).toStringAsFixed(3)} 秒',
       ),
-      if (trim.message case final message?) Text(message),
       if (imported is ImportLoaded &&
           (state.status.duration.inMicroseconds /
                           Duration.microsecondsPerSecond -
@@ -147,8 +123,6 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
           '剪點以影片資訊為準',
           style: error,
         ),
-      for (final problem in [trim.saveError, trim.warning].nonNulls)
-        SelectableText(problem, style: error),
     ];
   }
 
@@ -214,15 +188,26 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     );
   }
 
-  Widget _scrubBar(PreviewReady state) {
+  /// 滑桿只涵蓋剪點範圍（已經剪掉的部分用復原拿回來）。
+  Widget _scrubBar(PreviewReady state, TrimState trim) {
     final controller = ref.read(previewControllerProvider.notifier);
-    final end = state.status.duration.inMicroseconds.toDouble();
+    final length = state.status.duration.inMicroseconds.toDouble();
+    var low = 0.0;
+    var high = length;
+    if (trim is TrimReady && trim.path == state.path) {
+      low = frameToDuration(trim.clip.start).inMicroseconds.toDouble();
+      high = min(
+        length,
+        frameToDuration(trim.clip.end).inMicroseconds.toDouble(),
+      );
+    }
     final position = (state.scrub ?? state.status.position).inMicroseconds
         .toDouble();
-    final enabled = end > 0;
+    final enabled = high > low;
     return Slider(
-      max: enabled ? end : 1,
-      value: enabled ? position.clamp(0, end) : 0,
+      min: enabled ? low : 0,
+      max: enabled ? high : 1,
+      value: enabled ? position.clamp(low, high) : 0,
       onChangeStart: enabled ? (_) => controller.startScrub() : null,
       onChanged: enabled
           ? (v) => controller.scrubTo(Duration(microseconds: v.round()))

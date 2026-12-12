@@ -93,6 +93,48 @@ void main() {
     expect(state().canRedo, isFalse);
   });
 
+  test('換順序：存進資料庫、重開還在；復原重做；原位不動不留復原步驟', () async {
+    await store.save([recA, gallery]);
+    await openApp();
+    await controller().move(0, 1, recA);
+    expect(d(state().clips), d([gallery, recA]));
+    expect(d(await store.load()), d([gallery, recA]));
+
+    await controller().undo();
+    expect(d(state().clips), d([recA, gallery]));
+    await controller().redo();
+    expect(d(state().clips), d([gallery, recA]));
+
+    container.dispose();
+    await openApp();
+    expect(d(state().clips), d([gallery, recA]));
+    expect(state().canUndo, isFalse, reason: '重開後不能復原');
+
+    await controller().move(1, 1, recA);
+    expect(state().canUndo, isFalse, reason: '原位不動不是一步');
+  });
+
+  test('換順序：對不上畫面上那段就丟錯，順序和資料庫都不變', () async {
+    await store.save([recA, gallery]);
+    await openApp();
+    await expectLater(
+      controller().move(0, 1, gallery),
+      throwsA(isA<ClipException>()),
+    );
+    expect(d(state().clips), d([recA, gallery]));
+    expect(d(await store.load()), d([recA, gallery]));
+    expect(state().canUndo, isFalse);
+  });
+
+  test('換完順序、復原後：匯出用的是復原後的順序', () async {
+    await store.save([recA, gallery]);
+    await openApp();
+    await controller().move(0, 1, recA);
+    expect(d(container.read(exportableClipsProvider)), d([gallery, recA]));
+    await controller().undo();
+    expect(d(container.read(exportableClipsProvider)), d([recA, gallery]));
+  });
+
   test('重開 app：不能復原；刪掉的錄影刪檔、不找回；相簿權限放掉', () async {
     await store.save([recA, gallery]);
     content.held.addAll([gallery.file]);

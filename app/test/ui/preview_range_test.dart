@@ -23,7 +23,6 @@ class Env {
     Clip? restored,
     this.playerLength = const Duration(milliseconds: 14400),
   }) {
-    final store = FakeTimelineStore();
     if (restored != null) store.stored = [restored];
     players = FakePlayerFactory(
       (source) => FakePreviewPlayer(source, duration: playerLength),
@@ -46,6 +45,7 @@ class Env {
     container.listen(previewControllerProvider, (_, _) {});
   }
 
+  final store = FakeTimelineStore();
   final Duration playerLength;
   late final FakePlayerFactory players;
   late final ProviderContainer container;
@@ -66,11 +66,10 @@ class Env {
     await pumpEventQueue();
   }
 
-  /// 選好影片，剪點設成 2～10 秒，然後把呼叫紀錄清掉。
+  /// 打開剪點 2～10 秒的那一段，然後把呼叫紀錄清掉。
   Future<void> ready2to10() async {
-    await pick();
-    await trim.setStart(ms(2000));
-    await trim.setEnd(ms(10000));
+    store.stored = [const Clip(file: pathA, start: 120, end: 600)];
+    await restore();
     player.calls.clear();
   }
 
@@ -90,6 +89,7 @@ void main() {
     test('位置在範圍前面 → 先跳到開頭', () async {
       final env = Env();
       await env.ready2to10();
+      env.player.position = Duration.zero; // 剪點 2 秒，播放器停在 0
 
       await env.press();
 
@@ -160,8 +160,8 @@ void main() {
 
     test('結尾就是影片結尾，播放器自己先停下 → 一樣跳回開頭', () async {
       final env = Env();
-      await env.pick();
-      await env.trim.setStart(ms(2000));
+      env.store.stored = [const Clip(file: pathA, start: 120, end: 864)];
+      await env.restore();
       env.player.position = ms(2000);
       await env.press();
       env.player.calls.clear();
@@ -234,38 +234,11 @@ void main() {
     });
   });
 
-  group('播放中改剪點', () {
-    test('新的結尾已經過了 → 馬上停、回開頭', () async {
-      final env = Env();
-      await env.ready2to10();
-      await env.press();
-      await env.advance(8000);
-      env.player.calls.clear();
-
-      await env.trim.setEnd(ms(7000));
-      await pumpEventQueue();
-
-      expect(env.player.calls, ['pause', 'seek 2000']);
-    });
-
-    test('新的結尾還沒到 → 繼續播', () async {
-      final env = Env();
-      await env.ready2to10();
-      await env.press();
-      await env.advance(5000);
-      env.player.calls.clear();
-
-      await env.trim.setEnd(ms(7000));
-      await pumpEventQueue();
-
-      expect(env.player.calls, isEmpty);
-    });
-  });
-
   group('暫停（匯出時）碰到還沒做完的跳轉', () {
     test('按播放正在跳到開頭，這時暫停 → 跳完不播', () async {
       final env = Env();
       await env.ready2to10();
+      env.player.position = Duration.zero;
       final gate = env.player.seekGates[2000] = Completer<void>();
       final playing = env.preview.togglePlay();
 
@@ -329,7 +302,7 @@ void main() {
       expect(env.player.calls, ['pause', 'seek 2000']);
     });
 
-    test('暫停時拖到範圍外 → 停在那裡（要拿來設剪點）', () async {
+    test('暫停時拖到範圍外 → 停在那裡', () async {
       final env = Env();
       await env.ready2to10();
 

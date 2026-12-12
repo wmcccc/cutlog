@@ -159,17 +159,6 @@ void main() {
     expect(enabled(tester, '取消中…'), isFalse);
   });
 
-  testWidgets('打開某一段時在忙 → 設剪點停用', (tester) async {
-    await openApp(tester);
-    await pick(tester);
-    await show(
-      tester,
-      const ExportState(checked: true, phase: ExportPhase.exporting),
-    );
-    expect(enabled(tester, '設為開頭'), isFalse);
-    expect(enabled(tester, '設為結尾'), isFalse);
-  });
-
   testWidgets('存相簿中 → 沒有取消按鈕，其他仍停用', (tester) async {
     await openApp(tester);
     await pickThenTimeline(tester);

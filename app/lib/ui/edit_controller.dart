@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/clip.dart';
 import '../logic/frame_time.dart';
 import '../logic/sequence.dart';
+import '../logic/timeline.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'timeline_controller.dart';
@@ -53,6 +54,15 @@ class EditController extends Notifier<EditState> {
     await _timeline.remove(index, clip);
   });
 
+  /// 把第 [from] 段（[expected] 是畫面上拖的那一段）移到第 [to] 個位置。
+  Future<void> move(int from, int to, Clip expected) => _run('換順序失敗', () async {
+    final clips = ref.read(timelineControllerProvider).clips;
+    // 先用同一套規則算一次：對不上就在這裡丟錯，不動播放線
+    final moved = moveClip(clips, from, to, expected);
+    _jump(to, 0, moved);
+    await _timeline.move(from, to, expected);
+  });
+
   Future<void> undo() => _run('復原失敗', () => _timeline.undo());
 
   Future<void> redo() => _run('重做失敗', () => _timeline.redo());
@@ -61,8 +71,8 @@ class EditController extends Notifier<EditState> {
       ref.read(timelineControllerProvider.notifier);
 
   /// 回整條時播放線停在第 [index] 段開頭往後 [offset] 格。
-  void _jump(int index, int offset) {
-    final clips = ref.read(timelineControllerProvider).clips;
+  void _jump(int index, int offset, [List<Clip>? order]) {
+    final clips = order ?? ref.read(timelineControllerProvider).clips;
     final before = Sequence(clips.sublist(0, index)).totalFrames;
     ref.read(sequenceControllerProvider.notifier).jumpTo(before + offset);
   }
@@ -71,8 +81,6 @@ class EditController extends Notifier<EditState> {
     if (state.busy) return;
     state = const EditState(busy: true);
     try {
-      // 剛按的「設為開頭／結尾」要先存完，不然會蓋到改過的時間軸
-      await ref.read(trimControllerProvider.notifier).saved;
       await action();
     } catch (e, stack) {
       if (ref.mounted) {

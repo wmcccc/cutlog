@@ -293,19 +293,7 @@ void main() {
     });
   });
 
-  group('剪點只存回那一段（44～50）', () {
-    test('44. 改剪點只改打開的那段，其他段不變', () async {
-      store.stored = [clipA, clipB];
-      final c = make();
-      await load(c);
-      await open(c, 1);
-
-      await trimmer(c).setStart(seconds(2)); // 120 格
-
-      expect(describe(store.stored), ['$pathA 0-$length', '$pathB 120-600']);
-      expect(describe(clips(c)), describe(store.stored));
-    });
-
+  group('打開不改時間軸（45～46）', () {
     test('45. 打開時不重存', () async {
       store.stored = [clipA, clipB];
       final c = make();
@@ -324,126 +312,9 @@ void main() {
       await open(c, 0);
       expect(keeper.released, isEmpty);
     });
-
-    test('47. 連改：最後存的是最新的', () async {
-      store.stored = [clipA];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-
-      final first = trimmer(c).setStart(seconds(1));
-      final second = trimmer(c).setStart(seconds(2));
-      await Future.wait([first, second]);
-
-      expect(store.stored!.single.start, 120);
-      expect(clips(c).single.start, 120);
-    });
-
-    test('48. 改完馬上換段：存在原段，存檔失敗的訊息不出現在新段', () async {
-      store.stored = [clipA, clipB];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-      final gate = store.saveGate = Completer<void>();
-      store.saveError = StateError('慢慢才失敗');
-      final saving = trimmer(c).setStart(seconds(1));
-      await pumpEventQueue();
-
-      await open(c, 1);
-      gate.complete();
-      await saving;
-      await pumpEventQueue();
-
-      expect(ready(c).index, 1);
-      expect(ready(c).saveError, isNull);
-    });
-
-    test('48b. 改完馬上換段（存成功）：資料庫改的是原段', () async {
-      store.stored = [clipA, clipB];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-      final gate = store.saveGate = Completer<void>();
-      final saving = trimmer(c).setStart(seconds(1));
-      await pumpEventQueue();
-
-      await open(c, 1);
-      gate.complete();
-      await saving;
-
-      expect(describe(store.stored), ['$pathA 60-$length', '$pathB 60-600']);
-      expect(ready(c).clip.start, 60); // 新段（B）的剪點不被影響
-      expect(ready(c).path, pathB);
-    });
-
-    test('49. 存失敗：完整錯誤＋「還沒存」，下次改再試、成功就清掉', () async {
-      store.stored = [clipA];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-      store.saveError = StateError('磁碟滿了');
-
-      await trimmer(c).setStart(seconds(1));
-      expect(ready(c).saveError, allOf(contains('還沒存'), contains('磁碟滿了')));
-      expect(ready(c).clip.start, 60, reason: '畫面上的剪點留著');
-
-      store.saveError = null;
-      await trimmer(c).setStart(seconds(2));
-      expect(ready(c).saveError, isNull);
-      expect(store.stored!.single.start, 120);
-    });
-
-    test('50. 那段已不是同一支影片：完整錯誤、不改到別段', () async {
-      store.stored = [clipA, clipB];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-      // 打開之後，存檔被別處改掉（第 1 段換成別支影片）
-      store.stored = [clipB, clipB];
-
-      await trimmer(c).setStart(seconds(1));
-
-      expect(ready(c).saveError, contains('別支影片'));
-      expect(describe(store.stored), ['$pathB 60-600', '$pathB 60-600']);
-    });
   });
 
-  group('設剪點的規則', () {
-    test('開頭 ≥ 結尾 → 顯示原因，剪點不變、不存；下一次成功就清掉訊息', () async {
-      store.stored = [clipA];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-      await trimmer(c).setEnd(seconds(5));
-      store.saved.clear();
-
-      await trimmer(c).setStart(seconds(6));
-      expect(ready(c).message, isNotNull);
-      expect(store.saved, isEmpty);
-
-      await trimmer(c).setStart(seconds(1));
-      expect(ready(c).message, isNull);
-    });
-
-    test('超過影片結尾 → 對齊並寫「已對齊影片結尾」', () async {
-      store.stored = [clipA];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-
-      await trimmer(c).setEnd(seconds(15));
-
-      expect(ready(c).message, '已對齊影片結尾');
-      expect(ready(c).clip.end, length);
-    });
-
-    test('還沒打開任何一段時按 → 什麼都不做', () async {
-      final c = make();
-      await trimmer(c).setStart(seconds(1));
-      expect(trim(c), isA<TrimNone>());
-      expect(store.saved, isEmpty);
-    });
-
+  group('時間軸清空（90～91）', () {
     test('時間軸被清空 → 打開的那段關掉，剪點不寫回（90）', () async {
       store.stored = [clipA];
       final c = make();
@@ -471,22 +342,6 @@ void main() {
       await pumpEventQueue();
 
       expect(opened(c), isA<ImportIdle>());
-    });
-
-    test('畫面關掉後存檔才回來 → 不丟例外，資料照樣寫完', () async {
-      store.stored = [clipA];
-      final c = make();
-      await load(c);
-      await open(c, 0);
-      final gate = store.saveGate = Completer<void>();
-      final done = trimmer(c).setStart(seconds(1));
-      await pumpEventQueue();
-
-      c.dispose();
-      gate.complete();
-      await done;
-
-      expect(store.stored!.single.start, 60);
     });
   });
 
