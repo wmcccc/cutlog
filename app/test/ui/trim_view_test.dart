@@ -154,7 +154,7 @@ void main() {
     await openApp(tester);
     expect(find.textContaining('檔案：$pathA'), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('clip-cell-0')));
+    await tapClip(tester, 0);
     await tester.pumpAndSettle();
 
     expect(find.text('開頭：2.000 秒　結尾：10.000 秒'), findsOneWidget);
@@ -166,7 +166,7 @@ void main() {
     keeper.leftoverFiles = ['/files/videos/video_old.mp4'];
 
     await openApp(tester);
-    await tester.tap(find.byKey(const ValueKey('clip-cell-0')));
+    await tapClip(tester, 0);
     await tester.pumpAndSettle();
 
     expect(find.textContaining('9999'), findsOneWidget);

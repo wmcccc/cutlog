@@ -161,14 +161,21 @@ void main() {
       expect((await env.cached().open(env.video.path)).coarse, isNull);
     });
 
-    test('16. 換另一支影片：舊的子資料夾和多出來的檔案都刪掉', () async {
+    test('16. 開另一支影片：前一支的留著', () async {
       final env = Env();
       final first = await env.complete(env.cached());
-      final stray = File('${env.base}/thumbs/stray.txt')..writeAsStringSync('');
       final other = File('${env.root.path}/b.mp4')..writeAsStringSync('b');
       await env.cached().open(other.path);
+      expect(Directory(first.directory).existsSync(), isTrue);
+      expect((await env.cached().open(env.video.path)).fine, isNotNull);
+    });
+
+    test('16b. 同一支影片被換過檔案：舊版本的縮圖刪掉', () async {
+      final env = Env();
+      final first = await env.complete(env.cached());
+      env.video.writeAsStringSync('another video');
+      await env.cached().open(env.video.path);
       expect(Directory(first.directory).existsSync(), isFalse);
-      expect(stray.existsSync(), isFalse);
     });
 
     test('17. 影片檔不見：完整錯誤，舊縮圖不動', () async {
@@ -231,24 +238,41 @@ void main() {
       }
     });
 
-    test('21. discard 不刪（下一支影片 open 時才清）', () async {
+    test('21. 整理：用得到的留著，沒用到的、做一半的、多出來的檔案刪掉', () async {
       final env = Env();
-      final store = env.cached();
-      final place = await env.complete(store);
-      expect(await store.discard(place), isNull);
-      expect(Directory(place.directory).existsSync(), isTrue);
+      final used = await env.complete(env.cached());
+      final other = File('${env.root.path}/b.mp4')..writeAsStringSync('b');
+      final unused = await env.cached().open(other.path);
+      final (c, f) = env.write(unused);
+      await env.cached().markComplete(unused, coarse: c, fine: f);
+      final half = Directory('${env.base}/thumbs/half/coarse')
+        ..createSync(recursive: true);
+      final stray = File('${env.base}/thumbs/stray.txt')..writeAsStringSync('');
+
+      expect(await env.cached().prune({env.video.path}), isEmpty);
+      expect(Directory(used.directory).existsSync(), isTrue);
+      expect(Directory(unused.directory).existsSync(), isFalse);
+      expect(half.parent.existsSync(), isFalse);
+      expect(stray.existsSync(), isFalse);
     });
 
-    test('22. 清不掉舊影片的縮圖：照樣能用，有警告', () async {
+    test('21b. 整理：什麼都沒用到就全刪；還沒有資料夾也沒事', () async {
+      final env = Env();
+      expect(await env.cached().prune(const {}), isEmpty);
+      final place = await env.complete(env.cached());
+      expect(await env.cached().prune(const {}), isEmpty);
+      expect(Directory(place.directory).existsSync(), isFalse);
+    });
+
+    test('22. 整理時刪不掉：回傳完整錯誤，不丟例外', () async {
       final env = Env();
       final first = await env.complete(env.cached());
       Process.runSync('chmod', ['500', '${first.directory}/fine']);
       addTearDown(
         () => Process.runSync('chmod', ['700', '${first.directory}/fine']),
       );
-      final other = File('${env.root.path}/b.mp4')..writeAsStringSync('b');
-      final place = await env.cached().open(other.path);
-      expect(place.warnings.single, contains(first.directory));
+      final problems = await env.cached().prune(const {});
+      expect(problems.single, contains(first.directory));
     });
 
     test('23. 寫不了標記：完整錯誤', () async {

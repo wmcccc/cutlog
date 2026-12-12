@@ -19,12 +19,11 @@ class CoverException implements Exception {
   String toString() => message;
 }
 
-/// 做好的一張封面；[warning] 是不影響結果的問題（例：舊封面刪不掉）。
+/// 做好的一張封面。
 class CoverResult {
-  const CoverResult(this.path, {this.warning});
+  const CoverResult(this.path);
 
   final String path;
-  final String? warning;
 }
 
 /// 片段列上每一格的封面：剪點開頭那一格畫面的 jpg。
@@ -58,7 +57,8 @@ class CoverMaker {
   Future<String> pathFor(Clip clip) async =>
       '${await _folder()}/${nameFor(clip)}';
 
-  /// 做封面；已經做好的直接回傳。開頭改了就做新的，並刪掉同一支影片舊的封面。
+  /// 做封面；已經做好的直接回傳。
+  /// 舊封面不在這裡刪：分割後別段、或復原會用到，開 app 時 [removeUnused] 才清。
   Future<CoverResult> make(Clip clip) async {
     final folder = await _folder();
     final name = nameFor(clip);
@@ -124,32 +124,7 @@ class CoverMaker {
       throw CoverException('封面改名失敗：$part → $target\n${_describe(e)}');
     }
 
-    final warning = await _deleteOldOnes(folder, _base(clip.file), name);
-    return CoverResult(target, warning: warning);
-  }
-
-  /// 刪掉同一支影片、開頭不同的舊封面。
-  Future<String?> _deleteOldOnes(
-    String folder,
-    String base,
-    String keep,
-  ) async {
-    final failures = <String>[];
-    try {
-      await for (final entry in Directory(folder).list()) {
-        final name = entry.path.substring(entry.path.lastIndexOf('/') + 1);
-        if (name == keep || !name.startsWith('$base@')) continue;
-        if (name.endsWith(_partSuffix)) continue; // 別人正在做的
-        try {
-          await entry.delete();
-        } on FileSystemException catch (e) {
-          failures.add('刪不掉舊封面 ${entry.path}：${_describe(e)}');
-        }
-      }
-    } on FileSystemException catch (e) {
-      failures.add('列不出封面資料夾 $folder：${_describe(e)}');
-    }
-    return failures.isEmpty ? null : failures.join('\n');
+    return CoverResult(target);
   }
 
   /// 開 app 時：刪掉時間軸已經沒用到的封面，和做一半的 `.part.jpg`。回傳刪不掉的原因。

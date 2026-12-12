@@ -53,6 +53,29 @@ void main() {
     expect(covers(c).errors, isEmpty);
   });
 
+  test('原檔讀不到：不用舊封面，記下錯誤和檔案，其他段照做', () async {
+    store.stored = [rec(1), rec(2), rec(2, start: 30), rec(3)];
+    final c = ProviderContainer.test(
+      overrides: [
+        ...trimOverrides(
+          store: store,
+          covers: maker,
+          readyTimeline: false,
+          missing: {rec(2).file},
+        ),
+        fakeExport(),
+      ],
+    );
+    c.listen(coversControllerProvider, (_, _) {});
+    await load(c);
+
+    expect(maker.made, ['rec_1@0.jpg', 'rec_3@0.jpg']);
+    expect(covers(c).ready.keys, ['rec_1@0.jpg', 'rec_3@0.jpg']);
+    // errors 會整段顯示在頁面上；讀不到原檔只要格子上的圖示
+    expect(covers(c).errors, isEmpty);
+    expect(covers(c).unreadable, {rec(2).file});
+  });
+
   test('63. 封面對應的是剪點開頭；同一支改了開頭會再做一張', () async {
     store.stored = [rec(1, start: 12)];
     final c = make();

@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:app/ui/edit_bar.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
 import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/preview_view.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -71,10 +73,32 @@ class Page {
     await tester.pump();
   }
 
-  Finder videoOf(String path) => find.byKey(ValueKey('video:$path'));
+  /// 單段預覽裡的畫面（整條預覽也會顯示同一支影片，不算）。
+  Finder videoOf(String path) => find.descendant(
+    of: find.byType(PreviewView),
+    matching: find.byKey(ValueKey('video:$path')),
+  );
 }
 
 void main() {
+  testWidgets('單段直拍：手機大小的畫面，滑桿不用捲動就看得到（不被擠到編輯鈕後面）', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.reset);
+    final page = Page(
+      tester,
+      players: FakePlayerFactory(
+        (s) => FakePreviewPlayer(s, width: 1080, height: 1920),
+      ),
+    );
+    await page.show();
+    await page.pick();
+    final slider = tester.getRect(find.byType(Slider));
+    final editBarTop = tester.getRect(find.byType(EditBar)).top;
+    expect(slider.top, greaterThan(0));
+    expect(slider.bottom, lessThanOrEqualTo(editBarTop));
+  });
+
   testWidgets('1. 還沒選影片：沒有播放區、沒有播放按鈕', (tester) async {
     final page = Page(tester);
     await page.show();
@@ -265,6 +289,32 @@ void main() {
       tester.widget<SelectableText>(find.byType(SelectableText)).data,
       contains('probe boom'),
     );
+  });
+
+  testWidgets('換段時舊播放器一關，畫面就不能再用它（No active player）', (tester) async {
+    final page = Page(tester);
+    await page.show();
+    await page.pick(pathA);
+    final old = page.players.last;
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ImportPage)),
+    );
+    var stillShown = false;
+    old.onClose = () {
+      final state = container.read(previewControllerProvider);
+      // 等這一輪跑完再看：狀態可以在同一輪裡接著換掉
+      scheduleMicrotask(() {
+        final now = container.read(previewControllerProvider);
+        stillShown =
+            state is PreviewReady &&
+            now is PreviewReady &&
+            identical(now.player, old);
+      });
+    };
+    await page.pick(pathB);
+    expect(old.closed, isTrue);
+    expect(stillShown, isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('16. 播放中途出錯 → 畫面換成錯誤', (tester) async {

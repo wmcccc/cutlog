@@ -139,9 +139,12 @@ class PreviewController extends Notifier<PreviewState> {
 
   Future<void> _open(String path) async {
     final session = ++_session;
-    await _closeCurrent();
-    if (!_isCurrent(session)) return;
+    // 先讓畫面放掉舊播放器再關：關了以後畫面又重畫的話，
+    // `video_player` 會丟「No active player with ID」
+    final closing = _closeCurrent();
     state = PreviewOpening(path);
+    await closing;
+    if (!_isCurrent(session)) return;
 
     final player = ref.read(previewPlayerFactoryProvider)(path);
     try {

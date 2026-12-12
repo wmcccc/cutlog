@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
+import '../logic/edit_history.dart';
 import '../logic/recover_recordings.dart';
+import '../logic/timeline.dart';
 import '../logic/timeline_json.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
@@ -16,7 +18,12 @@ class TimelineState {
     this.loaded = false,
     this.error,
     this.organizing = false,
+    this.canUndo = false,
+    this.canRedo = false,
   });
+
+  final bool canUndo;
+  final bool canRedo;
 
   /// 照順序的所有片段。
   final List<Clip> clips;
@@ -48,6 +55,11 @@ final timelineControllerProvider =
 /// 這裡再讓所有操作排隊一個一個做，畫面上的清單才不會被比較晚回來的舊結果蓋掉。
 class TimelineController extends Notifier<TimelineState> {
   Future<void> _queue = Future.value();
+
+  final _history = EditHistory();
+
+  /// 復原可能用到的影片：縮圖和相簿權限這次開著的期間要留著。
+  Set<String> get filesInHistory => _history.files;
 
   @override
   TimelineState build() => const TimelineState();
@@ -83,7 +95,7 @@ class TimelineController extends Notifier<TimelineState> {
     return _run(() async {
       try {
         await _loadNow();
-        if (state.error == null) await _tidy();
+        if (state.error == null) await _tidy(deleteDiscarded: true);
       } finally {
         _set(organizing: false);
       }
@@ -95,9 +107,11 @@ class TimelineController extends Notifier<TimelineState> {
     final store = ref.read(timelineStoreProvider);
     return _run(() async {
       await store.save(const []);
+      _history.clear();
       _set(clips: const [], error: null, organizing: true);
       try {
-        await _tidy();
+        // 刪過的影片下次開 app 才刪，這裡只是不找回它們
+        await _tidy(deleteDiscarded: false);
       } finally {
         _set(organizing: false);
       }
@@ -105,13 +119,19 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   /// 列沒用到的匯入影片、找回錄影、放掉沒用到的相簿權限；每一步的問題都寫進開 app 提示，不丟例外。
-  Future<void> _tidy() async {
+  Future<void> _tidy({required bool deleteDiscarded}) async {
     final notes = ref.read(startupNotesProvider.notifier);
     final timeout = ref.read(recoveryTimeoutProvider);
     final used = {for (final clip in state.clips) clip.file};
     try {
-      await _listUnusedImports(used, notes).timeout(timeout);
-      await _recover(used, notes).timeout(timeout);
+      var discarded = await _discarded(notes).timeout(timeout);
+      if (deleteDiscarded) {
+        await _deleteDiscarded(used, discarded, notes).timeout(timeout);
+      }
+      // 刪不掉的也不能當成沒用到的、或找回來
+      final skip = {...used, ...discarded};
+      await _listUnusedImports(skip, notes).timeout(timeout);
+      await _recover(skip, notes).timeout(timeout);
       // 排最後：就算卡住超時，錄影也已經找回來了
       await _releaseUnusedPermissions(used, notes).timeout(timeout);
     } on TimeoutException {
@@ -122,6 +142,53 @@ class TimelineController extends Notifier<TimelineState> {
       if (ref.mounted) notes.add('整理上次的影片失敗：$e\n$stack');
     }
   }
+
+  /// 之前被刪掉的影片。紀錄讀不懂就重設（什麼都不刪），不然之後都改不了時間軸。
+  Future<Set<String>> _discarded(StartupNotes notes) async {
+    final store = ref.read(timelineStoreProvider);
+    try {
+      return await store.pendingDeletes();
+    } on FormatException catch (e) {
+      notes.add('刪掉的影片紀錄壞了，已重設（影片都沒刪）：$e');
+      await store.setPendingDeletes({});
+      return {};
+    }
+  }
+
+  /// 開 app 時才真正刪掉 [discarded]。只刪「列出來確實沒人用」的檔案。
+  Future<void> _deleteDiscarded(
+    Set<String> used,
+    Set<String> discarded,
+    StartupNotes notes,
+  ) async {
+    if (discarded.isEmpty) return;
+    final keeper = ref.read(videoKeeperProvider);
+    final store = ref.read(timelineStoreProvider);
+    try {
+      // 錄影用 orphanRecordings：同一個檔案換個寫法也認得出還在用
+      final unused = {
+        ...await keeper.orphanRecordings(used),
+        for (final file in await keeper.leftovers(null))
+          if (!_fileName(file).startsWith(recordingPrefix) &&
+              !used.contains(file))
+            file,
+      };
+      final failed = <String>{};
+      for (final file in discarded.where(unused.contains)) {
+        final problem = await keeper.release(file);
+        if (problem == null) continue;
+        failed.add(file);
+        if (ref.mounted) notes.add(problem);
+      }
+      // 不在清單裡的（本來就沒有、或又被用到）不用再記
+      await store.setPendingDeletes(failed);
+    } catch (e, stack) {
+      if (ref.mounted) notes.add('刪掉不用的影片失敗（下次再試）：$e\n$stack');
+    }
+  }
+
+  static String _fileName(String path) =>
+      path.substring(path.lastIndexOf('/') + 1);
 
   Future<void> _listUnusedImports(Set<String> used, StartupNotes notes) async {
     try {
@@ -208,21 +275,56 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   /// 加一段到最後面，回傳加完的時間軸。寫入失敗時丟出原本的錯誤，畫面上的清單不變。
-  Future<List<Clip>> append(Clip clip) {
-    final store = ref.read(timelineStoreProvider);
-    return _run(() async {
-      final clips = await store.append(clip);
-      _set(clips: clips, error: null);
-      return clips;
-    });
-  }
+  Future<List<Clip>> append(Clip clip) =>
+      _edit((clips) => appendClip(clips, clip));
 
   /// 改第 [index] 段（從 0 開始）的剪點，回傳改完的時間軸。
   /// 那一段已經是別支影片、或沒有那一段時丟 [ClipException]。
-  Future<List<Clip>> replaceAt(int index, Clip clip) {
+  Future<List<Clip>> replaceAt(int index, Clip clip) =>
+      _edit((clips) => replaceClip(clips, index, clip));
+
+  /// 分割、刪除；規則見 [splitClip]、[removeClip]。
+  Future<List<Clip>> split(int index, Clip expected, int frame) =>
+      _edit((clips) => splitClip(clips, index, expected, frame));
+
+  Future<List<Clip>> remove(int index, Clip expected) =>
+      _edit((clips) => removeClip(clips, index, expected));
+
+  /// 回到上一步／重做；沒得做時什麼都不做。寫入失敗時丟錯，紀錄不變。
+  Future<void> undo() =>
+      _travel(() => _history.undoTarget, (c) => _history.undone(c));
+
+  Future<void> redo() =>
+      _travel(() => _history.redoTarget, (c) => _history.redone(c));
+
+  Future<void> _travel(
+    List<Clip>? Function() target,
+    void Function(List<Clip> current) done,
+  ) {
     final store = ref.read(timelineStoreProvider);
     return _run(() async {
-      final clips = await store.replaceAt(index, clip);
+      final to = target();
+      if (to == null) return;
+      var before = const <Clip>[];
+      final clips = await store.change((current) {
+        before = current;
+        return to;
+      });
+      done(before);
+      _set(clips: clips, error: null);
+    });
+  }
+
+  /// 改時間軸並記進復原紀錄。
+  Future<List<Clip>> _edit(List<Clip> Function(List<Clip>) edit) {
+    final store = ref.read(timelineStoreProvider);
+    return _run(() async {
+      var before = const <Clip>[];
+      final clips = await store.change((current) {
+        before = current;
+        return edit(current);
+      });
+      _history.record(before, clips);
       _set(clips: clips, error: null);
       return clips;
     });
@@ -238,6 +340,8 @@ class TimelineController extends Notifier<TimelineState> {
       loaded: true,
       error: identical(error, _keep) ? state.error : error as String?,
       organizing: organizing ?? state.organizing,
+      canUndo: _history.undoTarget != null,
+      canRedo: _history.redoTarget != null,
     );
   }
 

@@ -6,6 +6,54 @@ import 'clip.dart';
 /// 加一段到最後面。
 List<Clip> appendClip(List<Clip> clips, Clip added) => [...clips, added];
 
+/// 分割後每一半至少幾格（0.1 秒）。
+const int minSplitFrames = 6;
+
+/// 在影片的第 [frame] 格切開，兩半是不是都夠長。
+bool canSplitAt(Clip clip, int frame) =>
+    frame - clip.start >= minSplitFrames && clip.end - frame >= minSplitFrames;
+
+/// 兩份時間軸的內容一模一樣。
+bool sameClips(List<Clip> a, List<Clip> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].file != b[i].file ||
+        a[i].start != b[i].start ||
+        a[i].end != b[i].end) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// 把第 [index] 段在影片的第 [frame] 格切成兩段。
+/// [expected] 是畫面上看到的那一段；對不上就丟 [ClipException]，避免切錯段。
+List<Clip> splitClip(List<Clip> clips, int index, Clip expected, int frame) {
+  _checkShown(clips, index, expected);
+  if (!canSplitAt(expected, frame)) {
+    throw const ClipException('離剪點頭尾不到 0.1 秒，不能分割');
+  }
+  return [...clips]..replaceRange(index, index + 1, [
+    Clip(file: expected.file, start: expected.start, end: frame),
+    Clip(file: expected.file, start: frame, end: expected.end),
+  ]);
+}
+
+/// 刪掉第 [index] 段；[expected] 的用途同 [splitClip]。
+List<Clip> removeClip(List<Clip> clips, int index, Clip expected) {
+  _checkShown(clips, index, expected);
+  return [...clips]..removeAt(index);
+}
+
+void _checkShown(List<Clip> clips, int index, Clip expected) {
+  if (index < 0 || index >= clips.length) {
+    throw ClipException('時間軸沒有第 ${index + 1} 段（共 ${clips.length} 段）');
+  }
+  if (!sameClips([clips[index]], [expected])) {
+    throw ClipException('第 ${index + 1} 段跟畫面上的不一樣，沒有改');
+  }
+}
+
 /// 把第 [index] 段（從 0 開始）換成 [changed]（改剪點用）。
 /// 沒有那一段，或那一段已經是別支影片時丟 [ClipException]，避免改錯段。
 List<Clip> replaceClip(List<Clip> clips, int index, Clip changed) {

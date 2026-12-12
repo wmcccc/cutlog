@@ -9,11 +9,16 @@ import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/covers_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/phone_orientation.dart';
+import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
 import '../media/fake_phone_orientation.dart';
+import 'fake_audio_focus.dart';
+import 'fake_preview_player.dart';
 
 /// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
 class FakeTimelineStore implements TimelineStore {
@@ -47,25 +52,38 @@ class FakeTimelineStore implements TimelineStore {
   }
 
   @override
-  Future<List<Clip>> append(Clip clip) async {
-    final changed = appendClip(await load() ?? const [], clip);
+  Future<List<Clip>> append(Clip clip) =>
+      change((clips) => appendClip(clips, clip));
+
+  @override
+  Future<List<Clip>> appendAll(List<Clip> added) =>
+      change((clips) => [...clips, ...added]);
+
+  @override
+  Future<List<Clip>> replaceAt(int index, Clip clip) =>
+      change((clips) => replaceClip(clips, index, clip));
+
+  @override
+  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async {
+    final before = await load() ?? const <Clip>[];
+    final changed = edit(before);
     await save(changed);
+    final used = {for (final c in changed) c.file};
+    pending = {
+      ...pending,
+      for (final c in before)
+        if (!c.file.startsWith('content://')) c.file,
+    }.difference(used);
     return changed;
   }
 
-  @override
-  Future<List<Clip>> appendAll(List<Clip> added) async {
-    final changed = [...await load() ?? const <Clip>[], ...added];
-    await save(changed);
-    return changed;
-  }
+  Set<String> pending = {};
 
   @override
-  Future<List<Clip>> replaceAt(int index, Clip clip) async {
-    final changed = replaceClip(await load() ?? const [], index, clip);
-    await save(changed);
-    return changed;
-  }
+  Future<Set<String>> pendingDeletes() async => pending;
+
+  @override
+  Future<void> setPendingDeletes(Set<String> files) async => pending = files;
 }
 
 /// 假的收檔器：預設原路徑照用。
@@ -97,7 +115,10 @@ class FakeVideoKeeper implements VideoKeeper {
     orphanAsked = inUse;
     if (orphanError case final e?) throw e;
     if (orphanGate case final gate?) await gate.future;
-    return orphans;
+    return [
+      for (final file in orphans)
+        if (!inUse.contains(file)) file,
+    ];
   }
 
   @override
@@ -148,6 +169,12 @@ class FakeCoverMaker implements CoverMaker {
   }
 }
 
+/// 點長條時間軸上的一段。格子很寬時中心常在畫面外，所以點它的左邊。
+Future<void> tapClip(WidgetTester tester, int index) => tester.tapAt(
+  tester.getTopLeft(find.byKey(ValueKey('clip-cell-$index'))) +
+      const Offset(10, 20),
+);
+
 /// 一開始就當作「時間軸已經讀完、沒有片段」的時間軸控制器
 /// （正式版開 app 時要先讀完、整理完才能錄影、匯入）。
 class ReadyTimelineController extends TimelineController {
@@ -167,7 +194,21 @@ List<Override> trimOverrides({
 
   /// false：用真的時間軸控制器（要自己 load／startup 才算讀完）。
   bool readyTimeline = true,
+
+  /// 整條預覽用的播放器（跟單段預覽的分開）和聲音焦點。
+  FakePlayerFactory? sequencePlayers,
+  FakeAudioFocus? focus,
+
+  /// 這些影片當作原檔讀不到。
+  Set<String> missing = const {},
 }) => [
+  videoCheckProvider.overrideWithValue((file) async {
+    if (missing.contains(file)) throw StateError('原檔不見了：$file');
+  }),
+  sequencePlayerFactoryProvider.overrideWithValue(
+    (sequencePlayers ?? FakePlayerFactory()).call,
+  ),
+  audioFocusProvider.overrideWithValue(focus ?? FakeAudioFocus()),
   coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
   contentVideosProvider.overrideWithValue(content ?? FakeContentVideos()),
   phoneOrientationSourceProvider.overrideWithValue(

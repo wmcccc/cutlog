@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
 import '../logic/recording_state.dart';
+import '../logic/video_source.dart';
 import '../media/app_directory.dart';
 import '../media/cover_maker.dart';
 import 'export_controller.dart';
@@ -15,9 +18,27 @@ final coverMakerProvider = Provider<CoverMaker>(
   (ref) => CoverMaker(ref.read(mediaRunnerProvider), appSupportDirectory),
 );
 
+/// 確認原檔讀得到；讀不到就丟例外。
+final videoCheckProvider = Provider<Future<void> Function(String file)>(
+  (ref) => (file) async {
+    if (isContentUri(file)) {
+      await ref.read(contentVideosProvider).stat(file);
+    } else if (!await File(file).exists()) {
+      throw FileSystemException('找不到影片檔', file);
+    }
+  },
+);
+
 /// 片段列的封面。key 是 [CoverMaker.nameFor]。
 class CoversState {
-  const CoversState({this.ready = const {}, this.errors = const {}});
+  const CoversState({
+    this.ready = const {},
+    this.errors = const {},
+    this.unreadable = const {},
+  });
+
+  /// 原檔讀不到的影片（它們沒有封面）。
+  final Set<String> unreadable;
 
   /// 做好的封面檔路徑。
   final Map<String, String> ready;
@@ -89,20 +110,35 @@ class CoversController extends Notifier<CoversState> {
         final clips = ref.read(timelineControllerProvider).clips;
         final Clip? next = clips.cast<Clip?>().firstWhere((clip) {
           final key = CoverMaker.nameFor(clip!);
-          return !state.ready.containsKey(key) &&
+          return !state.unreadable.contains(clip.file) &&
+              !state.ready.containsKey(key) &&
               !state.errors.containsKey(key);
         }, orElse: () => null);
         if (next == null) return;
         final key = CoverMaker.nameFor(next);
+        // 封面做過就一直在，要另外確認原檔還在，不然刪掉的片段看起來是好的
+        try {
+          await ref.read(videoCheckProvider)(next.file);
+        } catch (e, stack) {
+          if (!ref.mounted) return;
+          // 不放進 errors（那會整段顯示在頁面上）：格子上有圖示，
+          // 播到那段時預覽會顯示完整錯誤
+          debugPrint('讀不到原檔：${next.file}\n$e\n$stack');
+          state = CoversState(
+            ready: state.ready,
+            errors: state.errors,
+            unreadable: {...state.unreadable, next.file},
+          );
+          continue;
+        }
+        if (!ref.mounted) return;
         try {
           final result = await maker.make(next);
           if (!ref.mounted) return;
           state = CoversState(
             ready: {...state.ready, key: result.path},
-            errors: {
-              ...state.errors,
-              if (result.warning != null) '$key (舊封面)': result.warning!,
-            },
+            errors: state.errors,
+            unreadable: state.unreadable,
           );
         } catch (e, stack) {
           if (!ref.mounted) return;
@@ -112,6 +148,7 @@ class CoversController extends Notifier<CoversState> {
               ...state.errors,
               key: e is CoverException ? e.message : '$e\n$stack',
             },
+            unreadable: state.unreadable,
           );
         }
       }

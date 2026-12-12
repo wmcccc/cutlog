@@ -10,9 +10,9 @@ import '../media/exporter.dart';
 import '../media/gallery_saver.dart';
 import '../media/video_info.dart';
 import 'import_controller.dart';
-import 'preview_controller.dart';
+import 'sequence_controller.dart';
 import 'thumbs_controller.dart';
-import 'trim_controller.dart';
+import 'timeline_controller.dart';
 
 enum ExportPhase { idle, exporting, saving }
 
@@ -75,12 +75,22 @@ final pauseThumbsOnExportProvider = Provider<bool>(
       const bool.fromEnvironment('EXPORT_PAUSE_THUMBS', defaultValue: true),
 );
 
-/// 現在可以匯出的剪點；沒有影片、正在換影片時是 null。
-final exportableClipProvider = Provider<Clip?>((ref) {
-  final imported = ref.watch(importControllerProvider);
-  final trim = ref.watch(trimControllerProvider);
-  if (imported is! ImportLoaded || trim is! TrimReady) return null;
-  return trim.path == imported.path ? trim.clip : null;
+/// 現在是整條畫面嗎（沒有打開某一段、也不是正在開相簿）。
+final _wholeTimelineProvider = Provider<bool>(
+  (ref) => switch (ref.watch(importControllerProvider)) {
+    ImportIdle() => true,
+    // 沒有第幾段 = 匯入失敗，畫面還是整條
+    ImportFailed(:final index) => index == null,
+    ImportLoading() || ImportLoaded() => false,
+  },
+);
+
+/// 現在可以匯出的整條時間軸；沒有片段、打開了某一段時是 null。
+final exportableClipsProvider = Provider<List<Clip>?>((ref) {
+  if (!ref.watch(_wholeTimelineProvider)) return null;
+  final timeline = ref.watch(timelineControllerProvider);
+  if (!timeline.ready || timeline.clips.isEmpty) return null;
+  return timeline.clips;
 });
 
 final exportControllerProvider =
@@ -151,11 +161,11 @@ class ExportController extends Notifier<ExportState> {
     _set(checked: true, unsaved: unsaved);
   }
 
-  /// 匯出目前的剪點，成功就存進相簿。不能匯出時什麼都不做。
+  /// 匯出整條時間軸，成功就存進相簿。不能匯出時什麼都不做。
   Future<void> export() async {
     if (!state.checked || state.busy) return;
-    final clip = ref.read(exportableClipProvider);
-    if (clip == null) return;
+    final clips = ref.read(exportableClipsProvider);
+    if (clips == null) return;
 
     _cancelRequested = false;
     state = ExportState(
@@ -165,14 +175,14 @@ class ExportController extends Notifier<ExportState> {
     );
 
     // 預覽和第二段縮圖都先停，不搶解碼器和 CPU
-    unawaited(ref.read(previewControllerProvider.notifier).pause());
+    unawaited(ref.read(sequenceControllerProvider.notifier).pause());
     final thumbs = ref.read(pauseThumbsOnExportProvider)
         ? ref.read(thumbsControllerProvider.notifier)
         : null;
     if (thumbs != null) unawaited(thumbs.pause());
 
     try {
-      await _exportAndSave(clip);
+      await _exportAndSave(clips);
     } finally {
       if (ref.mounted) {
         thumbs?.resume();
@@ -181,7 +191,7 @@ class ExportController extends Notifier<ExportState> {
     }
   }
 
-  Future<void> _exportAndSave(Clip clip) async {
+  Future<void> _exportAndSave(List<Clip> clips) async {
     final exporter = ref.read(exporterProvider);
     final now = ref.read(exportClockProvider);
     final String base;
@@ -201,7 +211,7 @@ class ExportController extends Notifier<ExportState> {
             FileSystemEntityType.notFound,
       );
       result = await exporter.export(
-        clip,
+        clips,
         baseDirectory: base,
         fileName: fileName,
       );

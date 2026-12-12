@@ -12,7 +12,10 @@ import 'trim_controller.dart';
 
 /// 預覽區：畫面、拖動軸、播放按鈕、秒數。
 class PreviewView extends ConsumerStatefulWidget {
-  const PreviewView({super.key});
+  const PreviewView({super.key, this.maxHeightFraction = 0.6});
+
+  /// 影片最多佔畫面高度的幾成（單段上面還有幾行字，要留空間給滑桿）。
+  final double maxHeightFraction;
 
   @override
   ConsumerState<PreviewView> createState() => _PreviewViewState();
@@ -79,12 +82,15 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
           ),
           if (trim is TrimReady && trim.path == state.path)
             ..._trimArea(context, state, trim, imported),
-          if (thumbs is ThumbsActive && thumbs.path == state.path)
-            for (final error in [...thumbs.errors, ...thumbs.warnings])
-              SelectableText(
-                error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+          for (final error in [
+            ...?thumbs[state.path]?.errors,
+            ...?thumbs[state.path]?.warnings,
+            ...thumbs.warnings,
+          ])
+            SelectableText(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
         ],
       ),
     };
@@ -146,9 +152,10 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     ];
   }
 
-  /// 依影片比例顯示；高度最多畫面的 60%，直拍才不會把按鈕擠出畫面。
+  /// 依影片比例顯示；高度有上限（整條 60%、單段 30%），直拍才不會把滑桿和按鈕擠出畫面。
   Widget _video(BuildContext context, PreviewReady state, ThumbsState thumbs) {
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.6;
+    final maxHeight =
+        MediaQuery.sizeOf(context).height * widget.maxHeightFraction;
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
@@ -174,9 +181,7 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     Duration position,
   ) {
     // 只用同一支影片的縮圖
-    final active = thumbs is ThumbsActive && thumbs.path == state.path
-        ? thumbs
-        : null;
+    final active = thumbs[state.path];
     final file = active?.fileAt(position);
     if (file == null) {
       final failed = active != null && active.errors.isNotEmpty;

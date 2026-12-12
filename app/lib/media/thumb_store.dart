@@ -54,13 +54,14 @@ abstract class ThumbStore {
     required ThumbSet fine,
   });
 
-  /// 不再用這一份（換影片了）。清不掉時回傳完整錯誤。
-  Future<String?> discard(ThumbPlace place);
+  /// 刪掉不屬於 [inUse] 這些影片的縮圖（含做到一半的），回傳刪不掉的完整錯誤。
+  /// 只能在沒有縮圖工作在跑的時候叫。
+  Future<List<String>> prune(Set<String> inUse);
 }
 
 /// 放 app 正式資料夾，每支影片一個子資料夾，做完寫 `done.json`。
 ///
-/// 目前只支援 1 段影片，所以開新的一支時把其他的刪掉。
+/// 每支影片的都留著；時間軸沒用到的由 [prune] 刪。
 class CachedThumbStore implements ThumbStore {
   CachedThumbStore(this.baseDirectory, {this.contentStat});
 
@@ -82,7 +83,9 @@ class CachedThumbStore implements ThumbStore {
     try {
       await Directory(root).create(recursive: true);
       await for (final other in Directory(root).list(followLinks: false)) {
+        // 同一支影片的舊版本（檔案被換過）用不到了
         if (other.path == directory) continue;
+        if (await _pathIn(other) != videoPath) continue;
         final problem = await _delete(other);
         if (problem != null) warnings.add(problem);
       }
@@ -148,7 +151,37 @@ class CachedThumbStore implements ThumbStore {
   }
 
   @override
-  Future<String?> discard(ThumbPlace place) async => null;
+  Future<List<String>> prune(Set<String> inUse) async {
+    final root = await _root(baseDirectory);
+    final problems = <String>[];
+    try {
+      if (!await Directory(root).exists()) return problems;
+      await for (final entry in Directory(root).list(followLinks: false)) {
+        if (inUse.contains(await _pathIn(entry))) continue;
+        final problem = await _delete(entry);
+        if (problem != null) problems.add(problem);
+      }
+    } on FileSystemException catch (e) {
+      throw ThumbStoreException('整理縮圖資料夾失敗：$root\n$e');
+    }
+    return problems;
+  }
+
+  /// 這個子資料夾做好的是哪支影片；沒有完整紀錄是 null。
+  Future<String?> _pathIn(FileSystemEntity entry) async {
+    try {
+      final json = jsonDecode(
+        await File('${entry.path}/$_marker').readAsString(),
+      );
+      return json is Map && json['path'] is String
+          ? json['path'] as String
+          : null;
+    } on FormatException {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   Future<Map<String, Object>> _identityOf(String videoPath) async {
     if (isContentUri(videoPath)) {

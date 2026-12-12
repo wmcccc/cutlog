@@ -36,6 +36,10 @@ const galleryOnly = bool.fromEnvironment('GALLERY_ONLY');
 const p6Only = bool.fromEnvironment('P6_ONLY');
 const forceX264 = bool.fromEnvironment('FORCE_X264');
 
+/// 測試資料夾裡 4 支影片的 MediaStore 編號（逗號分隔，照 a,b,c,d）。
+/// 有給就只跑「相簿位置多段匯出」。素材規格見 [_safTimeline]。
+const safIds = String.fromEnvironment('SAF_IDS');
+
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
 
@@ -105,6 +109,10 @@ Future<void> _runAll() async {
     if (base == null) return;
     if (galleryOnly || p6Only) {
       await _gallery(base);
+      return;
+    }
+    if (safIds.isNotEmpty) {
+      await _safTimeline(base);
       return;
     }
     if (await _leftoverCheck(base)) return;
@@ -286,8 +294,14 @@ Future<void> _runnerBasics(String base) async {
   // 26. -n 拒絕覆蓋
   final existing = File('$base/existing.mp4')..writeAsStringSync('precious');
   final args = buildExportArguments(
-    const Clip(file: landscape, start: 0, end: 60),
-    videoLength: 864,
+    const [
+      ExportSource(
+        clip: Clip(file: landscape, start: 0, end: 60),
+        videoLength: 864,
+        hasAudio: true,
+      ),
+    ],
+    canvas: const ExportCanvas(1920, 1080),
     bitrate: 8000000,
     outputPath: existing.path,
   );
@@ -310,8 +324,14 @@ Future<void> _runnerBasics(String base) async {
   final cancelOut = '$base/cancel_direct.mp4';
   final job = runner.startFfmpeg(
     buildExportArguments(
-      const Clip(file: longVideo, start: 0, end: 60 * 120),
-      videoLength: 60 * 140,
+      const [
+        ExportSource(
+          clip: Clip(file: longVideo, start: 0, end: 60 * 120),
+          videoLength: 60 * 140,
+          hasAudio: true,
+        ),
+      ],
+      canvas: const ExportCanvas(1920, 1080),
       bitrate: 8000000,
       outputPath: cancelOut,
     ),
@@ -419,7 +439,85 @@ const exportCases = [
   ExportCase('20 30fps 只剪 1 格', portrait, 300, 301, recordOnly: true),
 ];
 
+/// 多段接起來：橫拍 60fps → 直拍 30fps → 長片中段 → 同一支橫拍再一次。
+Future<void> _timeline(String base) async {
+  const clips = [
+    Clip(file: portrait, start: 60, end: 241), // 直的放第一段：整支是直的
+    Clip(file: landscape, start: 120, end: 301),
+    Clip(file: longVideo, start: 4230, end: 4411),
+    Clip(file: landscape, start: 0, end: 61),
+  ];
+  const label = '多段接起來';
+  final watch = Stopwatch()..start();
+  try {
+    final result = await Exporter(runner)
+        .export(clips, baseDirectory: base, fileName: 'timeline.mp4');
+    watch.stop();
+    final info = await readVideoInfo(runner, result.outputPath);
+    final expected = frameToSeconds(
+      clips.fold(0, (sum, c) => sum + c.end - c.start),
+    );
+    final raw = (await runner.runFfprobe(_probeArgs(result.outputPath))).output;
+    final detail =
+        '耗時 ${watch.elapsedMilliseconds} ms，編碼器 ${result.encoderUsed}\n'
+        '應該 $expected 秒、1080×1920、30fps\n'
+        '輸出：${_describeInfo(info)}\n'
+        'ffprobe：\n$raw';
+    final ok =
+        result.encoderUsed == Encoder.hardware &&
+        (info.videoSeconds - expected).abs() <= 1 / exportFps + 0.00001 &&
+        info.displayWidth == 1080 &&
+        info.displayHeight == 1920 &&
+        info.rotation == 0 &&
+        (info.fps - exportFps).abs() <= 0.5 &&
+        info.hasAudio;
+    ok
+        ? pass(label, detail)
+        : fail(label, '$detail\n硬體失敗原因：${result.hardwareFailure}');
+  } catch (e, stack) {
+    fail(label, '$e\n$stack');
+  }
+}
+
+/// 跟匯入的片段一樣用 content 位置匯出，成品存進相簿給電腦抓下來看。
+/// a：720×1280 30fps 紅；b：1280×720 60fps 綠；c：640×480 24fps 藍、沒聲音；
+/// d：1920×1080 轉 90 度 30fps 黃。
+Future<void> _safTimeline(String base) async {
+  final uris = [
+    for (final id in safIds.split(','))
+      'content://media/external/video/media/$id',
+  ];
+  final clips = [
+    Clip(file: uris[0], start: 60, end: 180),
+    Clip(file: uris[1], start: 30, end: 120),
+    Clip(file: uris[2], start: 0, end: 90),
+    Clip(file: uris[3], start: 60, end: 150),
+  ];
+  const label = '相簿位置多段匯出';
+  final container = ProviderContainer();
+  try {
+    final media = container.read(mediaRunnerProvider);
+    final result = await Exporter(media)
+        .export(clips, baseDirectory: base, fileName: 'saf_timeline.mp4');
+    final info = await readVideoInfo(runner, result.outputPath);
+    final saved = await GallerySaver(
+      MediaStoreGalleryWriter(),
+      exportDirectory: File(result.outputPath).parent.path,
+    ).save(result.outputPath);
+    pass(
+      label,
+      '編碼器 ${result.encoderUsed}\n${_describeInfo(info)}\n'
+      'SAVED ${saved.location}',
+    );
+  } catch (e, stack) {
+    fail(label, '$e\n$stack');
+  } finally {
+    container.dispose();
+  }
+}
+
 Future<void> _exports(String base, Map<String, Source> sources) async {
+  await _timeline(base);
   for (final c in exportCases) {
     for (final broken in [false, true]) {
       await _exportOne(base, sources[c.source]!, c, brokenHardware: broken);
@@ -448,7 +546,7 @@ Future<void> _exportOne(
   final ExportResult result;
   try {
     result = await exporter.export(
-      clip,
+      [clip],
       baseDirectory: base,
       fileName: fileName,
     );
@@ -514,13 +612,13 @@ Future<void> _checkOutput(
 
   // 2. 長度
   final expected = frameToSeconds(clip.end - clip.start);
-  final diffFrames = (info.videoSeconds - expected) * source.info.fps;
+  final diffFrames = (info.videoSeconds - expected) * exportFps;
   lines.add(
     '長度：預期 $expected 秒，實際 ${info.videoSeconds} 秒，'
-    '差 ${diffFrames.toStringAsFixed(2)} 格（原片格）',
+    '差 ${diffFrames.toStringAsFixed(2)} 格（30fps 格）',
   );
-  // 跟 Exporter 一樣允許差 2 格；0.001 格是給 ffprobe 只印到小數點後 6 位的誤差
-  if (diffFrames.abs() > 2.001) problems.add('長度差超過 2 格');
+  // 允許差 1 格；0.001 格是給 ffprobe 只印到小數點後 6 位的誤差
+  if (diffFrames.abs() > 1.001) problems.add('長度差超過 1 格');
 
   // 15/16. 解析度、方向
   if (info.displayWidth != source.info.displayWidth ||
@@ -530,7 +628,7 @@ Future<void> _checkOutput(
 
   // 3. 幀率
   lines.add('幀率：原片 ${source.info.fps}，輸出 ${info.fps}');
-  if ((info.fps - source.info.fps).abs() > 0.5) problems.add('幀率差超過 0.5');
+  if ((info.fps - exportFps).abs() > 0.5) problems.add('幀率不是 30');
 
   // yuv420p、聲音、起始時間、GPS
   final raw = jsonDecode(
@@ -638,7 +736,7 @@ Future<void> _cancels(String base, Map<String, Source> sources) async {
   // 跑到一半取消
   final exporter = Exporter(runner);
   final future = exporter.export(
-    clip,
+    [clip],
     baseDirectory: base,
     fileName: 'cancel_mid.mp4',
   );
@@ -650,7 +748,7 @@ Future<void> _cancels(String base, Map<String, Source> sources) async {
   // 剛開始就取消（還在讀原片資訊）
   final exporter2 = Exporter(runner);
   final future2 = exporter2.export(
-    clip,
+    [clip],
     baseDirectory: base,
     fileName: 'cancel_early.mp4',
   );
@@ -662,7 +760,7 @@ Future<void> _cancels(String base, Map<String, Source> sources) async {
   final exporter3 = Exporter(runner);
   final short = Clip(file: longVideo, start: 0, end: 60);
   await exporter3.export(
-    short,
+    [short],
     baseDirectory: base,
     fileName: 'cancel_after.mp4',
   );
@@ -709,7 +807,7 @@ Future<void> _consecutive(String base, Map<String, Source> sources) async {
     final watch = Stopwatch()..start();
     try {
       await exporter.export(
-        const Clip(file: landscape, start: 0, end: 60),
+        const [Clip(file: landscape, start: 0, end: 60)],
         baseDirectory: base,
         fileName: 'repeat_$i.mp4',
       );
@@ -730,11 +828,13 @@ Future<void> _killWindow(String base, Map<String, Source> sources) async {
   final exporter = Exporter(BrokenHardwareRunner(runner)); // x264 比較慢，時間窗比較長
   try {
     await exporter.export(
-      Clip(
-        file: longVideo,
-        start: 0,
-        end: sources[longVideo]!.info.lengthInFrames,
-      ),
+      [
+        Clip(
+          file: longVideo,
+          start: 0,
+          end: sources[longVideo]!.info.lengthInFrames,
+        ),
+      ],
       baseDirectory: base,
       fileName: 'kill_me.mp4',
     );
@@ -1012,7 +1112,7 @@ Future<void> _galleryBasics(String base, GallerySaver saver) async {
 
   Future<ExportResult> exportShort(String source, String name) =>
       exporter.export(
-        Clip(file: source, start: 60, end: 300),
+        [Clip(file: source, start: 60, end: 300)],
         baseDirectory: base,
         fileName: name,
       );
@@ -1034,7 +1134,7 @@ Future<void> _galleryBasics(String base, GallerySaver saver) async {
   final before = _galleryFiles().length;
   for (var i = 1; i <= 10; i++) {
     final result = await exporter.export(
-      const Clip(file: landscape, start: 0, end: 60),
+      const [Clip(file: landscape, start: 0, end: 60)],
       baseDirectory: base,
       fileName: 'cutlog_${run}_repeat_$i.mp4',
     );
