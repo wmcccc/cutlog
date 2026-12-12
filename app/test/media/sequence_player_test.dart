@@ -51,6 +51,22 @@ void main() {
     expect(sequence.standbyView, same(of('/b.mp4')));
   });
 
+  test('載入到後面的段：過程中位置不能先掉回 0 格再跳過去', () async {
+    final sequence = SequencePlayer(
+      clips,
+      players.call,
+      clock: () => now,
+      afterFrame: () async {},
+    );
+    final seen = <int>[];
+    sequence.addListener(() => seen.add(sequence.frame));
+    await sequence.load(250); // 第二段（整條第 180 格起）裡
+    await pumpEventQueue();
+    expect(seen, isNotEmpty);
+    expect(seen, everyElement(250));
+    expect(sequence.frame, 250);
+  });
+
   test('接縫：結尾前 250ms 下一段先靜音起播，到結尾換過去並開聲音', () async {
     final sequence = await load();
     await sequence.play();

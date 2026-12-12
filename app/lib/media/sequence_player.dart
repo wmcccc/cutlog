@@ -97,6 +97,8 @@ class SequencePlayer extends ChangeNotifier {
 
   /// 開起來並停在整條的第 [frame] 格。
   Future<void> load([int frame = 0]) => _run(() async {
+    // 找畫面比例時會先通知畫面一次；位置要先是目標，不然畫面會先掉回第 0 格
+    _frame = frame.clamp(0, sequence.totalFrames);
     final first = sequence.locate(frame).index == 0;
     if (!first) await _findCanvasAspect(0);
     await _goTo(frame);

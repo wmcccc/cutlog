@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app/ui/edit_bar.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
 import 'package:app/ui/preview_controller.dart';
@@ -80,6 +81,24 @@ class Page {
 }
 
 void main() {
+  testWidgets('單段直拍：手機大小的畫面，滑桿不用捲動就看得到（不被擠到編輯鈕後面）', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.reset);
+    final page = Page(
+      tester,
+      players: FakePlayerFactory(
+        (s) => FakePreviewPlayer(s, width: 1080, height: 1920),
+      ),
+    );
+    await page.show();
+    await page.pick();
+    final slider = tester.getRect(find.byType(Slider));
+    final editBarTop = tester.getRect(find.byType(EditBar)).top;
+    expect(slider.top, greaterThan(0));
+    expect(slider.bottom, lessThanOrEqualTo(editBarTop));
+  });
+
   testWidgets('1. 還沒選影片：沒有播放區、沒有播放按鈕', (tester) async {
     final page = Page(tester);
     await page.show();

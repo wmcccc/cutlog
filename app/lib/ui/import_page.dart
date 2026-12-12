@@ -93,7 +93,7 @@ class ImportPage extends ConsumerWidget {
                       ),
                     _OpenedView(timeline: timeline),
                     const SizedBox(height: 16),
-                    const PreviewView(),
+                    PreviewView(maxHeightFraction: single ? 0.3 : 0.6),
                     const SizedBox(height: 16),
                     const ExportView(),
                   ],
