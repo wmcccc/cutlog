@@ -202,6 +202,21 @@ class SequencePlayer extends ChangeNotifier {
   Duration _prerollStart(int index) =>
       frameToDuration(_clip(index).start) - _preroll(index);
 
+  /// 這一段的速度和放大倍數（打開時就設好）。
+  Future<void> _configure(_Slot slot, int index) async {
+    final clip = _clip(index);
+    await slot.control((p) => p.setSpeed(clip.speed / 100));
+    await slot.control(
+      (p) => p.setGain(clip.volume > 100 ? clip.volume / 100 : 1),
+    );
+  }
+
+  /// 這一段出聲時的音量（0～1，放大另外算）。
+  double _volumeOf(int index) {
+    final volume = _clip(index).volume;
+    return volume >= 100 ? 1 : volume / 100;
+  }
+
   _Slot _open(int index) {
     final file = _clip(index).file;
     final slot = _Slot(index, file, _factory(file), _broken.add);
@@ -214,6 +229,7 @@ class SequencePlayer extends ChangeNotifier {
           throw StateError('播放器讀不到畫面大小');
         }
         _checkStart(slot.index, status);
+        await _configure(slot, index);
       } catch (e, stack) {
         slot.fail(e, stack);
       }
@@ -259,8 +275,9 @@ class SequencePlayer extends ChangeNotifier {
     _active = slot;
     _index = at.index;
     _frame = target;
+    if (reuse) await _configure(slot, at.index);
     await slot.control((p) => p.seekTo(frameToDuration(at.sourceFrame)));
-    await slot.control((p) => p.setVolume(1));
+    await slot.control((p) => p.setVolume(_volumeOf(at.index)));
     _clockStart = _clock();
     _clockFrame = at.sourceFrame;
     if (_playing) await _startActive();
@@ -322,7 +339,7 @@ class SequencePlayer extends ChangeNotifier {
 
     if (active.failure != null) {
       final passed = videoLengthInFrames(_clock() - _clockStart);
-      final source = _clockFrame + passed;
+      final source = _clockFrame + sourceOffset(clip, passed);
       if (source >= clip.end) return _advance();
       _frame = sequence.globalOf(_index, source);
       notifyListeners();
@@ -334,7 +351,10 @@ class SequencePlayer extends ChangeNotifier {
     final duration = active.player.status.duration;
     final next = _next;
     if (next != null && next.done && next.failure == null && !next.started) {
-      final lead = startLatency + _preroll(next.index);
+      // 起播延遲和預跑都是實際經過的時間；這段在播的原片時間走得比較快或慢
+      final nextClip = _clip(next.index);
+      final real = startLatency + _preroll(next.index) * 100 ~/ nextClip.speed;
+      final lead = real * clip.speed ~/ 100;
       if (position >= end - lead) {
         next.started = true;
         unawaited(next.control((p) => p.play()));
@@ -384,7 +404,7 @@ class SequencePlayer extends ChangeNotifier {
       await slot.control((p) => p.seekTo(frameToDuration(_clip(index).start)));
       await slot.control((p) => p.play());
     }
-    await slot.control((p) => p.setVolume(1));
+    await slot.control((p) => p.setVolume(_volumeOf(index)));
     notifyListeners();
     await old.control((p) => p.pause());
     await _afterFrame();

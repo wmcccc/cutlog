@@ -63,6 +63,37 @@ class EditController extends Notifier<EditState> {
     await _timeline.move(from, to, expected);
   });
 
+  /// 改打開那段的速度（整數百分比）。改完留在那段，用新的設定播。
+  Future<void> setSpeed(int percent) =>
+      _stay('改速度失敗', (clip) => clip.copyWith(speed: percent));
+
+  /// 改打開那段的音量（整數百分比）。
+  Future<void> setVolume(int percent) =>
+      _stay('改音量失敗', (clip) => clip.copyWith(volume: percent));
+
+  Future<void> _stay(String what, Clip Function(Clip) change) async {
+    if (state.busy) return;
+    state = const EditState(busy: true);
+    try {
+      final shown = ref.read(importControllerProvider);
+      if (shown is! ImportLoaded) return;
+      final clips = ref.read(timelineControllerProvider).clips;
+      if (shown.index >= clips.length) return;
+      final changed = change(shown.clip);
+      validateClip(changed, videoLength: shown.info.lengthInFrames);
+      await _timeline.replaceAt(shown.index, changed, expected: shown.clip);
+      if (!ref.mounted) return;
+      ref.read(importControllerProvider.notifier).refreshClip(changed);
+      state = const EditState();
+    } catch (e, stack) {
+      if (ref.mounted) {
+        state = EditState(
+          error: e is ClipException ? '$what：$e' : '$what：$e\n$stack',
+        );
+      }
+    }
+  }
+
   Future<void> undo() => _run('復原失敗', () => _timeline.undo());
 
   Future<void> redo() => _run('重做失敗', () => _timeline.redo());

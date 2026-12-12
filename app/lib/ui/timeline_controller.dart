@@ -280,8 +280,19 @@ class TimelineController extends Notifier<TimelineState> {
 
   /// 改第 [index] 段（從 0 開始）的剪點，回傳改完的時間軸。
   /// 那一段已經是別支影片、或沒有那一段時丟 [ClipException]。
-  Future<List<Clip>> replaceAt(int index, Clip clip) =>
-      _edit((clips) => replaceClip(clips, index, clip));
+  /// [expected] 是畫面上看到的那一段；時間軸上已經不一樣就丟 [ClipException]。
+  Future<List<Clip>> replaceAt(int index, Clip clip, {Clip? expected}) =>
+      _edit((clips) {
+        if (expected != null) {
+          if (index < 0 || index >= clips.length) {
+            throw ClipException('時間軸沒有第 ${index + 1} 段（共 ${clips.length} 段）');
+          }
+          if (!sameClips([clips[index]], [expected])) {
+            throw ClipException('第 ${index + 1} 段跟畫面上的不一樣，沒有改');
+          }
+        }
+        return replaceClip(clips, index, clip);
+      });
 
   /// 分割、刪除；規則見 [splitClip]、[removeClip]。
   Future<List<Clip>> split(int index, Clip expected, int frame) =>

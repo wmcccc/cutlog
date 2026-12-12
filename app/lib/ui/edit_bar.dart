@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/clip.dart';
 import '../logic/frame_time.dart';
 import '../logic/timeline.dart';
 import 'edit_controller.dart';
@@ -53,6 +54,11 @@ class EditBar extends ConsumerWidget {
       }
     }
 
+    // 速度、音量：要打開一段才能改；打不開的段不能改（沒辦法預覽）
+    final loaded = opened is ImportLoaded ? opened : null;
+    final canTune = free && loaded != null;
+    final noSound = loaded != null && !loaded.info.hasAudio;
+
     Widget button(String key, String label, VoidCallback? onPressed) =>
         Expanded(
           child: TextButton(
@@ -98,7 +104,81 @@ class EditBar extends ConsumerWidget {
             button('delete', '刪除', canDelete ? controller.delete : null),
           ],
         ),
+        Row(
+          children: [
+            button(
+              'speed',
+              '速度',
+              canTune ? () => _tune(context, loaded.clip, speed: true) : null,
+            ),
+            button(
+              'volume',
+              '音量',
+              canTune && !noSound
+                  ? () => _tune(context, loaded.clip, speed: false)
+                  : null,
+            ),
+          ],
+        ),
+        if (noSound) const Text('這段沒有聲音'),
       ],
+    );
+  }
+}
+
+/// 速度或音量的滑桿面板。放開滑桿才存（一次一個復原步驟）。
+void _tune(BuildContext context, Clip clip, {required bool speed}) {
+  showModalBottomSheet<void>(
+    context: context,
+    builder: (_) => _TuneSheet(initial: clip, speed: speed),
+  );
+}
+
+class _TuneSheet extends ConsumerStatefulWidget {
+  const _TuneSheet({required this.initial, required this.speed});
+
+  final Clip initial;
+  final bool speed;
+
+  @override
+  ConsumerState<_TuneSheet> createState() => _TuneSheetState();
+}
+
+class _TuneSheetState extends ConsumerState<_TuneSheet> {
+  late double _value = widget.speed
+      ? widget.initial.speed / 10
+      : widget.initial.volume.toDouble();
+
+  @override
+  Widget build(BuildContext context) {
+    final speed = widget.speed;
+    final label = speed
+        ? '速度 ${(_value / 10).toStringAsFixed(1)} 倍'
+        : '音量 ${_value.round()}%';
+    final edit = ref.read(editControllerProvider.notifier);
+    // SafeArea：不然滑桿會被手機底部的導覽列蓋住、點不到（2026-12-12 手機實測）
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label),
+            Slider(
+              key: ValueKey(speed ? 'speed-slider' : 'volume-slider'),
+              // 速度每格 0.1 倍（50～200 → 5～20 個十分位）；音量每格 1%
+              min: speed ? minSpeed / 10 : 0,
+              max: speed ? maxSpeed / 10 : maxVolume.toDouble(),
+              divisions: speed ? (maxSpeed - minSpeed) ~/ 10 : maxVolume,
+              value: _value,
+              onChanged: (v) => setState(() => _value = v),
+              onChangeEnd: (v) => speed
+                  ? edit.setSpeed((v * 10).round())
+                  : edit.setVolume(v.round()),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

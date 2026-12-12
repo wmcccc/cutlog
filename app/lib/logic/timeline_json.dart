@@ -56,7 +56,7 @@ Object? Function(Object?, Object?) _duplicateFieldChecker() {
 }
 
 /// 片段的欄位；其他欄位都算不認識。
-const _fields = {'file', 'start', 'end'};
+const _fields = {'file', 'start', 'end', 'speed', 'volume'};
 
 /// 一個片段轉成 JSON 裡的一格資料。
 @visibleForTesting
@@ -64,6 +64,8 @@ Map<String, Object> encodeClip(Clip clip) => {
   'file': clip.file,
   'start': clip.start,
   'end': clip.end,
+  if (clip.speed != defaultSpeed) 'speed': clip.speed,
+  if (clip.volume != defaultVolume) 'volume': clip.volume,
 };
 
 /// JSON 裡的一格資料轉成片段；[number] 是第幾段（從 1 開始），寫在錯誤訊息裡。
@@ -80,6 +82,15 @@ Clip decodeClip(Object? data, int number) {
     file: readFile(data, number),
     start: readFrame(data, 'start', number),
     end: readFrame(data, 'end', number),
+    speed: _readPercent(
+      data,
+      'speed',
+      number,
+      minSpeed,
+      maxSpeed,
+      defaultSpeed,
+    ),
+    volume: _readPercent(data, 'volume', number, 0, maxVolume, defaultVolume),
   );
 }
 
@@ -99,6 +110,28 @@ int readFrame(Map<String, Object?> data, String key, int number) {
   final value = data[key];
   if (value is! int) {
     throw TimelineFormatException('第 $number 段的 $key 應該是整數，讀到的是：$value');
+  }
+  return value;
+}
+
+/// 讀百分比欄位；沒寫就是 [fallback]，寫了要是 [low]～[high] 的整數。
+int _readPercent(
+  Map<String, Object?> data,
+  String key,
+  int number,
+  int low,
+  int high,
+  int fallback,
+) {
+  if (!data.containsKey(key)) return fallback;
+  final value = data[key];
+  if (value is! int) {
+    throw TimelineFormatException('第 $number 段的 $key 應該是整數，讀到的是：$value');
+  }
+  if (value < low || value > high) {
+    throw TimelineFormatException(
+      '第 $number 段的 $key 要在 $low～$high 之間，讀到的是：$value',
+    );
   }
   return value;
 }

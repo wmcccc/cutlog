@@ -18,6 +18,12 @@ dependencies:
   flutter_riverpod: ^3.5.0
   path_provider: ^2.1.6
   video_player: ^2.14.1
+  video_player_platform_interface: ^6.9.0
+
+# 預覽用自己維護的 video_player_android 複製版（音量放大），見 CLAUDE.md
+dependency_overrides:
+  video_player_android:
+    path: packages/video_player_android
 
 dev_dependencies:
   flutter_test:

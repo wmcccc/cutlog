@@ -473,10 +473,31 @@ class _Cell extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${clipSecondsLabel(clip.end - clip.start)} 秒',
+                          '${clipSecondsLabel(clipFrames(clip))} 秒',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.white),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (clip.speed != defaultSpeed)
+                              Text(
+                                '${(clip.speed / 100).toStringAsFixed(1)}x',
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  color: Colors.amber,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            if (clip.volume == 0)
+                              Icon(
+                                Icons.volume_off,
+                                key: ValueKey('clip-muted-$index'),
+                                color: Colors.white70,
+                                size: 14,
+                              ),
+                          ],
                         ),
                         Text(
                           kind,

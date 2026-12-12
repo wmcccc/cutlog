@@ -36,7 +36,7 @@ AI 在一個小項裡自己做完（寫測試、實作、跑 analyze／test、�
 - 本機資料庫：`drift`
 - 狀態管理：`riverpod`
 - 影片處理（剪輯、匯出）：只用 FFmpeg（套件 `ffmpeg_kit_flutter_new_min_gpl`），不再搭配第二套影片引擎
-- 預覽播放：官方 `video_player`（Android 底層是 ExoPlayer）。FFmpeg 不負責在畫面上播放。預覽和匯出由不同工具產生，可能有細微差異，比對時要留意
+- 預覽播放：官方 `video_player`（Android 底層是 ExoPlayer），Android 端改用自己維護的 `video_player_android` 複製版（`app/packages/video_player_android/`，只加了音量放大到 200%；改了哪些見那個資料夾的 `CUTLOG_CHANGES.md`，升級套件時要照著重做）。FFmpeg 不負責在畫面上播放。預覽和匯出由不同工具產生，可能有細微差異，比對時要留意
 - 節拍分析：伺服器端 madmom，伺服器用 FastAPI
 - 架構四層：UI／邏輯／資料／媒體引擎，不改
 - 時間軸資料：一份 JSON 陣列 `{file, start, end}`（`start`、`end` 是整數格數，1 格 = 1/60 秒），預覽和匯出都讀同一份；非破壞式，只存剪點，匯出時才真正處理影片

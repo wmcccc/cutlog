@@ -10,8 +10,12 @@ List<Clip> appendClip(List<Clip> clips, Clip added) => [...clips, added];
 const int minSplitFrames = 6;
 
 /// 在影片的第 [frame] 格切開，兩半是不是都夠長。
+/// 「至少 0.1 秒」算時間軸上看到的長度（變速後）。
 bool canSplitAt(Clip clip, int frame) =>
-    frame - clip.start >= minSplitFrames && clip.end - frame >= minSplitFrames;
+    frame > clip.start &&
+    frame < clip.end &&
+    clipFrames(clip.copyWith(end: frame)) >= minSplitFrames &&
+    clipFrames(clip.copyWith(start: frame)) >= minSplitFrames;
 
 /// 兩份時間軸的內容一模一樣。
 bool sameClips(List<Clip> a, List<Clip> b) {
@@ -19,7 +23,9 @@ bool sameClips(List<Clip> a, List<Clip> b) {
   for (var i = 0; i < a.length; i++) {
     if (a[i].file != b[i].file ||
         a[i].start != b[i].start ||
-        a[i].end != b[i].end) {
+        a[i].end != b[i].end ||
+        a[i].speed != b[i].speed ||
+        a[i].volume != b[i].volume) {
       return false;
     }
   }
@@ -34,8 +40,8 @@ List<Clip> splitClip(List<Clip> clips, int index, Clip expected, int frame) {
     throw const ClipException('離剪點頭尾不到 0.1 秒，不能分割');
   }
   return [...clips]..replaceRange(index, index + 1, [
-    Clip(file: expected.file, start: expected.start, end: frame),
-    Clip(file: expected.file, start: frame, end: expected.end),
+    expected.copyWith(end: frame),
+    expected.copyWith(start: frame),
   ]);
 }
 

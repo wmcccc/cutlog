@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/clip.dart';
 import '../logic/trim.dart';
 import '../media/preview_player.dart';
 import 'import_controller.dart';
@@ -120,7 +121,17 @@ class PreviewController extends Notifier<PreviewState> {
     switch (next) {
       case ImportLoaded(:final path):
         if (identical(next, _followed)) return;
+        final before = _followed;
         _followed = next;
+        // 同一段只改了速度或音量：不重開，直接換設定
+        if (before != null &&
+            before.index == next.index &&
+            before.path == next.path &&
+            _player != null &&
+            state is PreviewReady) {
+          unawaited(_applyClip(_session, _player!, next.clip));
+          return;
+        }
         unawaited(_open(path));
       case ImportLoading():
         break; // 還在選：先留著舊的（使用者可能按取消）
@@ -171,6 +182,13 @@ class PreviewController extends Notifier<PreviewState> {
     player.addListener(() => _onPlayerChanged(session, player));
     state = PreviewReady(path: path, player: player, status: status);
 
+    // 預設值（1 倍、100%）不用叫播放器
+    final clip = _clipOf(path);
+    if (clip != null &&
+        (clip.speed != defaultSpeed || clip.volume != defaultVolume)) {
+      await _applyClip(session, player, clip);
+    }
+
     // 讀回的剪點開頭不是 0：停在開頭
     final start = _range(path)?.start;
     if (start != null && start > Duration.zero) {
@@ -179,6 +197,23 @@ class PreviewController extends Notifier<PreviewState> {
       } catch (e, stack) {
         _fail(session, player, path, '跳到剪點開頭失敗', e, stack);
       }
+    }
+  }
+
+  Clip? _clipOf(String path) {
+    final trim = ref.read(trimControllerProvider);
+    return trim is TrimReady && trim.path == path ? trim.clip : null;
+  }
+
+  /// 這一段的速度和音量（放大另外設，見 [PreviewPlayer.setGain]）。
+  Future<void> _applyClip(int session, PreviewPlayer player, Clip? clip) async {
+    if (clip == null) return;
+    try {
+      await player.setSpeed(clip.speed / 100);
+      await player.setGain(clip.volume > 100 ? clip.volume / 100 : 1);
+      await player.setVolume(clip.volume >= 100 ? 1 : clip.volume / 100);
+    } catch (e, stack) {
+      _fail(session, player, clip.file, '設定速度和音量失敗', e, stack);
     }
   }
 

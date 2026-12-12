@@ -149,7 +149,7 @@ List<int> exportFrameCounts(List<Clip> clips) {
   var used = 0;
   final counts = <int>[];
   for (final clip in clips) {
-    source += clip.end - clip.start;
+    source += clipFrames(clip);
     final wanted = (source + perFrame ~/ 2) ~/ perFrame - used;
     final count = wanted < 1 ? 1 : wanted;
     counts.add(count);
@@ -173,16 +173,35 @@ String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
     final samples = counts[i] * samplesPerFrame;
     // 換幀率後照格數切：原片實際幀率不是整數（如 60.024）時 FFmpeg 會多收
     // 1 格；tpad 是反過來少 1 格時用最後一格補上
+    final clip = source.clip;
+    // 變速：先改影像時間再換幀率，這樣 2 倍速不會先丟掉要用的格子
+    final retime = clip.speed == defaultSpeed
+        ? ''
+        : 'setpts=(PTS-STARTPTS)*100/${clip.speed},';
+    // 快轉時 fps 會每隔幾格丟一格（2 倍速＝丟一半，看起來一跳一跳）；
+    // framerate 把相鄰格混合，動作比較連續（手機實測，docs/decisions.md）。
+    // 慢轉是重複格，不需要混合
+    final toFps = clip.speed > defaultSpeed
+        ? 'framerate=fps=$exportFps'
+        : 'fps=$exportFps';
     parts.add(
-      '[$i:v]fps=$exportFps,tpad=stop_mode=clone:stop_duration=1,'
+      '[$i:v]$retime$toFps,tpad=stop_mode=clone:stop_duration=1,'
       'trim=end_frame=${counts[i]},setpts=PTS-STARTPTS,'
       'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,'
       'pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p'
       '[v$i]',
     );
+    final tempo = clip.speed == defaultSpeed
+        ? ''
+        : 'atempo=${(clip.speed / 100).toStringAsFixed(6)},';
+    final gain = clip.volume == defaultVolume
+        ? ''
+        : 'volume=${(clip.volume / 100).toStringAsFixed(6)},';
+    // 音量 0：直接放靜音（不用原片的聲音）
+    final silent = !source.hasAudio || clip.volume == 0;
     parts.add(
-      source.hasAudio
-          ? '[$i:a]aresample=48000,$audioFormat,apad,'
+      !silent
+          ? '[$i:a]aresample=48000,$audioFormat,$tempo${gain}apad,'
                 'atrim=end_sample=$samples,asetpts=PTS-STARTPTS[a$i]'
           : 'anullsrc=channel_layout=stereo:sample_rate=48000,'
                 '$audioFormat,atrim=end_sample=$samples[a$i]',

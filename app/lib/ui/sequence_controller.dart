@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
 import '../logic/sequence.dart';
+import '../logic/timeline.dart';
 import '../media/audio_focus.dart';
 import '../media/preview_player.dart';
 import '../media/sequence_player.dart';
@@ -159,22 +160,10 @@ class SequenceController extends Notifier<SequenceState> {
       _emit();
       return;
     }
-    if (_same(clips, _clips)) return;
+    if (sameClips(clips, _clips)) return;
     _close();
     _clips = clips;
     _open(clips);
-  }
-
-  static bool _same(List<Clip> a, List<Clip> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].file != b[i].file ||
-          a[i].start != b[i].start ||
-          a[i].end != b[i].end) {
-        return false;
-      }
-    }
-    return true;
   }
 
   void _open(List<Clip> clips) {

@@ -113,6 +113,21 @@ class FakePreviewPlayer extends ChangeNotifier implements PreviewPlayer {
     volume = value;
   }
 
+  double speed = 1;
+  double gain = 1;
+
+  @override
+  Future<void> setSpeed(double value) async {
+    calls.add('speed $value');
+    speed = value;
+  }
+
+  @override
+  Future<void> setGain(double value) async {
+    calls.add('gain $value');
+    gain = value;
+  }
+
   @override
   Future<Duration> currentPosition() async => position;
 

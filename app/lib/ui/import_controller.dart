@@ -138,6 +138,18 @@ class ImportController extends Notifier<ImportState> {
     state = const ImportIdle();
   }
 
+  /// 打開的那一段改了速度或音量：還是同一段，只換剪點資料（不重新讀影片）。
+  void refreshClip(Clip clip) {
+    final shown = state;
+    if (shown is! ImportLoaded) return;
+    state = ImportLoaded(
+      path: shown.path,
+      info: shown.info,
+      clip: clip,
+      index: shown.index,
+    );
+  }
+
   bool get _exporting => ref.read(exportControllerProvider).busy;
 
   /// 打開時間軸上第 [index] 段（從 0 開始）：讀影片資訊、檢查剪點。

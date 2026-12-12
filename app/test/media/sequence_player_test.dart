@@ -16,6 +16,7 @@ const clips = [
 Duration ms(int value) => Duration(milliseconds: value);
 
 void main() {
+  group('速度與音量', speedVolumeTests);
   late FakePlayerFactory players;
   late Duration now;
 
@@ -498,5 +499,123 @@ void main() {
     final sequence = await load();
     await sequence.close();
     expect(players.created.every((p) => p.closed), isTrue);
+  });
+}
+
+// 變速、音量：每段 3 秒原片
+void speedVolumeTests() {
+  late FakePlayerFactory players;
+  late Duration now;
+
+  setUp(() {
+    players = FakePlayerFactory();
+    now = Duration.zero;
+  });
+
+  Future<SequencePlayer> load(List<Clip> list, [int frame = 0]) async {
+    final sequence = SequencePlayer(
+      list,
+      players.call,
+      clock: () => now,
+      afterFrame: () async {},
+    );
+    await sequence.load(frame);
+    await pumpEventQueue();
+    return sequence;
+  }
+
+  FakePreviewPlayer of(String source) =>
+      players.created.lastWhere((p) => p.source == source);
+
+  const a = Clip(file: '/a.mp4', start: 60, end: 240, speed: 150, volume: 50);
+  const b = Clip(file: '/b.mp4', start: 0, end: 180, speed: 50, volume: 200);
+  const c = Clip(file: '/c.mp4', start: 0, end: 180, volume: 0);
+
+  test('打開時就設好速度和放大倍數；下一段也先設好，但靜音', () async {
+    await load([a, b]);
+    expect(of('/a.mp4').speed, 1.5);
+    expect(of('/a.mp4').gain, 1);
+    expect(of('/a.mp4').volume, 0.5);
+    expect(of('/b.mp4').speed, 0.5);
+    expect(of('/b.mp4').gain, 2);
+    expect(of('/b.mp4').volume, 0); // 還沒輪到：靜音
+  });
+
+  test('換段後音量是那段的設定（不是寫死 1）；音量 0 的段換段後仍然靜音', () async {
+    final sequence = await load([a, b, c]);
+    await sequence.play();
+    of('/a.mp4').position = ms(4000);
+    await sequence.tick();
+    await pumpEventQueue();
+    expect(sequence.index, 1);
+    expect(of('/b.mp4').volume, 1); // 200% = 靜音鈕放開 1 ＋放大 2
+    expect(of('/b.mp4').gain, 2);
+
+    of('/b.mp4').position = ms(3000);
+    await sequence.tick();
+    await pumpEventQueue();
+    expect(sequence.index, 2);
+    expect(of('/c.mp4').volume, 0);
+  });
+
+  test('整條位置換算：2 倍的段，原片走 1.5 秒 = 時間軸走 1 秒', () async {
+    final sequence = await load([a, b]);
+    await sequence.play();
+    // a 剪點從 1 秒開始；原片到 2.5 秒 = 走了 1.5 秒 = 時間軸 1 秒 = 60 格
+    of('/a.mp4').position = ms(2500);
+    await sequence.tick();
+    expect(sequence.frame, 60);
+  });
+
+  test('提早起播的時間用實際經過時間：快轉的段提早更多（原片時間 ×速度）', () async {
+    final sequence = await load([a, b]);
+    await sequence.play();
+    final next = of('/b.mp4');
+    // 實際提早 = 140ms ＋ b 的 110ms 預跑要走的實際時間
+    // b 從第 0 格：預跑 0 → 實際 140ms；a 1.5 倍 → 原片 210ms；a 結尾 4000ms
+    of('/a.mp4').position = ms(3780);
+    await sequence.tick();
+    expect(next.isPlaying, isFalse);
+    of('/a.mp4').position = ms(3790);
+    await sequence.tick();
+    expect(next.isPlaying, isTrue);
+  });
+
+  test('同一支影片切開的相鄰兩段速度不同：跳到後一段時換成後一段的速度和音量', () async {
+    const first = Clip(file: '/a.mp4', start: 0, end: 120, speed: 200);
+    const second = Clip(
+      file: '/a.mp4',
+      start: 120,
+      end: 240,
+      speed: 50,
+      volume: 150,
+    );
+    final sequence = await load([first, second]);
+    final p = players.created.first;
+    expect(p.speed, 2);
+    await sequence.seek(sequence.sequence.startOf(1) + 5);
+    await pumpEventQueue();
+    expect(sequence.index, 1);
+    expect(p.speed, 0.5);
+    expect(p.gain, 1.5);
+    expect(p.volume, 1);
+    expect(sequence.view, same(p));
+  });
+
+  test('打不開的段開 2 倍：120 格的原片，1 秒（時鐘）就播完', () async {
+    players = FakePlayerFactory(
+      (s) => FakePreviewPlayer(s, openError: s == '/bad.mp4' ? 'x' : null),
+    );
+    const bad = Clip(file: '/bad.mp4', start: 0, end: 120, speed: 200);
+    final sequence = await load([bad, c]);
+    await sequence.play();
+    now = ms(500);
+    await sequence.tick();
+    expect(sequence.index, 0);
+    expect(sequence.frame, 30); // 時間軸過了 0.5 秒
+    now = ms(1000);
+    await sequence.tick();
+    await pumpEventQueue();
+    expect(sequence.index, 1);
   });
 }

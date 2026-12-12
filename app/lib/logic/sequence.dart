@@ -8,7 +8,7 @@ class Sequence {
     var total = 0;
     for (final clip in clips) {
       _starts.add(total);
-      total += clip.end - clip.start;
+      total += clipFrames(clip);
     }
     totalFrames = total;
   }
@@ -32,9 +32,12 @@ class Sequence {
     while (_starts[index] > clamped) {
       index--;
     }
+    final clip = clips[index];
+    final source = clip.start + sourceOffset(clip, clamped - _starts[index]);
     return (
       index: index,
-      sourceFrame: clips[index].start + clamped - _starts[index],
+      // 變速的段四捨五入後可能碰到結尾，那一格不算
+      sourceFrame: source < clip.end ? source : clip.end - 1,
     );
   }
 
@@ -42,7 +45,9 @@ class Sequence {
   int globalOf(int index, int sourceFrame) {
     final clip = clips[index];
     return _starts[index] +
-        sourceFrame.clamp(clip.start, clip.end) -
-        clip.start;
+        timelineOffset(
+          clip,
+          sourceFrame.clamp(clip.start, clip.end) - clip.start,
+        );
   }
 }
