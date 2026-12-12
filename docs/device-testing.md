@@ -23,7 +23,7 @@ cd /mnt/c/Users/ninaw/platform-tools
 - 驗「相簿位置（content URI）多段匯出」不用點選片器：4 支測試影片（規格見 `device_test/main.dart` 的 `_safTimeline`）推到 `Movies/cutlog-m3/`，查出 `_id` 後打包加 `--dart-define=SAF_IDS=a,b,c,d的編號`；成品在 `Movies/cutlog/saf_timeline.mp4`，看完刪掉。
 
 ## 注意事項
-- 能自動做的測試 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按，不碰相簿選片器。
+- 能自動做的測試 AI 自己做（使用者覺得手動測很累）。遙控手機只在 cutlog 在前景時截圖／點按。相簿選片器可以用來匯入測試片段（2026-12-12 使用者同意），限制：只選「測試影片」表裡的或使用者指定的片段，不瀏覽、不開其他個人檔案；驗完用 app 的刪除／復原把時間軸恢復原狀，並跟使用者說動過什麼。
 - 手機查檔案只查測試資料夾（例：`relative_path LIKE 'Movies/cutlog-m3/%'`），不要用會比對到個人檔案的條件。
 - 裝機要手機解鎖亮著、「USB 安裝」開著，視窗跳出要馬上按安裝。
 - 解除安裝後重裝，`adb install` 可能被 MIUI 自動取消 → 先 `adb push` 把 apk 放到手機，再在手機上手動安裝。
