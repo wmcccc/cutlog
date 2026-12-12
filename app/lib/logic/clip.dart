@@ -1,4 +1,10 @@
+/// 片段種類。沒寫的存檔都是影片。
+enum ClipType { video, photo, black, white, freeze }
+
 /// 時間軸上的一個片段：哪支影片，從第幾格到第幾格。
+///
+/// 靜止段（照片、黑、白、定格）沒有速度和音量；`start`～`end` 是它顯示的
+/// 長度（黑白的 file 是空的；定格的 file 是來源影片，[freezeAt] 是停的那格）。
 class Clip {
   const Clip({
     required this.file,
@@ -6,11 +12,38 @@ class Clip {
     required this.end,
     this.speed = defaultSpeed,
     this.volume = defaultVolume,
+    this.type = ClipType.video,
+    this.freezeAt = 0,
   });
+
+  factory Clip.black({required int frames}) =>
+      Clip(file: '', start: 0, end: frames, type: ClipType.black);
+
+  factory Clip.white({required int frames}) =>
+      Clip(file: '', start: 0, end: frames, type: ClipType.white);
+
+  factory Clip.photo(String file, {required int frames}) =>
+      Clip(file: file, start: 0, end: frames, type: ClipType.photo);
+
+  factory Clip.freeze(String file, {required int at, required int frames}) =>
+      Clip(
+        file: file,
+        start: 0,
+        end: frames,
+        type: ClipType.freeze,
+        freezeAt: at,
+      );
 
   final String file;
   final int start;
   final int end;
+  final ClipType type;
+
+  /// 定格停在來源影片的第幾格（只有定格用）。
+  final int freezeAt;
+
+  bool get isStill => type != ClipType.video;
+  bool get isSolid => type == ClipType.black || type == ClipType.white;
 
   /// 播放速度，整數百分比（100 = 1 倍，50～200）。
   final int speed;
@@ -24,6 +57,8 @@ class Clip {
     end: end ?? this.end,
     speed: speed ?? this.speed,
     volume: volume ?? this.volume,
+    type: type,
+    freezeAt: freezeAt,
   );
 }
 
@@ -31,6 +66,9 @@ const int defaultSpeed = 100;
 const int minSpeed = 50;
 const int maxSpeed = 200;
 const int defaultVolume = 100;
+
+/// 照片、黑白、定格預設長度：3 秒（之後做「設定」頁時可改）。
+const int defaultStillFrames = 180;
 
 /// 音量上限；要放寬只改這個數字（預覽的放大見 `docs/decisions.md`）。
 const int maxVolume = 200;
@@ -62,6 +100,10 @@ class ClipException implements Exception {
 
 /// 剪點不合理時丟出 [ClipException]；好幾個錯誤同時發生時，只報下面順序的第一個。
 void validateClip(Clip clip, {required int videoLength}) {
+  if (clip.isStill) {
+    _validateStill(clip, videoLength);
+    return;
+  }
   if (clip.file.trim().isEmpty) {
     throw const ClipException('影片檔案路徑是空的');
   }
@@ -82,5 +124,34 @@ void validateClip(Clip clip, {required int videoLength}) {
   }
   if (clip.volume < 0 || clip.volume > maxVolume) {
     throw ClipException('音量要在 0～$maxVolume 之間：${clip.volume}');
+  }
+}
+
+void _validateStill(Clip clip, int videoLength) {
+  if (clip.isSolid) {
+    if (clip.file.isNotEmpty) {
+      throw ClipException('黑白素材不該有檔案：${clip.file}');
+    }
+  } else if (clip.file.trim().isEmpty) {
+    throw const ClipException('照片或定格的檔案路徑是空的');
+  }
+  if (clip.start < 0) {
+    throw ClipException('剪點開始是負數：${clip.start}');
+  }
+  if (clip.end <= clip.start) {
+    throw ClipException('長度必須大於 0：開始 ${clip.start}，結尾 ${clip.end}');
+  }
+  if (clip.speed != defaultSpeed || clip.volume != defaultVolume) {
+    throw const ClipException('照片、黑白、定格不能設速度或音量');
+  }
+  if (clip.type == ClipType.freeze) {
+    if (videoLength <= 0) {
+      throw ClipException('定格的來源影片長度不正確：$videoLength 格');
+    }
+    if (clip.freezeAt < 0 || clip.freezeAt >= videoLength) {
+      throw ClipException(
+        '定格停的那格超出原片：第 ${clip.freezeAt} 格，原片只有 $videoLength 格',
+      );
+    }
   }
 }

@@ -13,6 +13,7 @@ import '../media/audio_focus.dart';
 import '../media/preview_player.dart';
 import '../media/sequence_player.dart';
 import 'import_controller.dart';
+import 'still_player_factory.dart';
 import 'timeline_controller.dart';
 
 /// 接續播放用的播放器要能兩個同時出聲，不然第二個起播會讓第一個停掉。
@@ -181,6 +182,7 @@ class SequenceController extends Notifier<SequenceState> {
     final player = SequencePlayer(
       clips,
       ref.read(sequencePlayerFactoryProvider),
+      stills: ref.read(stillPlayerFactoryProvider),
       afterFrame: ref.read(sequenceAfterFrameProvider),
     );
     _player = player;

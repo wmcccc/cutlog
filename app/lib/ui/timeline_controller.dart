@@ -278,6 +278,26 @@ class TimelineController extends Notifier<TimelineState> {
   Future<List<Clip>> append(Clip clip) =>
       _edit((clips) => appendClip(clips, clip));
 
+  /// 把 [clip] 插在整條的第 [frame] 格（播放線）；規則見 [insertAtPlayhead]。
+  Future<List<Clip>> insertAt(int frame, Clip clip) =>
+      _edit((clips) => insertAtPlayhead(clips, frame, clip).clips);
+
+  /// 第 [index] 段（[expected] 是畫面上看到的）在原片第 [sourceFrame] 格做定格。
+  Future<List<Clip>> freezeAt(
+    int index,
+    Clip expected,
+    int sourceFrame, {
+    required int frames,
+  }) => _edit(
+    (clips) => insertFreeze(
+      clips,
+      index,
+      sourceFrame,
+      frames: frames,
+      expected: expected,
+    ).clips,
+  );
+
   /// 改第 [index] 段（從 0 開始）的剪點，回傳改完的時間軸。
   /// 那一段已經是別支影片、或沒有那一段時丟 [ClipException]。
   /// [expected] 是畫面上看到的那一段；時間軸上已經不一樣就丟 [ClipException]。

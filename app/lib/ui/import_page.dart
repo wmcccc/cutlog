@@ -205,8 +205,11 @@ class _OpenedView extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('第 ${index + 1} 段'),
-          Text('解析度：${info.displayWidth} × ${info.displayHeight}'),
-          Text('長度：${info.videoSeconds.toStringAsFixed(3)} 秒'),
+          if (info != null) ...[
+            Text('解析度：${info.displayWidth} × ${info.displayHeight}'),
+            Text('長度：${info.videoSeconds.toStringAsFixed(3)} 秒'),
+          ] else
+            const Text('靜止畫面（沒有影片資訊）'),
           Text('檔案：$path'),
         ],
       ),

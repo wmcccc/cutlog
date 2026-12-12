@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/clip.dart';
 import '../logic/frame_time.dart';
 import '../logic/trim.dart';
+import '../media/cover_maker.dart';
 import '../media/preview_player.dart';
 import 'covers_controller.dart';
 import 'export_controller.dart';
@@ -142,10 +144,13 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
     key: ObjectKey(player),
     color: Colors.black,
     child: Center(
-      child: AspectRatio(
-        aspectRatio: player.status.width / player.status.height,
-        child: player.buildView(),
-      ),
+      // 黑白沒有大小：鋪滿整個畫面
+      child: player.status.width <= 0 || player.status.height <= 0
+          ? SizedBox.expand(child: player.buildView())
+          : AspectRatio(
+              aspectRatio: player.status.width / player.status.height,
+              child: player.buildView(),
+            ),
     ),
   );
 
@@ -153,6 +158,26 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
   Widget _thumb(SequenceState state, ThumbsState thumbs, int frame) {
     final sequence = state.player!.sequence;
     final at = sequence.locate(frame);
+    final still = sequence.clips[at.index];
+    if (still.isSolid) {
+      return ColoredBox(
+        key: const ValueKey('sequence-solid'),
+        color: still.type == ClipType.black ? Colors.black : Colors.white,
+      );
+    }
+    if (still.isStill) {
+      // 照片、定格：用小封面蓋住；還沒做好就讓下面的畫面露出來
+      final cover = ref.watch(
+        coversControllerProvider.select(
+          (s) => s.ready[CoverMaker.nameFor(still)],
+        ),
+      );
+      if (cover == null) return const SizedBox.shrink();
+      return ColoredBox(
+        color: Colors.black,
+        child: Image.file(File(cover), fit: BoxFit.contain),
+      );
+    }
     // 知道打不開的段落只給黑畫面：存著的舊縮圖是已經不在的影片
     final unreadable = ref.watch(
       coversControllerProvider.select((s) => s.unreadable),

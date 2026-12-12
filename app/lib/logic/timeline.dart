@@ -2,6 +2,7 @@
 library;
 
 import 'clip.dart';
+import 'sequence.dart';
 
 /// 加一段到最後面。
 List<Clip> appendClip(List<Clip> clips, Clip added) => [...clips, added];
@@ -25,7 +26,9 @@ bool sameClips(List<Clip> a, List<Clip> b) {
         a[i].start != b[i].start ||
         a[i].end != b[i].end ||
         a[i].speed != b[i].speed ||
-        a[i].volume != b[i].volume) {
+        a[i].volume != b[i].volume ||
+        a[i].type != b[i].type ||
+        a[i].freezeAt != b[i].freezeAt) {
       return false;
     }
   }
@@ -85,3 +88,75 @@ List<Clip> replaceClip(List<Clip> clips, int index, Clip changed) {
   }
   return [...clips]..[index] = changed;
 }
+
+/// 插入後的時間軸，和被插入那段在整條的第幾格開始。
+typedef Inserted = ({List<Clip> clips, int startFrame});
+
+/// 把 [added] 插在整條的第 [frame] 格（播放線）。
+/// 在段中間就切開；離段頭尾不到 [minSplitFrames] 格、或太短切不了就插在交界；
+/// 空時間軸或播放線在最後就加在最後。
+Inserted insertAtPlayhead(List<Clip> clips, int frame, Clip added) {
+  final seq = Sequence(clips);
+  if (clips.isEmpty || frame >= seq.totalFrames) {
+    return _inserted([...clips, added], clips.length);
+  }
+  final at = frame < 0 ? 0 : frame;
+  final located = seq.locate(at);
+  final i = located.index;
+  final clip = clips[i];
+  if (canSplitAt(clip, located.sourceFrame)) {
+    return _inserted(
+      [...clips]..replaceRange(i, i + 1, [
+        clip.copyWith(end: located.sourceFrame),
+        added,
+        clip.copyWith(start: located.sourceFrame),
+      ]),
+      i + 1,
+    );
+  }
+  final intoClip = at - seq.startOf(i);
+  final before = intoClip * 2 < clipFrames(clip);
+  final pos = before ? i : i + 1;
+  return _inserted([...clips]..insert(pos, added), pos);
+}
+
+/// 在第 [index] 段的原片第 [sourceFrame] 格做定格，長 [frames] 格。
+/// [expected] 是畫面上看到的那一段，對不上就丟 [ClipException]。
+/// 前後兩半保留；太靠近頭尾切不了時，定格放在那一端，停的還是那一格。
+Inserted insertFreeze(
+  List<Clip> clips,
+  int index,
+  int sourceFrame, {
+  required int frames,
+  Clip? expected,
+}) {
+  if (index < 0 || index >= clips.length) {
+    throw ClipException('時間軸沒有第 ${index + 1} 段（共 ${clips.length} 段）');
+  }
+  // 畫面上看到的那段要還是同一段，不然會做在別段上
+  if (expected != null) _checkShown(clips, index, expected);
+  final clip = clips[index];
+  if (clip.isStill) {
+    throw const ClipException('照片、黑白、定格不能再做定格');
+  }
+  if (sourceFrame < clip.start || sourceFrame >= clip.end) {
+    throw ClipException('定格的那格不在這一段裡：第 $sourceFrame 格');
+  }
+  final freeze = Clip.freeze(clip.file, at: sourceFrame, frames: frames);
+  if (canSplitAt(clip, sourceFrame)) {
+    return _inserted(
+      [...clips]..replaceRange(index, index + 1, [
+        clip.copyWith(end: sourceFrame),
+        freeze,
+        clip.copyWith(start: sourceFrame),
+      ]),
+      index + 1,
+    );
+  }
+  final before = (sourceFrame - clip.start) * 2 < clip.end - clip.start;
+  final pos = before ? index : index + 1;
+  return _inserted([...clips]..insert(pos, freeze), pos);
+}
+
+Inserted _inserted(List<Clip> list, int index) =>
+    (clips: list, startFrame: Sequence(list).startOf(index));

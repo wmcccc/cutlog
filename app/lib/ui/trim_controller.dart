@@ -53,7 +53,8 @@ class TrimController extends Notifier<TrimState> {
 
   TrimReady _readyFor(ImportLoaded loaded) => TrimReady(
     clip: loaded.clip,
-    videoLength: loaded.info.lengthInFrames,
+    // 黑白、照片沒有原片長度：剪點結尾就是它的上限
+    videoLength: loaded.info?.lengthInFrames ?? loaded.clip.end,
     index: loaded.index,
   );
 

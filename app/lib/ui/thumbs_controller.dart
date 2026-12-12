@@ -187,7 +187,10 @@ class ThumbsController extends Notifier<ThumbsState> {
   void _useTimeline(TimelineState timeline) {
     // 讀不懂時間軸時不知道哪些還在用，什麼都不要動
     if (!timeline.ready) return;
-    final paths = [for (final clip in timeline.clips) clip.file];
+    final paths = [
+      for (final clip in timeline.clips)
+        if (!clip.isStill) clip.file,
+    ];
     if (listEquals(paths, _paths) && _paths.isNotEmpty) return;
     _paths = paths;
     _needsPrune = true;
@@ -210,6 +213,11 @@ class ThumbsController extends Notifier<ThumbsState> {
   void _follow(ImportState next) {
     if (next is! ImportLoaded) {
       if (next is! ImportLoading) _opened = null;
+      return;
+    }
+    // 靜止段沒有影片可做拖動縮圖
+    if (next.clip.isStill) {
+      _opened = null;
       return;
     }
     if (identical(next, _opened)) return;
@@ -301,7 +309,8 @@ class ThumbsController extends Notifier<ThumbsState> {
     try {
       final opened = _opened;
       final info = opened != null && opened.path == path
-          ? opened.info
+          ? opened.info ??
+                await readVideoInfo(ref.read(mediaRunnerProvider), path)
           : await readVideoInfo(ref.read(mediaRunnerProvider), path);
       if (stopped()) return;
       final length = Duration(

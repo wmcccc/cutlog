@@ -151,6 +151,12 @@ class FakeCoverMaker implements CoverMaker {
   Future<String> Function() get baseDirectory => throw UnimplementedError();
 
   @override
+  String get folder => 'covers';
+
+  @override
+  String get scale => throw UnimplementedError();
+
+  @override
   Future<String> pathFor(Clip clip) async =>
       '/covers/${CoverMaker.nameFor(clip)}';
 

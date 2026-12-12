@@ -279,7 +279,7 @@ void main() {
       await open(c, 0);
 
       // 1.7 秒 × 60 = 102 格
-      expect((opened(c) as ImportLoaded).info.lengthInFrames, 102);
+      expect((opened(c) as ImportLoaded).info!.lengthInFrames, 102);
     });
 
     test('43. 開 app 讀完時間軸：不自動打開任何一段、不讀影片', () async {

@@ -56,8 +56,18 @@ class EditBar extends ConsumerWidget {
 
     // 速度、音量：要打開一段才能改；打不開的段不能改（沒辦法預覽）
     final loaded = opened is ImportLoaded ? opened : null;
-    final canTune = free && loaded != null;
-    final noSound = loaded != null && !loaded.info.hasAudio;
+    final still = loaded != null && loaded.clip.isStill;
+    final canTune = free && loaded != null && !still;
+    // 定格：打開的要是影片，而且預覽已經停在某一格
+    final canFreeze =
+        free &&
+        loaded != null &&
+        !still &&
+        trim is TrimReady &&
+        preview is PreviewReady &&
+        preview.path == trim.path &&
+        preview.scrub == null;
+    final noSound = loaded != null && !still && loaded.info?.hasAudio == false;
 
     Widget button(String key, String label, VoidCallback? onPressed) =>
         Expanded(
@@ -118,13 +128,40 @@ class EditBar extends ConsumerWidget {
                   ? () => _tune(context, loaded.clip, speed: false)
                   : null,
             ),
+            button('freeze', '定格', canFreeze ? controller.freeze : null),
           ],
         ),
         if (noSound) const Text('這段沒有聲音'),
+        if (still) ...[
+          Text('${_stillName(loaded.clip)}沒有速度和音量'),
+          Text('${_stillName(loaded.clip)}不能做定格'),
+        ],
+        Row(
+          children: [
+            button(
+              'add-black',
+              '加黑畫面',
+              free ? () => controller.addSolid(ClipType.black) : null,
+            ),
+            button(
+              'add-white',
+              '加白畫面',
+              free ? () => controller.addSolid(ClipType.white) : null,
+            ),
+          ],
+        ),
       ],
     );
   }
 }
+
+String _stillName(Clip clip) => switch (clip.type) {
+  ClipType.black => '黑畫面',
+  ClipType.white => '白畫面',
+  ClipType.photo => '照片',
+  ClipType.freeze => '定格',
+  ClipType.video => '影片',
+};
 
 /// 速度或音量的滑桿面板。放開滑桿才存（一次一個復原步驟）。
 void _tune(BuildContext context, Clip clip, {required bool speed}) {

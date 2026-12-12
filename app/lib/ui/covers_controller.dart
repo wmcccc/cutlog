@@ -109,7 +109,8 @@ class CoversController extends Notifier<CoversState> {
         if (ref.read(_busyProvider)) return; // 錄完、匯出完會再叫醒
         final clips = ref.read(timelineControllerProvider).clips;
         final Clip? next = clips.cast<Clip?>().firstWhere((clip) {
-          final key = CoverMaker.nameFor(clip!);
+          if (clip!.isSolid) return false; // 純色，不用封面
+          final key = CoverMaker.nameFor(clip);
           return !state.unreadable.contains(clip.file) &&
               !state.ready.containsKey(key) &&
               !state.errors.containsKey(key);

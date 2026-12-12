@@ -7,6 +7,8 @@ import '../logic/clip.dart';
 import '../logic/trim.dart';
 import '../media/preview_player.dart';
 import 'import_controller.dart';
+import 'still_player_factory.dart';
+import 'timeline_controller.dart';
 import 'trim_controller.dart';
 
 /// 預覽的狀態。
@@ -33,11 +35,15 @@ class PreviewReady extends PreviewState {
     required this.player,
     required this.status,
     this.scrub,
+    this.canvasAspect,
   });
 
   final String path;
   final PreviewPlayer player;
   final PreviewStatus status;
+
+  /// 整條時間軸的畫面比例（第一個有大小的片段）。黑白自己沒有大小，要靠它。
+  final double? canvasAspect;
 
   /// 正在拖動（或放手後還在跳轉）時的位置；平常是 null。
   final Duration? scrub;
@@ -49,7 +55,10 @@ class PreviewReady extends PreviewState {
       status.position >= status.duration;
 
   /// 畫面寬高比（已經確定不是 0）。
-  double get aspectRatio => status.width / status.height;
+  /// 黑白沒有大小：用整條的畫面比例；整條都是黑白就 9:16（跟匯出一樣）。
+  double get aspectRatio => status.width <= 0 || status.height <= 0
+      ? canvasAspect ?? 9 / 16
+      : status.width / status.height;
 }
 
 /// 開不了或播放中出錯；[message] 是完整錯誤。
@@ -152,7 +161,11 @@ class PreviewController extends Notifier<PreviewState> {
     await closing;
     if (!_isCurrent(session)) return;
 
-    final player = ref.read(previewPlayerFactoryProvider)(path);
+    // 黑白、照片、定格：用靜止畫面的播放器，時間自己走
+    final still = _followed?.path == path ? _followed?.clip : null;
+    final player = still != null && still.isStill
+        ? ref.read(stillPlayerFactoryProvider)(still)
+        : ref.read(previewPlayerFactoryProvider)(path);
     try {
       await player.open();
     } catch (e, stack) {
@@ -170,7 +183,7 @@ class PreviewController extends Notifier<PreviewState> {
     }
 
     final status = player.status;
-    final problem = _problemOf(status);
+    final problem = still != null && still.isSolid ? null : _problemOf(status);
     if (problem != null) {
       await _closeQuietly(player);
       if (!_isCurrent(session)) return;
@@ -178,9 +191,23 @@ class PreviewController extends Notifier<PreviewState> {
       return;
     }
 
+    // 黑白沒有大小：跟整條的畫面比例（第一個有大小的片段）
+    final canvasAspect = still != null && still.isSolid
+        ? await _timelineAspect()
+        : null;
+    if (!_isCurrent(session)) {
+      await _closeQuietly(player);
+      return;
+    }
+
     _player = player;
     player.addListener(() => _onPlayerChanged(session, player));
-    state = PreviewReady(path: path, player: player, status: status);
+    state = PreviewReady(
+      path: path,
+      player: player,
+      status: status,
+      canvasAspect: canvasAspect,
+    );
 
     // 預設值（1 倍、100%）不用叫播放器
     final clip = _clipOf(path);
@@ -198,6 +225,28 @@ class PreviewController extends Notifier<PreviewState> {
         _fail(session, player, path, '跳到剪點開頭失敗', e, stack);
       }
     }
+  }
+
+  /// 時間軸上第一個有大小、打得開的片段的寬高比；都沒有就 null。
+  Future<double?> _timelineAspect() async {
+    final timeline = ref.read(timelineControllerProvider);
+    if (!timeline.ready) return null;
+    for (final clip in timeline.clips) {
+      if (clip.isSolid) continue;
+      final probe = clip.isStill
+          ? ref.read(stillPlayerFactoryProvider)(clip)
+          : ref.read(previewPlayerFactoryProvider)(clip.file);
+      try {
+        await probe.open();
+        final s = probe.status;
+        if (s.width > 0 && s.height > 0) return s.width / s.height;
+      } catch (_) {
+        // 打不開就看下一段；只是為了知道比例
+      } finally {
+        await _closeQuietly(probe);
+      }
+    }
+    return null;
   }
 
   Clip? _clipOf(String path) {
@@ -289,6 +338,7 @@ class PreviewController extends Notifier<PreviewState> {
       player: player,
       status: status,
       scrub: current.scrub,
+      canvasAspect: current.canvasAspect,
     );
     _stopAtEnd(session, player);
   }
@@ -402,6 +452,7 @@ class PreviewController extends Notifier<PreviewState> {
       player: current.player,
       status: current.player.status,
       scrub: scrub,
+      canvasAspect: current.canvasAspect,
     );
   }
 

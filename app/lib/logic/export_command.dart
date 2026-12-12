@@ -108,7 +108,7 @@ List<String> buildExportArguments(
     } on ClipException catch (e) {
       throw ClipException('第 ${i + 1} 段：${e.message}');
     }
-    _checkInputPath(source.clip.file, index: i);
+    if (!source.clip.isSolid) _checkInputPath(source.clip.file, index: i);
   }
   if (canvas.width <= 0 ||
       canvas.height <= 0 ||
@@ -116,19 +116,20 @@ List<String> buildExportArguments(
       canvas.height.isOdd) {
     throw ArgumentError('匯出畫面大小必須是正的偶數：$canvas');
   }
-  _checkOutputPath(outputPath, inputs: [for (final s in sources) s.clip.file]);
+  _checkOutputPath(
+    outputPath,
+    inputs: [
+      for (final s in sources)
+        if (!s.clip.isSolid) s.clip.file,
+    ],
+  );
   if (bitrate <= 0) {
     throw ArgumentError('位元率必須大於 0：$bitrate');
   }
 
   return [
     '-n', // 輸出檔已存在時由 ffmpeg 拒絕，不覆蓋
-    for (final source in sources) ...[
-      '-ss', _seconds(source.clip.start),
-      // 用格數相減再換算，避免四捨五入的誤差
-      '-t', _seconds(source.clip.end - source.clip.start),
-      '-i', source.clip.file,
-    ],
+    for (final source in sources) ..._inputOptions(source, sources),
     '-filter_complex', _filterGraph(sources, canvas),
     '-map', '[v]',
     '-map', '[a]',
@@ -137,6 +138,37 @@ List<String> buildExportArguments(
     '-b:a', '192k',
     outputPath,
   ];
+}
+
+/// 這一段要放進指令的輸入選項。黑白不用輸入（濾鏡自己產生）。
+List<String> _inputOptions(ExportSource source, List<ExportSource> all) {
+  final clip = source.clip;
+  switch (clip.type) {
+    case ClipType.black:
+    case ClipType.white:
+      return const [];
+    case ClipType.photo:
+      // 只讀一張，延長成需要的長度由濾鏡做（不用 -loop：手機實測 saf: 相簿位置
+      // 搭 -loop 1 會讓 image2 解多工緒原生當掉，見 docs/verified.md）
+      return ['-i', clip.file];
+    case ClipType.freeze:
+      // 只讀停的那一格；後面用濾鏡複製成需要的長度
+      return [
+        '-ss',
+        _seconds(clip.freezeAt),
+        '-t',
+        _seconds(framesPerSecond ~/ 2),
+        '-i',
+        clip.file,
+      ];
+    case ClipType.video:
+      return [
+        '-ss', _seconds(clip.start),
+        // 用格數相減再換算，避免四捨五入的誤差
+        '-t', _seconds(clip.end - clip.start),
+        '-i', clip.file,
+      ];
+  }
 }
 
 /// 匯出時每段要幾格（[exportFps]）。
@@ -168,9 +200,21 @@ String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
   final pairs = StringBuffer();
   final counts = exportFrameCounts([for (final s in sources) s.clip]);
   const samplesPerFrame = 48000 ~/ exportFps;
+  var nextInput = 0;
   for (var i = 0; i < sources.length; i++) {
     final source = sources[i];
     final samples = counts[i] * samplesPerFrame;
+    if (source.clip.isStill) {
+      final input = source.clip.isSolid ? -1 : nextInput++;
+      parts.add(_stillVideo(source.clip, input, counts[i], i, canvas));
+      parts.add(
+        'anullsrc=channel_layout=stereo:sample_rate=48000,'
+        '$audioFormat,atrim=end_sample=$samples[a$i]',
+      );
+      pairs.write('[v$i][a$i]');
+      continue;
+    }
+    final input = nextInput++;
     // 換幀率後照格數切：原片實際幀率不是整數（如 60.024）時 FFmpeg 會多收
     // 1 格；tpad 是反過來少 1 格時用最後一格補上
     final clip = source.clip;
@@ -185,7 +229,7 @@ String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
         ? 'framerate=fps=$exportFps'
         : 'fps=$exportFps';
     parts.add(
-      '[$i:v]$retime$toFps,tpad=stop_mode=clone:stop_duration=1,'
+      '[$input:v]$retime$toFps,tpad=stop_mode=clone:stop_duration=1,'
       'trim=end_frame=${counts[i]},setpts=PTS-STARTPTS,'
       'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,'
       'pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p'
@@ -201,7 +245,7 @@ String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
     final silent = !source.hasAudio || clip.volume == 0;
     parts.add(
       !silent
-          ? '[$i:a]aresample=48000,$audioFormat,$tempo${gain}apad,'
+          ? '[$input:a]aresample=48000,$audioFormat,$tempo${gain}apad,'
                 'atrim=end_sample=$samples,asetpts=PTS-STARTPTS[a$i]'
           : 'anullsrc=channel_layout=stereo:sample_rate=48000,'
                 '$audioFormat,atrim=end_sample=$samples[a$i]',
@@ -210,6 +254,44 @@ String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
   }
   parts.add('${pairs}concat=n=${sources.length}:v=1:a=1[v][a]');
   return parts.join(';');
+}
+
+/// 靜止段的影像：[input] 是輸入編號（黑白是 -1）、[count] 是匯出格數。
+String _stillVideo(
+  Clip clip,
+  int input,
+  int count,
+  int i,
+  ExportCanvas canvas,
+) {
+  final w = canvas.width;
+  final h = canvas.height;
+  const tail = 'setsar=1,format=yuv420p';
+  switch (clip.type) {
+    case ClipType.black:
+    case ClipType.white:
+      final color = clip.type == ClipType.black ? 'black' : 'white';
+      return 'color=c=$color:s=${w}x$h:r=$exportFps,'
+          'trim=end_frame=$count,setpts=PTS-STARTPTS,$tail[v$i]';
+    case ClipType.photo:
+      // 縮放後疊在黑底上：有透明的圖，透明的地方是黑色
+      final secs = (count / exportFps + 1).toStringAsFixed(6);
+      return 'color=c=black:s=${w}x$h:r=$exportFps:d=$secs[bg$i];'
+          '[$input:v]trim=end_frame=1,setpts=PTS-STARTPTS,'
+          'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+          'format=rgba[ph$i];'
+          '[bg$i][ph$i]overlay=(W-w)/2:(H-h)/2:format=auto,'
+          'trim=end_frame=$count,setpts=PTS-STARTPTS,$tail[v$i]';
+    case ClipType.freeze:
+      final secs = (count / exportFps + 1).toStringAsFixed(6);
+      return '[$input:v]trim=end_frame=1,setpts=PTS-STARTPTS,'
+          'tpad=stop_mode=clone:stop_duration=$secs,fps=$exportFps,'
+          'trim=end_frame=$count,setpts=PTS-STARTPTS,'
+          'scale=$w:$h:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+          'pad=$w:$h:(ow-iw)/2:(oh-ih)/2:color=black,$tail[v$i]';
+    case ClipType.video:
+      throw StateError('影片不是靜止段');
+  }
 }
 
 /// 影像編碼的參數。x264 用 crf 控制畫質，不用位元率。

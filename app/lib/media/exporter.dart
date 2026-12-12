@@ -5,6 +5,7 @@ import '../logic/clip.dart';
 import '../logic/export_command.dart';
 import '../logic/video_source.dart';
 import 'media_runner.dart';
+import 'photo_size.dart';
 import 'video_info.dart';
 
 class ExportResult {
@@ -56,6 +57,17 @@ class _Plan {
 
   /// 總格數（[exportFps]）。
   final int frames;
+}
+
+/// 整條時間軸沒有影片（只有黑白、照片）時用的影像位元率。
+const int defaultBitrate = 10000000;
+
+/// 一段原片讀到的資訊：黑白兩個都沒有；照片只有大小；影片和定格都有。
+class _Probed {
+  const _Probed({this.video, this.size});
+
+  final VideoInfo? video;
+  final ({int width, int height})? size;
 }
 
 /// 暫存檔（還沒驗證完的匯出）的結尾。
@@ -162,19 +174,21 @@ class Exporter {
       for (var i = 0; i < clips.length; i++)
         ExportSource(
           clip: clips[i],
-          videoLength: infos[i].lengthInFrames,
-          hasAudio: infos[i].hasAudio,
+          videoLength: infos[i].video?.lengthInFrames ?? 0,
+          hasAudio: infos[i].video?.hasAudio ?? false,
         ),
     ];
+    // 黑白不算畫面大小；整條都是黑白就是 1080×1920 直的
+    final sizes = [for (final info in infos) ?info.size];
     final plan = _Plan(
-      canvas: exportCanvas([
-        for (final info in infos)
-          (width: info.displayWidth, height: info.displayHeight),
-      ]),
+      canvas: sizes.isEmpty
+          ? const ExportCanvas(1080, 1920)
+          : exportCanvas(sizes),
       frames: exportFrameCounts(clips).fold(0, (sum, n) => sum + n),
     );
-    // 用所有片段裡最大的位元率：寧願檔案大，不讓畫質掉
-    final bitrate = infos.map((i) => i.bitrate).reduce(max);
+    // 用所有影片裡最大的位元率：寧願檔案大，不讓畫質掉；沒有影片就用預設值
+    final bitrates = [for (final info in infos) ?info.video?.bitrate];
+    final bitrate = bitrates.isEmpty ? defaultBitrate : bitrates.reduce(max);
 
     final tmpPath = tempPathFor(finalPath);
     final staleError = await _deleteIfExists(tmpPath);
@@ -229,28 +243,45 @@ class Exporter {
   }
 
   /// 讀每一段原片的資訊（同一支只讀一次）。有打不開的就全部列出來、不匯出。
-  Future<List<VideoInfo>> _readSources(List<Clip> clips) async {
-    final read = <String, VideoInfo>{};
+  Future<List<_Probed>> _readSources(List<Clip> clips) async {
+    final read = <String, _Probed>{};
     final broken = <String, Object>{};
-    final infos = <VideoInfo>[];
+    final infos = <_Probed>[];
     final problems = <String>[];
     for (var i = 0; i < clips.length; i++) {
       if (_cancelRequested) throw const ExportCancelledException();
-      final file = clips[i].file;
-      if (!read.containsKey(file) && !broken.containsKey(file)) {
+      final clip = clips[i];
+      if (clip.isSolid) {
+        infos.add(const _Probed());
+        continue;
+      }
+      // 同一個檔案當照片和當影片讀法不同，key 要分開
+      final key =
+          '${clip.type == ClipType.photo ? 'photo' : 'video'}:${clip.file}';
+      if (!read.containsKey(key) && !broken.containsKey(key)) {
         try {
-          _checkSource(file);
-          read[file] = await readVideoInfo(runner, file);
+          if (clip.type == ClipType.photo) {
+            read[key] = _Probed(size: await readPhotoSize(runner, clip.file));
+          } else {
+            _checkSource(clip.file);
+            final video = await readVideoInfo(runner, clip.file);
+            read[key] = _Probed(
+              video: video,
+              size: (width: video.displayWidth, height: video.displayHeight),
+            );
+          }
         } on ExportException catch (e) {
-          broken[file] = e;
+          broken[key] = e;
         } on MediaProbeException catch (e) {
-          broken[file] = e;
+          broken[key] = e;
+        } on PhotoReadException catch (e) {
+          broken[key] = e;
         }
       }
-      if (read[file] case final info?) {
+      if (read[key] case final info?) {
         infos.add(info);
       } else {
-        problems.add('第 ${i + 1} 段打不開：\n${broken[file]}');
+        problems.add('第 ${i + 1} 段打不開：\n${broken[key]}');
       }
     }
     if (_cancelRequested) throw const ExportCancelledException();

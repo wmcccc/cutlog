@@ -184,7 +184,13 @@ class _ClipStripState extends ConsumerState<ClipStrip> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (cover != null)
+            if (clip.isSolid)
+              ColoredBox(
+                color: clip.type == ClipType.black
+                    ? Colors.black
+                    : Colors.white,
+              )
+            else if (cover != null)
               Image.file(
                 File(cover),
                 fit: BoxFit.cover,
@@ -430,7 +436,7 @@ class _Cell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final kind = clipKindLabel(clipKindOf(clip.file));
+    final kind = clipLabelOf(clip);
     // 左右不留空隙：寬度要跟時間一一對應
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -451,7 +457,14 @@ class _Cell extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (cover != null)
+              if (clip.isSolid)
+                ColoredBox(
+                  key: ValueKey('clip-solid-$index'),
+                  color: clip.type == ClipType.black
+                      ? Colors.black
+                      : Colors.white,
+                )
+              else if (cover != null)
                 Image.file(
                   File(cover!),
                   key: ValueKey('clip-cover-$index'),

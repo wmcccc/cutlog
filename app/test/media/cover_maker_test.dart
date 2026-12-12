@@ -227,4 +227,52 @@ void main() {
   test('70b. 還沒有封面資料夾：清也不出錯', () async {
     expect(await maker().removeUnused([clip]), isEmpty);
   });
+
+  group('照片、定格、黑白的封面', () {
+    test('定格：封面是停的那一格，檔名跟同一格的影片封面一樣（共用）', () {
+      final freeze = Clip.freeze('/videos/rec_100.mp4', at: 300, frames: 180);
+      expect(
+        CoverMaker.nameFor(freeze),
+        CoverMaker.nameFor(
+          const Clip(file: '/videos/rec_100.mp4', start: 300, end: 301),
+        ),
+      );
+    });
+
+    test('照片：一律第 0 格，分割後的兩半共用同一張', () {
+      final whole = Clip.photo('/p/a.jpg', frames: 180);
+      final second = whole.copyWith(start: 90);
+      expect(CoverMaker.nameFor(whole), 'a@0.jpg');
+      expect(CoverMaker.nameFor(second), 'a@0.jpg');
+    });
+
+    test('黑白沒有封面：檔名是空的，要做就報錯', () async {
+      expect(CoverMaker.nameFor(Clip.black(frames: 60)), '');
+      await expectLater(
+        maker().make(Clip.white(frames: 60)),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
+
+    test('定格：FFmpeg 讀停的那一格', () async {
+      await maker().make(
+        Clip.freeze('/videos/rec_100.mp4', at: 300, frames: 6),
+      );
+      final args = runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-ss') + 1], '5.000000');
+    });
+
+    test('預覽圖：放在 previews，短邊最多 1080，不放大', () async {
+      final big = CoverMaker(
+        runner,
+        () async => dir.path,
+        folder: 'previews',
+        scale: CoverMaker.previewScale,
+      );
+      final result = await big.make(Clip.photo('/p/a.jpg', frames: 60));
+      expect(result.path, '${dir.path}/previews/a@0.jpg');
+      final args = runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-vf') + 1], contains('1080'));
+    });
+  });
 }

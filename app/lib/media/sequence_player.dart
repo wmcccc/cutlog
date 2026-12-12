@@ -7,6 +7,7 @@ import '../logic/frame_time.dart';
 import '../logic/sequence.dart';
 import '../logic/trim.dart';
 import 'preview_player.dart';
+import 'still_player.dart';
 
 /// 把多段接起來播：兩個播放器輪流（做法與數字見 `docs/decisions.md`「預覽與剪點」）。
 ///
@@ -16,6 +17,7 @@ class SequencePlayer extends ChangeNotifier {
   SequencePlayer(
     List<Clip> clips,
     this._factory, {
+    this.stills,
     Duration Function()? clock,
     Future<void> Function()? afterFrame,
   }) : assert(clips.isNotEmpty),
@@ -31,6 +33,9 @@ class SequencePlayer extends ChangeNotifier {
 
   final Sequence sequence;
   final PreviewPlayerFactory _factory;
+
+  /// 靜止段（黑、白、照片、定格）的畫面；靜止段的時間照時鐘走。
+  final PreviewPlayer Function(Clip clip)? stills;
   final Duration Function() _clock;
 
   /// 等畫面換好才能關舊播放器。
@@ -106,6 +111,11 @@ class SequencePlayer extends ChangeNotifier {
       _canvasAspect = _aspectOf(_active!);
       notifyListeners();
       await _findCanvasAspect(1);
+    }
+    // 整條都是黑白：沒有方向可看，固定 1080×1920 直的（跟匯出一樣）
+    if (_canvasAspect == null && sequence.clips.every((c) => c.isSolid)) {
+      _canvasAspect = 9 / 16;
+      notifyListeners();
     }
   });
 
@@ -218,7 +228,9 @@ class SequencePlayer extends ChangeNotifier {
   }
 
   _Slot _open(int index) {
-    final file = _clip(index).file;
+    final clip = _clip(index);
+    if (clip.isStill) return _openStill(index, clip);
+    final file = clip.file;
     final slot = _Slot(index, file, _factory(file), _broken.add);
     slot.ready = () async {
       try {
@@ -238,6 +250,38 @@ class SequencePlayer extends ChangeNotifier {
     return slot;
   }
 
+  /// 靜止段：不用設速度、音量，也沒有剪點可檢查；只有圖要有大小。
+  _Slot _openStill(int index, Clip clip) {
+    final make = stills;
+    final slot = _Slot(
+      index,
+      clip.isSolid ? '（${clip.type.name}）' : clip.file,
+      make?.call(clip) ?? StillPlayer.solid(const Color(0xFF000000)),
+      _broken.add,
+      still: true,
+    );
+    slot.ready = () async {
+      try {
+        if (make == null) throw StateError('沒有提供靜止段（黑白、照片、定格）的預覽做法');
+        await slot.player.open();
+        final status = slot.player.status;
+        if (!clip.isSolid && (status.width <= 0 || status.height <= 0)) {
+          throw StateError('讀不到圖的大小');
+        }
+      } catch (e, stack) {
+        slot.fail(e, stack);
+      }
+      slot.done = true;
+    }();
+    return slot;
+  }
+
+  /// 兩段可以共用同一個播放器：同一支影片，或同一張圖（黑白、同一張照片、同一格定格）。
+  bool _sameSource(Clip a, Clip b) =>
+      a.type == b.type &&
+      a.file == b.file &&
+      (a.type != ClipType.freeze || a.freezeAt == b.freezeAt);
+
   void _checkStart(int index, PreviewStatus status) {
     final start = frameToDuration(_clip(index).start);
     if (status.duration > Duration.zero && start >= status.duration) {
@@ -253,7 +297,7 @@ class SequencePlayer extends ChangeNotifier {
     final reuse =
         slot != null &&
         slot.failure == null &&
-        _clip(slot.index).file == _clip(at.index).file;
+        _sameSource(_clip(slot.index), _clip(at.index));
     if (reuse) {
       slot.index = at.index;
       try {
@@ -292,6 +336,8 @@ class SequencePlayer extends ChangeNotifier {
   static double? _aspectOf(_Slot slot) {
     if (slot.failure != null) return null;
     final status = slot.player.status;
+    // 黑白沒有大小，不能決定比例
+    if (status.width <= 0 || status.height <= 0) return null;
     return status.width / status.height;
   }
 
@@ -337,11 +383,12 @@ class SequencePlayer extends ChangeNotifier {
       _clockFrame = sequence.locate(_frame).sourceFrame;
     }
 
-    if (active.failure != null) {
+    if (active.failure != null || clip.isStill) {
       final passed = videoLengthInFrames(_clock() - _clockStart);
       final source = _clockFrame + sourceOffset(clip, passed);
       if (source >= clip.end) return _advance();
       _frame = sequence.globalOf(_index, source);
+      _startNextEarly(clip.end - source);
       notifyListeners();
       return;
     }
@@ -376,6 +423,25 @@ class SequencePlayer extends ChangeNotifier {
       source < clip.end ? source : clip.end - 1,
     );
     notifyListeners();
+  }
+
+  /// 靜止段（或打不開的段）快播完時，下一段影片先靜音起播，接縫才不會停。
+  /// [framesLeft] 是這一段還剩幾格。
+  void _startNextEarly(int framesLeft) {
+    final next = _next;
+    if (next == null ||
+        !next.done ||
+        next.failure != null ||
+        next.started ||
+        _clip(next.index).isStill) {
+      return;
+    }
+    final nextClip = _clip(next.index);
+    final lead = startLatency + _preroll(next.index) * 100 ~/ nextClip.speed;
+    if (frameToDuration(framesLeft) <= lead) {
+      next.started = true;
+      unawaited(next.control((p) => p.play()));
+    }
   }
 
   /// 目前這段播完了。
@@ -415,7 +481,10 @@ class SequencePlayer extends ChangeNotifier {
 
 /// 一個播放器和它在放哪一段。
 class _Slot {
-  _Slot(this.index, this.file, this.player, this.onFail);
+  _Slot(this.index, this.file, this.player, this.onFail, {this.still = false});
+
+  /// 靜止段：沒有聲音和時間要控制，指令都不用下。
+  final bool still;
 
   final void Function(int index) onFail;
   int index;
@@ -436,7 +505,7 @@ class _Slot {
 
   /// 對播放器下指令；打不開的不下，下了出錯就記成這段播不了。
   Future<void> control(Future<void> Function(PreviewPlayer) command) async {
-    if (failure != null) return;
+    if (failure != null || still) return;
     try {
       await command(player);
     } catch (e, stack) {

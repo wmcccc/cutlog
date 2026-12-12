@@ -44,7 +44,10 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
   Widget build(BuildContext context) {
     final state = ref.watch(previewControllerProvider);
     final imported = ref.watch(importControllerProvider);
-    final noAudio = imported is ImportLoaded && !imported.info.hasAudio;
+    final noAudio =
+        imported is ImportLoaded &&
+        imported.info != null &&
+        !imported.info!.hasAudio;
     // 一直看著它，選好影片就開始做縮圖
     final thumbs = ref.watch(thumbsControllerProvider);
     final trim = ref.watch(trimControllerProvider);
@@ -97,6 +100,11 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
     };
   }
 
+  bool _isStill() {
+    final trim = ref.read(trimControllerProvider);
+    return trim is TrimReady && trim.clip.isStill;
+  }
+
   /// 目前的剪點和提示。
   List<Widget> _trimArea(
     BuildContext context,
@@ -112,14 +120,16 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
         '結尾：${frameToSeconds(trim.clip.end).toStringAsFixed(3)} 秒',
       ),
       if (imported is ImportLoaded &&
+          imported.info != null &&
+          !imported.clip.isStill &&
           (state.status.duration.inMicroseconds /
                           Duration.microsecondsPerSecond -
-                      imported.info.videoSeconds)
+                      imported.info!.videoSeconds)
                   .abs() >
               1)
         Text(
           '播放器的長度 $playerSeconds 秒，跟影片資訊 '
-          '${imported.info.videoSeconds.toStringAsFixed(3)} 秒差超過 1 秒；'
+          '${imported.info!.videoSeconds.toStringAsFixed(3)} 秒差超過 1 秒；'
           '剪點以影片資訊為準',
           style: error,
         ),
@@ -134,13 +144,15 @@ class _PreviewViewState extends ConsumerState<PreviewView> {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: AspectRatio(
+          key: const ValueKey('preview-aspect'),
           aspectRatio: state.aspectRatio,
           child: Stack(
             fit: StackFit.expand,
             children: [
               state.player.buildView(),
               // 拖動時用縮圖蓋住播放器畫面
-              if (state.scrub case final position?)
+              // 靜止段本來就是一張圖，不用縮圖蓋住
+              if (state.scrub case final position? when !_isStill())
                 _scrubOverlay(state, thumbs, position),
             ],
           ),

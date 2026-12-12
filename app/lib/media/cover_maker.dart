@@ -33,14 +33,29 @@ class CoverResult {
 /// 同一支影片、同一個開頭只做一次；
 /// 先寫成 `.part.jpg`，做完才改名，被強制關掉也不會留下做一半的封面。
 class CoverMaker {
-  CoverMaker(this.runner, this.baseDirectory);
+  CoverMaker(
+    this.runner,
+    this.baseDirectory, {
+    this.folder = 'covers',
+    this.scale = 'scale=-2:$coverHeight',
+  });
 
   final MediaRunner runner;
   final Future<String> Function() baseDirectory;
 
+  /// 放在 `<base>/` 底下哪個資料夾（預覽大圖另外放，才不會被當成封面清掉）。
+  final String folder;
+
+  /// FFmpeg 的 `-vf` 縮放；預設封面高 [coverHeight]。
+  final String scale;
+
+  /// 預覽大圖：方向轉正、短邊最多 1080、不放大（跟匯出看到的一樣）。
+  static const previewScale =
+      r'scale=if(gt(iw\,ih)\,-2\,min(iw\,1080)):if(gt(iw\,ih)\,min(ih\,1080)\,-2)';
+
   static const _partSuffix = '.part.jpg';
 
-  Future<String> _folder() async => '${await baseDirectory()}/covers';
+  Future<String> _folder() async => '${await baseDirectory()}/$folder';
 
   static String _base(String file) {
     // 相簿位置的最後一段可能重複（兩個來源都叫 1234），也可能有不能當檔名的字
@@ -50,8 +65,16 @@ class CoverMaker {
     return dot <= 0 ? name : name.substring(0, dot);
   }
 
-  /// 這個剪點的封面檔名（只看影片和開頭，結尾不影響）。
-  static String nameFor(Clip clip) => '${_base(clip.file)}@${clip.start}.jpg';
+  /// 封面要的是原檔的第幾格：影片是剪點開頭，定格是停的那格，照片是第 0 格。
+  static int _frameOf(Clip clip) => switch (clip.type) {
+    ClipType.freeze => clip.freezeAt,
+    ClipType.photo => 0,
+    _ => clip.start,
+  };
+
+  /// 這個剪點的封面檔名（只看原檔和那一格，結尾不影響）。黑白沒有封面，回傳空字串。
+  static String nameFor(Clip clip) =>
+      clip.isSolid ? '' : '${_base(clip.file)}@${_frameOf(clip)}.jpg';
 
   /// 這個剪點的封面完整路徑。
   Future<String> pathFor(Clip clip) async =>
@@ -60,6 +83,9 @@ class CoverMaker {
   /// 做封面；已經做好的直接回傳。
   /// 舊封面不在這裡刪：分割後別段、或復原會用到，開 app 時 [removeUnused] 才清。
   Future<CoverResult> make(Clip clip) async {
+    if (clip.isSolid) {
+      throw ArgumentError('黑白素材沒有封面（畫面是純色，直接畫）');
+    }
     final folder = await _folder();
     final name = nameFor(clip);
     final target = '$folder/$name';
@@ -85,13 +111,13 @@ class CoverMaker {
     }
     final args = [
       '-ss',
-      frameToSeconds(clip.start).toStringAsFixed(6),
+      frameToSeconds(_frameOf(clip)).toStringAsFixed(6),
       '-i',
       clip.file,
       '-frames:v',
       '1',
       '-vf',
-      'scale=-2:$coverHeight',
+      scale,
       '-q:v',
       '4',
       part,
@@ -105,7 +131,7 @@ class CoverMaker {
     if (!result.success) {
       await _deleteQuietly(part);
       throw CoverException(
-        '做封面失敗（影片：${clip.file}，第 ${clip.start} 格）\n'
+        '做封面失敗（影片：${clip.file}，第 ${_frameOf(clip)} 格）\n'
         'ffmpeg ${result.arguments.join(' ')}\n'
         '回傳碼：${result.returnCode}\n${result.output}',
       );
@@ -115,7 +141,7 @@ class CoverMaker {
       if (!await made.exists() || await made.length() == 0) {
         throw CoverException(
           '做封面時 FFmpeg 說成功，但沒有輸出畫面（影片可能沒有這一格）\n'
-          '影片：${clip.file}，第 ${clip.start} 格\n${result.output}',
+          '影片：${clip.file}，第 ${_frameOf(clip)} 格\n${result.output}',
         );
       }
       await made.rename(target);
