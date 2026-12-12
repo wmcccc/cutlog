@@ -39,7 +39,7 @@ AI 在一個小項裡自己做完（寫測試、實作、跑 analyze／test、�
 - 預覽播放：官方 `video_player`（Android 底層是 ExoPlayer），Android 端改用自己維護的 `video_player_android` 複製版（`app/packages/video_player_android/`，只加了音量放大到 200%；改了哪些見那個資料夾的 `CUTLOG_CHANGES.md`，升級套件時要照著重做）。FFmpeg 不負責在畫面上播放。預覽和匯出由不同工具產生，可能有細微差異，比對時要留意
 - 節拍分析：伺服器端 madmom，伺服器用 FastAPI
 - 架構四層：UI／邏輯／資料／媒體引擎，不改
-- 時間軸資料：一份 JSON 陣列 `{file, start, end}`（`start`、`end` 是整數格數，1 格 = 1/60 秒），預覽和匯出都讀同一份；非破壞式，只存剪點，匯出時才真正處理影片
+- 時間軸資料：一份 JSON 陣列 `{file, start, end}`（`start`、`end` 是整數格數，1 格 = 1/60 秒；選填 `speed`、`volume`；選填 `type`：沒寫是影片，另有 `photo`／`black`／`white`／`freeze`，定格另記停在原片第幾格），預覽和匯出都讀同一份；非破壞式，只存剪點，匯出時才真正處理影片
 
 ## 底線
 - 匯出畫質不能變差，寧願處理 FFmpeg 的麻煩。
@@ -72,6 +72,7 @@ AI 在一個小項裡自己做完（寫測試、實作、跑 analyze／test、�
 - `specs/NN-*.md`：進行中那一步的驗收條件與做法（NN = 步驟編號）
 - `docs/decisions.md`：技術、產品決定與理由
 - `docs/device-testing.md`：手機裝機指令、手機測試的坑
+- `docs/verified.md`：手機上已驗過的事（一行一件，直接寫結論和數字，不放連結）
 - `docs/workflow.md`：給使用者看的流程說明、spec 範本
 - `docs/learning/`：給使用者的學習筆記
 - `docs/archive/`：做完的 spec 和舊紀錄
@@ -91,6 +92,7 @@ AI 在一個小項裡自己做完（寫測試、實作、跑 analyze／test、�
 - 效能相關（預覽、拖動、匯出速度）以實體手機的 release 模式為準，模擬器或 debug 模式的結果不算數。
 - 踩到的坑直接寫到該去的地方：通用規則 → `CLAUDE.md`、測試 → `.claude/rules/tests.md`、手機 → `docs/device-testing.md`、只跟一個程式檔有關 → 那個檔的註解。
 - 手機裝機、測試前，先讀 `docs/device-testing.md`。
+- 列手機驗證計畫前先查 `docs/verified.md`，驗過的不重驗（程式改到那條路才重驗，並說明為什麼）；驗完在那裡補一行。
 - 不要用 `pkill -f` 比對自己指令裡的字串（會殺掉自己的 shell）；用 `pgrep` 查 PID 再 `kill`。
 
 ## 進度
