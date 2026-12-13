@@ -8,6 +8,10 @@ import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
 import 'sequence_view.dart';
+import 'text_actions.dart';
+import 'text_edit_controller.dart';
+import 'text_style_panel.dart';
+import 'text_track.dart';
 import 'timeline_controller.dart';
 
 /// 剪輯頁：上面是整條預覽（或打開的那段和剪點），中間匯出，下面是長條時間軸和匯入鈕。
@@ -27,6 +31,10 @@ class ImportPage extends ConsumerWidget {
       importControllerProvider.select(
         (s) => s is ImportLoading && s.index == null,
       ),
+    );
+
+    final stylePanel = ref.watch(
+      textEditControllerProvider.select((s) => s.panel && s.selected != null),
     );
 
     // 從拍攝頁打開時才有地方回去（單獨測剪輯頁時沒有）
@@ -79,7 +87,12 @@ class ImportPage extends ConsumerWidget {
                 ),
               ),
               const EditBar(),
-              const ClipStrip(),
+              const TextActions(),
+              const TextEditHost(),
+              // 樣式面板開著時蓋住時間軸（預覽還看得到）
+              if (stylePanel)
+                const TextStylePanel()
+              else ...const [ClipStrip(), TextTrack()],
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: SizedBox(

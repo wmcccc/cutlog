@@ -11,6 +11,7 @@ import '../media/preview_player.dart';
 import 'covers_controller.dart';
 import 'export_controller.dart';
 import 'sequence_controller.dart';
+import 'text_overlay.dart';
 import 'thumbs_controller.dart';
 
 /// 整條時間軸的預覽：畫面（直橫跟第一段，其他加黑邊）、播放鈕、秒數。
@@ -130,6 +131,8 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
                     ),
                   ),
                 if (state.scrub case final frame?) _thumb(state, thumbs, frame),
+                // 文字蓋在最上面；超出畫面的部分在這裡被裁掉
+                const TextOverlay(),
               ],
             ),
           ),

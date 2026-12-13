@@ -9,6 +9,7 @@ import 'export_controller.dart';
 import 'import_controller.dart';
 import 'timeline_controller.dart';
 import 'sequence_controller.dart';
+import 'text_edit_controller.dart';
 
 /// 長條時間軸上面的一排：復原、重做、分割、刪除。
 class EditBar extends ConsumerWidget {
@@ -128,6 +129,15 @@ class EditBar extends ConsumerWidget {
               'add-white',
               '加白畫面',
               free ? () => controller.addSolid(ClipType.white) : null,
+            ),
+            // 沒有片段時不能加文字；從紅線那一格開始
+            button(
+              'text-add',
+              '文字',
+              free && timeline.clips.isNotEmpty
+                  ? () =>
+                        ref.read(textEditControllerProvider.notifier).add(line)
+                  : null,
             ),
           ],
         ),

@@ -186,3 +186,15 @@ class TextItem {
   @override
   int get hashCode => Object.hash(text, clip, from, to, track, look);
 }
+
+/// 把樣式拉回合理範圍：位置 -1～2、大小 8～300、框寬 0.1～1、
+/// 陰影位移 ±30、陰影透明度 0～100。拖過頭就停在邊界（`specs/product.md`「文字」）。
+TextLook clampLook(TextLook look) => look.copyWith(
+  x: look.x.clamp(minTextPosition, maxTextPosition).toDouble(),
+  y: look.y.clamp(minTextPosition, maxTextPosition).toDouble(),
+  size: look.size.clamp(minTextSize, maxTextSize),
+  width: look.width.clamp(minTextWidth, maxTextWidth).toDouble(),
+  shadowX: look.shadowX.clamp(-maxShadowOffset, maxShadowOffset),
+  shadowY: look.shadowY.clamp(-maxShadowOffset, maxShadowOffset),
+  shadowOpacity: look.shadowOpacity.clamp(0, 100),
+);

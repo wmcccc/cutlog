@@ -1,0 +1,317 @@
+/// 預覽畫面上的文字：畫出來、點選、拖位置、拖把手（框寬、大小）。
+///
+/// 拖動時只改草稿（[TextEditController.previewLook]），放開才存一步。
+library;
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../logic/text_item.dart';
+import '../logic/text_visibility.dart';
+import '../logic/timeline_data.dart';
+import '../media/text_render.dart';
+import 'import_controller.dart';
+import 'sequence_controller.dart';
+import 'text_edit_controller.dart';
+import 'timeline_controller.dart';
+
+/// 預覽上要畫的一句（[index] 是 `TimelineState.texts` 的第幾句）。
+class TextOverlayItem {
+  const TextOverlayItem(this.index, this.text, this.look);
+
+  final int index;
+  final String text;
+  final TextLook look;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TextOverlayItem &&
+      index == other.index &&
+      text == other.text &&
+      look == other.look;
+
+  @override
+  int get hashCode => Object.hash(index, text, look);
+}
+
+/// 照畫的順序畫（後面的蓋在前面）。排版和畫法跟匯出同一套（`text_render.dart`）。
+class TextOverlayPainter extends CustomPainter {
+  const TextOverlayPainter(this.items, this.frame);
+
+  final List<TextOverlayItem> items;
+
+  /// 預覽畫面的大小；字的大小和位置都照它等比例縮放。
+  final Size frame;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final item in items) {
+      paintTextAt(canvas, item.text, item.look, frame);
+    }
+  }
+
+  @override
+  bool shouldRepaint(TextOverlayPainter old) =>
+      old.frame != frame ||
+      old.items.length != items.length ||
+      [for (var i = 0; i < items.length; i++) items[i] != old.items[i]]
+          .any((changed) => changed);
+}
+
+const double _handleSize = 28;
+
+class TextOverlay extends ConsumerStatefulWidget {
+  const TextOverlay({super.key});
+
+  @override
+  ConsumerState<TextOverlay> createState() => _TextOverlayState();
+}
+
+class _TextOverlayState extends ConsumerState<TextOverlay> {
+  // 拖動的狀態放在這裡：拖的時候畫面一直重建，放在 build 裡的變數會被洗掉
+  TextLook? _start;
+  Offset _total = Offset.zero;
+
+  /// 開始拖那一刻把手的位置（拖的時候把手會跟著動，算大小要用起點）。
+  Offset _anchor = Offset.zero;
+
+  /// 剛點過的那一句（300 毫秒內再點一次算點兩下）。
+  int? _tappedOnce;
+  Timer? _tapTimer;
+
+  @override
+  void dispose() {
+    _tapTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final frame = ref.watch(
+      sequenceControllerProvider.select((s) => s.shownFrame),
+    );
+    final (clips, texts) = ref.watch(
+      timelineControllerProvider.select((s) => (s.clips, s.texts)),
+    );
+    final edit = ref.watch(textEditControllerProvider);
+    final data = TimelineData(clips: clips, texts: texts);
+    final shown = textsShownAt(data, frame);
+    final selected = edit.selected;
+    final items = [
+      for (final i in shown)
+        TextOverlayItem(
+          i,
+          texts[i].text,
+          i == selected && edit.draft != null ? edit.draft! : texts[i].look,
+        ),
+    ];
+    final controller = ref.read(textEditControllerProvider.notifier);
+
+    return ClipRect(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = constraints.biggest;
+          Rect boxOf(TextOverlayItem item) =>
+              textBoxRect(layoutText(item.text, item.look), item.look, size);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // 最底下：點空白處取消選取（跟整個剪輯頁的規則一樣）
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    controller.deselect();
+                    ref.read(importControllerProvider.notifier).reset();
+                  },
+                ),
+              ),
+              IgnorePointer(
+                child: CustomPaint(
+                  key: const ValueKey('text-overlay'),
+                  size: size,
+                  painter: TextOverlayPainter(items, size),
+                ),
+              ),
+              // 每句一個點得到的框，後畫的在上面，點下去選到看得到的那句
+              for (final item in items)
+                _hitBox(
+                  controller,
+                  item,
+                  boxOf(item),
+                  size,
+                  selected: item.index == selected,
+                ),
+              for (final item in items)
+                if (item.index == selected)
+                  ..._handles(controller, item, boxOf(item), size),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _hitBox(
+    TextEditController controller,
+    TextOverlayItem item,
+    Rect rect,
+    Size frame, {
+    required bool selected,
+  }) {
+    return Positioned.fromRect(
+      rect: rect,
+      child: GestureDetector(
+        key: ValueKey('text-hit-${item.index}'),
+        behavior: HitTestBehavior.opaque,
+        // 單擊馬上選取（不等雙擊判斷的 300 毫秒）；300 毫秒內在同一句再點一下＝點兩下改字
+        onTap: () {
+          controller.select(item.index);
+          if (_tappedOnce == item.index) {
+            _tapTimer?.cancel();
+            _tappedOnce = null;
+            controller.startEdit();
+            return;
+          }
+          _tappedOnce = item.index;
+          _tapTimer?.cancel();
+          _tapTimer = Timer(
+            const Duration(milliseconds: 300),
+            () => _tappedOnce = null,
+          );
+        },
+        // 從手指按下就開始算位移（預設會丟掉超過門檻之前那一小段，拖起來會卡一下）
+        dragStartBehavior: DragStartBehavior.down,
+        onPanStart: (_) {
+          controller.select(item.index);
+          _start = item.look;
+          _total = Offset.zero;
+        },
+        onPanUpdate: (d) {
+          final from = _start;
+          if (from == null) return;
+          _total += d.delta;
+          controller.previewLook(
+            from.copyWith(
+              x: from.x + _total.dx / frame.width,
+              y: from.y + _total.dy / frame.height,
+            ),
+          );
+        },
+        onPanEnd: (_) {
+          _start = null;
+          controller.commitLook();
+        },
+        onPanCancel: () {
+          _start = null;
+          controller.cancelLook();
+        },
+        child: selected
+            ? DecoratedBox(
+                key: const ValueKey('text-selection-box'),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.amber, width: 2),
+                ),
+              )
+            : const SizedBox.expand(),
+      ),
+    );
+  }
+
+  List<Widget> _handles(
+    TextEditController controller,
+    TextOverlayItem item,
+    Rect rect,
+    Size frame,
+  ) {
+    Widget handle(
+      String key,
+      Offset at, {
+      required void Function(TextLook start, Offset total, Offset from) update,
+    }) {
+      return Positioned(
+        left: at.dx - _handleSize / 2,
+        top: at.dy - _handleSize / 2,
+        width: _handleSize,
+        height: _handleSize,
+        child: GestureDetector(
+          key: ValueKey(key),
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onPanStart: (_) {
+            _start = item.look;
+            _total = Offset.zero;
+            _anchor = at;
+          },
+          onPanUpdate: (d) {
+            final from = _start;
+            if (from == null) return;
+            _total += d.delta;
+            update(from, _total, _anchor);
+          },
+          onPanEnd: (_) {
+            _start = null;
+            controller.commitLook();
+          },
+          onPanCancel: () {
+            _start = null;
+            controller.cancelLook();
+          },
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.amber,
+              shape: key == 'text-handle-corner'
+                  ? BoxShape.rectangle
+                  : BoxShape.circle,
+              border: Border.all(color: Colors.black54),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final center = rect.center;
+    return [
+      // 左右把手：框寬照拖的距離變，兩邊各一半（中心不動）
+      handle(
+        'text-handle-left',
+        Offset(rect.left, center.dy),
+        update: (start, total, _) => controller.previewLook(
+          start.copyWith(width: start.width - 2 * total.dx / frame.width),
+        ),
+      ),
+      handle(
+        'text-handle-right',
+        Offset(rect.right, center.dy),
+        update: (start, total, _) => controller.previewLook(
+          start.copyWith(width: start.width + 2 * total.dx / frame.width),
+        ),
+      ),
+      // 角落把手：沿著「從中心往角落」的方向，往外拉變大、往裡拉變小
+      handle(
+        'text-handle-corner',
+        rect.bottomRight,
+        update: (start, total, from) {
+          final out = from - center;
+          final length = out.distance;
+          if (length == 0) return;
+          final along =
+              ((from + total - center).dx * out.dx +
+                  (from + total - center).dy * out.dy) /
+              length;
+          controller.previewLook(
+            start.copyWith(
+              size: math
+                  .max(minTextSize.toDouble(), start.size * along / length)
+                  .round(),
+            ),
+          );
+        },
+      ),
+    ];
+  }
+}

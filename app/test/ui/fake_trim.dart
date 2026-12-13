@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/favorite_colors.dart' as favorites;
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timeline.dart';
 import 'package:app/logic/timeline_data.dart';
@@ -104,6 +105,24 @@ class FakeTimelineStore implements TimelineStore {
     }.difference(used);
     return changedData;
   }
+
+  /// 目前「資料庫裡」的常用色；[favoriteError] 不是 null 時讀寫都丟它。
+  List<int> storedFavorites = const [];
+  Object? favoriteError;
+
+  @override
+  Future<List<int>> loadFavorites() async {
+    if (favoriteError case final e?) throw e;
+    return storedFavorites;
+  }
+
+  @override
+  Future<List<int>> addFavorite(int color) async =>
+      storedFavorites = favorites.addFavorite(await loadFavorites(), color);
+
+  @override
+  Future<List<int>> removeFavorite(int color) async =>
+      storedFavorites = favorites.removeFavorite(await loadFavorites(), color);
 
   Set<String> pending = {};
 

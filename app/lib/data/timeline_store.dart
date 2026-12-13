@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 
 import '../logic/clip.dart';
+import '../logic/favorite_colors.dart';
+import '../logic/favorite_colors.dart'
+    as favorites
+    show addFavorite, removeFavorite;
 import '../logic/text_item.dart';
 import '../logic/text_json.dart';
 import '../logic/timeline.dart';
@@ -120,6 +124,33 @@ class TimelineStore {
           json: jsonEncode(files.toList()..sort()),
         ),
       );
+
+  /// 常用色存在同一張表的第四列。不屬於時間軸：清空、存、改時間軸都不碰它。
+  static const _favoriteRowId = 4;
+
+  /// 讀常用色（最舊的在前）。從來沒存過是空的；存檔讀不懂時丟
+  /// [FavoriteColorsException]，不當成「沒有常用色」。
+  Future<List<int>> loadFavorites() async {
+    final row = await (_db.select(
+      _db.timelines,
+    )..where((t) => t.id.equals(_favoriteRowId))).getSingleOrNull();
+    return row == null ? const [] : decodeFavorites(row.json);
+  }
+
+  /// 收藏一個顏色，回傳收藏後的清單（規則見 [addFavorite]）。存檔讀不懂時丟錯、不覆蓋。
+  Future<List<int>> addFavorite(int color) =>
+      _changeFavorites((list) => favorites.addFavorite(list, color));
+
+  Future<List<int>> removeFavorite(int color) =>
+      _changeFavorites((list) => favorites.removeFavorite(list, color));
+
+  Future<List<int>> _changeFavorites(List<int> Function(List<int>) edit) {
+    return _db.transaction(() async {
+      final next = edit(await loadFavorites());
+      await _put(_favoriteRowId, encodeFavorites(next));
+      return next;
+    });
+  }
 
   /// 讀片段和文字。從來沒存過回傳 `null`；沒有文字那份（舊存檔）文字是空的；
   /// 任何一份讀不懂、或文字跟片段對不上，丟出 [TimelineFormatException]。
