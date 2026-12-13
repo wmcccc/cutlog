@@ -46,6 +46,26 @@ void main() {
       );
     });
 
+    test('靜止段：類型、定格那格跟著移；兩個一樣的黑畫面照索引移', () {
+      final black = Clip.black(frames: 60);
+      final freeze = Clip.freeze('/videos/a.mp4', at: 30, frames: 180);
+      final moved = moveClip([black, a, freeze, black], 2, 0, freeze);
+      expect(moved.map((x) => x.type), [
+        ClipType.freeze,
+        ClipType.black,
+        ClipType.video,
+        ClipType.black,
+      ]);
+      expect(moved.first.freezeAt, 30);
+      final again = moveClip(moved, 3, 1, black);
+      expect(again.map((x) => x.type), [
+        ClipType.freeze,
+        ClipType.black,
+        ClipType.black,
+        ClipType.video,
+      ]);
+    });
+
     test('同一支影片切出的兩段：只移指定的那一段', () {
       const first = Clip(file: '/v.mp4', start: 0, end: 100);
       const second = Clip(file: '/v.mp4', start: 100, end: 300);

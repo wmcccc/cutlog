@@ -127,6 +127,41 @@ void main() {
     expect(s.index, 1);
   });
 
+  test('一路播過「影片→黑→照片→定格→影片」：每段交界的格數對，最後影片從頭播', () async {
+    const b = Clip(file: '/b.mp4', start: 30, end: 150);
+    final s = await load([
+      a,
+      Clip.black(frames: 60),
+      Clip.photo('/p.jpg', frames: 60),
+      Clip.freeze('/c.mp4', at: 10, frames: 60),
+      b,
+    ]);
+    await s.play();
+    players.created.first.advanceTo(ms(3000), playing: true);
+    await s.tick();
+    expect((s.index, s.frame), (1, 180));
+    now = ms(500);
+    await s.tick();
+    expect((s.index, s.frame), (1, 210));
+    now = ms(1000);
+    await s.tick();
+    expect((s.index, s.frame), (2, 240));
+    now = ms(2000);
+    await s.tick();
+    expect((s.index, s.frame), (3, 300));
+    expect(madeStills.map((c) => c.type), contains(ClipType.freeze));
+    now = ms(3000);
+    await s.tick();
+    expect((s.index, s.frame), (4, 360));
+    final last = s.view as FakePreviewPlayer;
+    expect(last.source, contains('/b.mp4'));
+    expect(last.isPlaying, isTrue);
+    expect(last.position, ms(500), reason: 'b 的剪點開頭第 30 格');
+    for (var i = 1; i <= 3; i++) {
+      expect(s.isBroken(i), isFalse);
+    }
+  });
+
   test('同一支影片：前半→定格→後半，各用各的播放器，後半從定格那格接', () async {
     final all = [
       const Clip(file: '/a.mp4', start: 0, end: 120),

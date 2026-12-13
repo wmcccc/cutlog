@@ -122,6 +122,26 @@ void main() {
     expect(playhead(tester), 300 + 180);
   });
 
+  testWidgets('播放中加黑畫面：先暫停，插在暫停那格', (tester) async {
+    await openApp(tester);
+    final seq = container(tester).read(sequenceControllerProvider.notifier);
+    await seq.toggle();
+    await settle(tester);
+    expect(container(tester).read(sequenceControllerProvider).playing, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('add-black')));
+    await settle(tester);
+
+    expect(container(tester).read(sequenceControllerProvider).playing, isFalse);
+    expect(kinds(), contains('black 0-180'));
+    final i = store.stored!.indexWhere((c) => c.type == ClipType.black);
+    var start = 0;
+    for (final c in store.stored!.take(i)) {
+      start += c.end - c.start;
+    }
+    expect(playhead(tester), start, reason: '播放線在黑畫面開頭，沒有繼續往前走');
+  });
+
   testWidgets('一次復原就全部回來（切開和插入算一步）', (tester) async {
     await openApp(tester);
     await lineAt(tester, 480);

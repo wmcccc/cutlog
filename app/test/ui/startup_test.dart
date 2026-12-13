@@ -357,6 +357,47 @@ void main() {
       expect(content.held, {a});
     });
 
+    test('照片、定格的來源算有在用：權限留著；黑白的空檔名不影響', () async {
+      store.stored = [
+        Clip.photo(a, frames: 180),
+        Clip.freeze(b, at: 30, frames: 180),
+        Clip.black(frames: 60),
+      ];
+      content.held.addAll([a, b, lost]);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(content.released, [lost]);
+      expect(content.held, {a, b});
+      expect(notes(c), isEmpty);
+    });
+
+    test('影片段刪掉、只剩定格用到那支錄影：不當成沒存進時間軸的錄影找回', () async {
+      store.stored = [Clip.freeze(rec1, at: 30, frames: 180)];
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(files(c), [rec1], reason: '沒有多加一段影片');
+      expect(state(c).clips.single.type, ClipType.freeze);
+      expect(probed, isEmpty);
+    });
+
+    test('錄影排在刪除清單、但定格還用到：不刪', () async {
+      store.stored = [Clip.freeze(rec1, at: 30, frames: 180)];
+      store.pending = {rec1};
+      keeper.orphans = [rec1];
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(keeper.released, isEmpty);
+      expect(store.pending, isEmpty, reason: '又被用到，不用再記');
+    });
+
     test('放權限卡住超過時間：結束整理，晚回來後不再繼續放', () async {
       content.held.addAll([a, b]);
       final gate = content.releaseGate = Completer<void>();
