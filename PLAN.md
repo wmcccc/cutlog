@@ -3,6 +3,7 @@
 只放進度。
 
 ## 現在
+- 第 4 步文字（2026-12-13）：`feat/03-editing` 已合併進 `master`，開分支 `feat/04-text`。spec `specs/04-text.md` 寫好（含測試計畫），產品問題全部決定（寫進 `specs/product.md`「文字」）。下一步：小項 0（手機量測）。
 - 第 3 步剪輯做完收尾（2026-12-13）：spec 已移到 `docs/archive/03-editing.md`，分支 `feat/03-editing`（小項 9 已 commit）。下一步：第 4 步（文字），開始前先讀 `specs/roadmap.md`。只剩一項選做未驗：一般 GIF 的顏色和清晰度（使用者沒有自己的 GIF）。以下各小項的細節改看 archive 裡的 spec。
 - 小項 1（多段接起來預覽）：已 commit；壞片段顯示的修改等手機確認。
 - 小項 2（多段接起來匯出）：已 commit。
