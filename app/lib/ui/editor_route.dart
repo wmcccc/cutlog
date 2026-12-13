@@ -5,8 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'export_controller.dart';
+import 'import_controller.dart';
 import 'import_page.dart';
-import 'preview_controller.dart';
+import 'sequence_controller.dart';
 
 /// 拍攝頁固定直向，像手機內建相機（`docs/decisions.md` 產品第 36 題）。
 const cameraPageOrientations = [DeviceOrientation.portraitUp];
@@ -37,7 +38,9 @@ class EditorRoute extends ConsumerWidget {
       canPop: !exporting,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) return;
-        ref.read(previewControllerProvider.notifier).pause();
+        ref.read(sequenceControllerProvider.notifier).pause();
+        // 離開就取消選取：回來時那段可能已換位置
+        ref.read(importControllerProvider.notifier).reset();
         unawaited(
           SystemChrome.setPreferredOrientations(cameraPageOrientations),
         );

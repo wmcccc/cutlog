@@ -69,9 +69,9 @@ void main() {
       expect(state, isA<ImportLoaded>());
       state as ImportLoaded;
       expect(state.path, pathA);
-      expect(state.info.displayWidth, 1080);
-      expect(state.info.displayHeight, 1920);
-      expect(state.info.videoSeconds, 14.4);
+      expect(state.info!.displayWidth, 1080);
+      expect(state.info!.displayHeight, 1920);
+      expect(state.info!.videoSeconds, 14.4);
       expect(runner.probeCalls.single, contains(pathA));
     });
 

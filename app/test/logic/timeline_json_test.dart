@@ -164,9 +164,9 @@ void main() {
           'file': 'a.mp4',
           'start': 120,
           'end': 300,
-          'volume': 0.5,
+          'opacity': 0.5,
         }, 6),
-        formatError(['第 6 段', '不認識的欄位', 'volume']),
+        formatError(['第 6 段', '不認識的欄位', 'opacity']),
       );
     });
 
@@ -266,10 +266,10 @@ void main() {
         '不認識的欄位',
         'Start',
       ]);
-      expectFormatError('[{"file":"a.mp4","start":0,"end":60,"volume":0.5}]', [
+      expectFormatError('[{"file":"a.mp4","start":0,"end":60,"opacity":0.5}]', [
         '第 1 段',
         '不認識的欄位',
-        'volume',
+        'opacity',
       ]);
     });
 

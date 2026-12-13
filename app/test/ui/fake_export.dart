@@ -25,12 +25,12 @@ class FakeExporter implements Exporter {
 
   @override
   Future<ExportResult> export(
-    Clip clip, {
+    List<Clip> timeline, {
     required String baseDirectory,
     required String fileName,
   }) {
     calls.add('$baseDirectory $fileName');
-    clips.add(clip);
+    clips.addAll(timeline);
     _output = '$baseDirectory/cutlog/$fileName';
     return (pending = Completer<ExportResult>()).future;
   }

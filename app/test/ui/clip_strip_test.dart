@@ -7,17 +7,14 @@ import 'package:app/media/cover_maker.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
-import 'package:app/ui/preview_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
-import 'package:app/ui/trim_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_media_runner.dart';
 import 'fake_export.dart';
-import 'fake_preview_player.dart';
 import 'fake_thumbs.dart';
 import 'fake_trim.dart';
 import 'fake_video_picker.dart';
@@ -62,9 +59,6 @@ Future<void> show(
               return okResult(args, probeJson());
             },
           ),
-        ),
-        previewPlayerFactoryProvider.overrideWithValue(
-          FakePlayerFactory().call,
         ),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
@@ -185,7 +179,7 @@ void main() {
     testWidgets('24. 3 段：照順序、剪後秒數、錄影／匯入／? 標記', (tester) async {
       store.stored = [
         rec(1), // 289 格
-        Clip(file: impPath, start: 0, end: 10),
+        Clip(file: impPath, start: 0, end: 60),
         const Clip(file: strange, start: 0, end: 3597),
       ];
       await show(tester);
@@ -196,7 +190,7 @@ void main() {
       );
       expect(find.descendant(of: cell(0), matching: find.text('錄影')), findsOne);
       expect(
-        find.descendant(of: cell(1), matching: find.text('0.2 秒')),
+        find.descendant(of: cell(1), matching: find.text('1.0 秒')),
         findsOne,
       );
       expect(find.descendant(of: cell(1), matching: find.text('匯入')), findsOne);
@@ -215,35 +209,31 @@ void main() {
 
       await tester.drag(
         find.byKey(const ValueKey('clip-strip')),
-        const Offset(-4000, 0),
+        const Offset(-6000, 0),
       );
       await tester.pumpAndSettle();
       expect(cell(19), findsOneWidget);
     });
 
-    testWidgets('26. 還沒點任何一段：提示、沒有剪點與匯出可用', (tester) async {
+    testWidgets('26. 還沒點任何一段：提示、沒有剪點按鈕', (tester) async {
       store.stored = [rec(1)];
       await show(tester);
-      expect(find.text('點下面的一段來打開'), findsOneWidget);
+      expect(find.text('點一段可以選取'), findsOneWidget);
       expect(find.text('設為開頭'), findsNothing);
-      final export = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, '匯出'),
-      );
-      expect(export.onPressed, isNull);
     });
 
-    testWidgets('27. 點一格：有框、預覽換成那段', (tester) async {
+    testWidgets('27. 點一格：有框、選取那段', (tester) async {
       store.stored = [rec(1), rec(2)];
       await show(tester);
 
-      await tester.tap(cell(1));
+      await tapClip(tester, 1);
       await tester.pumpAndSettle();
 
       expect(frameOf(tester, 1).border!.top.width, 3);
       expect(frameOf(tester, 0).border!.top.width, 1);
       expect(
-        container.read(previewControllerProvider),
-        isA<PreviewReady>().having((s) => s.path, 'path', '/videos/rec_2.mp4'),
+        container.read(importControllerProvider),
+        isA<ImportLoaded>().having((s) => s.index, 'index', 1),
       );
     });
 
@@ -271,13 +261,13 @@ void main() {
     testWidgets('28. 改剪點：那格的秒數跟著變', (tester) async {
       store.stored = [rec(1, end: 600)];
       await show(tester);
-      await tester.tap(cell(0));
+      await tapClip(tester, 0);
       await tester.pumpAndSettle();
       expect(find.text('10.0 秒'), findsOneWidget);
 
       await container
-          .read(trimControllerProvider.notifier)
-          .setStart(const Duration(seconds: 5));
+          .read(timelineControllerProvider.notifier)
+          .replaceAt(0, rec(1, start: 300, end: 600));
       await tester.pumpAndSettle();
 
       expect(find.text('5.0 秒'), findsOneWidget);
@@ -286,9 +276,9 @@ void main() {
     testWidgets('29. 錄新一段：多一格，框還在原段，打開的那段不受影響', (tester) async {
       store.stored = [rec(1)];
       await show(tester);
-      await tester.tap(cell(0));
+      await tapClip(tester, 0);
       await tester.pumpAndSettle();
-      final before = container.read(trimControllerProvider) as TrimReady;
+      final before = container.read(importControllerProvider) as ImportLoaded;
 
       await container.read(timelineControllerProvider.notifier).append(rec(2));
       await tester.pumpAndSettle();
@@ -296,7 +286,7 @@ void main() {
       expect(cell(1), findsOneWidget);
       expect(frameOf(tester, 0).border!.top.width, 3);
       expect(frameOf(tester, 1).border!.top.width, 1);
-      final after = container.read(trimControllerProvider) as TrimReady;
+      final after = container.read(importControllerProvider) as ImportLoaded;
       expect(
         (after.index, after.clip.start, after.clip.end),
         (before.index, before.clip.start, before.clip.end),
@@ -312,14 +302,14 @@ void main() {
         const ExportState(checked: true, phase: ExportPhase.exporting),
       );
       await tester.pumpAndSettle();
-      await tester.tap(cell(1));
+      await tapClip(tester, 1);
       await tester.pumpAndSettle();
       expect(container.read(importControllerProvider), isA<ImportIdle>());
       expect(tester.widget<FilledButton>(importButton).onPressed, isNull);
 
       export.show(const ExportState(checked: true));
       await tester.pumpAndSettle();
-      await tester.tap(cell(1));
+      await tapClip(tester, 1);
       await tester.pumpAndSettle();
       expect(container.read(importControllerProvider), isA<ImportLoaded>());
       expect(tester.widget<FilledButton>(importButton).onPressed, isNotNull);
@@ -331,7 +321,7 @@ void main() {
       probeFailures[longName] = '很長的錯誤 ' * 200;
       await show(tester);
 
-      await tester.tap(cell(0));
+      await tapClip(tester, 0);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
@@ -342,7 +332,7 @@ void main() {
       probeFailures['/videos/rec_2.mp4'] = '檔案壞了 ZZZ';
       await show(tester);
 
-      await tester.tap(cell(1));
+      await tapClip(tester, 1);
       await tester.pumpAndSettle();
 
       expect(find.textContaining('檔案壞了 ZZZ'), findsOneWidget);
@@ -393,7 +383,7 @@ void main() {
     testWidgets('96. 路徑不在 app 資料夾：仍能打開、標「?」', (tester) async {
       store.stored = [const Clip(file: strange, start: 0, end: 100)];
       await show(tester);
-      await tester.tap(cell(0));
+      await tapClip(tester, 0);
       await tester.pumpAndSettle();
       expect(container.read(importControllerProvider), isA<ImportLoaded>());
       expect(find.descendant(of: cell(0), matching: find.text('?')), findsOne);

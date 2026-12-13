@@ -52,6 +52,40 @@ void main() {
       expect(info.lengthInFrames, 864);
     });
 
+    test('GIF（手機實測）：沒有位元率、沒有聲音也讀得出來，位元率是 null', () async {
+      final info = await read(gifProbeJson());
+      expect(info.codedWidth, 320);
+      expect(info.codedHeight, 240);
+      expect(info.rotation, 0);
+      expect(info.bitrate, isNull);
+      expect(info.hasAudio, isFalse);
+      expect(info.videoSeconds, 0.7);
+      expect(info.lengthInFrames, 42);
+      expect(info.fps, closeTo(100 / 23, 1e-9));
+    });
+
+    test('GIF 沒有長度、沒有寬高：照樣報錯，只有位元率可以沒有', () async {
+      await expectProbeError(
+        read(probeJson(codec: 'gif', bitRate: null, duration: null)),
+        ['長度', path],
+      );
+      await expectProbeError(
+        read(probeJson(codec: 'gif', bitRate: null, width: null)),
+        ['寬度', path],
+      );
+    });
+
+    test('不是 GIF 的影片缺位元率：照舊報錯（只有 GIF 例外）', () async {
+      await expectProbeError(read(probeJson(codec: 'h264', bitRate: null)), [
+        '位元率',
+        path,
+      ]);
+      await expectProbeError(read(probeJson(codec: 'webp', bitRate: null)), [
+        '位元率',
+        path,
+      ]);
+    });
+
     test('2. 長度用影像串流的，不用整個檔案的（聲音常比畫面長）', () async {
       final info = await read(
         probeJson(duration: '14.400000', formatDuration: '15.000000'),

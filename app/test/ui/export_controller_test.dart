@@ -6,9 +6,9 @@ import 'package:app/media/exporter.dart';
 import 'package:app/media/video_info.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
+import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
-import 'package:app/ui/trim_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -51,7 +51,6 @@ class Env {
             onProbe: (args) => okResult(args, probeJson()),
           ),
         ),
-        previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(thumbs.call),
         appDirectoryProvider.overrideWithValue(() async {
@@ -72,9 +71,8 @@ class Env {
       ],
     );
     container.listen(exportControllerProvider, (_, _) {});
-    container.listen(previewControllerProvider, (_, _) {});
+    container.listen(sequenceControllerProvider, (_, _) {});
     container.listen(thumbsControllerProvider, (_, _) {});
-    container.listen(trimControllerProvider, (_, _) {});
   }
 
   late final Directory root;
@@ -102,10 +100,12 @@ class Env {
     ..createSync(recursive: true)
     ..writeAsStringSync(content);
 
-  /// 做完開 app 檢查、選好影片。
+  /// 做完開 app 檢查、匯入一段、回到整條畫面。
   Future<void> ready() async {
     await controller.startupCheck();
     await container.read(importControllerProvider.notifier).pick();
+    await pumpEventQueue();
+    container.read(importControllerProvider.notifier).reset();
     await pumpEventQueue();
   }
 
@@ -216,10 +216,14 @@ void main() {
   group('匯出成功', () {
     test('用目前的剪點、時間產生的檔名，存進相簿、刪掉 app 那份', () async {
       final env = Env();
-      await env.ready();
+      await env.controller.startupCheck();
+      await env.container.read(importControllerProvider.notifier).pick();
+      await pumpEventQueue();
       await env.container
-          .read(trimControllerProvider.notifier)
-          .setStart(const Duration(seconds: 2));
+          .read(timelineControllerProvider.notifier)
+          .replaceAt(0, const Clip(file: pathA, start: 120, end: 864));
+      env.container.read(importControllerProvider.notifier).reset();
+      await pumpEventQueue();
 
       final done = await env.start();
       expect(env.state.phase, ExportPhase.exporting);
@@ -240,24 +244,41 @@ void main() {
       expect(env.state.unsaved, isEmpty);
     });
 
-    test('按下去：預覽暫停、縮圖暫停；做完縮圖繼續、預覽還能播', () async {
+    test('匯出整條：時間軸上的每一段照順序交給匯出器', () async {
       final env = Env();
       await env.ready();
-      final player = env.players.single;
-      await env.container.read(previewControllerProvider.notifier).togglePlay();
-      expect(player.isPlaying, isTrue);
+      env.picked = '/data/b.mp4';
+      await env.container.read(importControllerProvider.notifier).pick();
+      await pumpEventQueue();
+      env.container.read(importControllerProvider.notifier).reset();
 
       final done = await env.start();
-      expect(player.isPlaying, isFalse);
+      env.exporter.succeed();
+      await done.done;
+
+      expect(env.exporter.clips.map((c) => c.file), [pathA, '/data/b.mp4']);
+    });
+
+    test('按下去：整條預覽暫停、縮圖暫停；做完縮圖繼續、不自動接著播', () async {
+      final env = Env();
+      await env.ready();
+      final sequence = env.container.read(sequenceControllerProvider.notifier);
+      await sequence.toggle();
+      await waitFor(
+        () => env.container.read(sequenceControllerProvider).playing,
+      );
+
+      final done = await env.start();
+      await waitFor(
+        () => !env.container.read(sequenceControllerProvider).playing,
+      );
       expect(env.thumbs.single.pauseCalls, 1);
       expect(env.thumbs.single.resumeCalls, 0);
 
       env.exporter.succeed();
       await done.done;
       expect(env.thumbs.single.resumeCalls, 1);
-      expect(player.isPlaying, isFalse); // 不自動接著播
-      await env.container.read(previewControllerProvider.notifier).togglePlay();
-      expect(player.isPlaying, isTrue);
+      expect(env.container.read(sequenceControllerProvider).playing, isFalse);
     });
 
     test('設定成不暫停縮圖（手機上量差多少用）', () async {
@@ -366,25 +387,37 @@ void main() {
       expect(env.exporter.calls, hasLength(1));
     });
 
-    test('還沒選影片 → 沒有可匯出的剪點', () async {
+    test('時間軸沒有片段 → 不能匯出', () async {
       final env = Env();
       await env.controller.startupCheck();
-      expect(env.container.read(exportableClipProvider), isNull);
+      expect(env.container.read(exportableClipsProvider), isNull);
       await env.controller.export();
       expect(env.exporter.calls, isEmpty);
+    });
+
+    test('選了某一段時 → 照樣匯出整條', () async {
+      final env = Env();
+      await env.controller.startupCheck();
+      await env.container.read(importControllerProvider.notifier).pick();
+      await pumpEventQueue();
+      expect(env.container.read(exportableClipsProvider), isNotNull);
+      final done = await env.start();
+      env.exporter.succeed();
+      await done.done;
+      expect(env.exporter.calls, isNotEmpty);
     });
 
     test('正在選新影片 → 不能匯出；按取消回來又可以', () async {
       final env = Env();
       await env.ready();
       env.picked = null;
-      expect(env.container.read(exportableClipProvider), isNotNull);
+      expect(env.container.read(exportableClipsProvider), isNotNull);
       final picking = env.container
           .read(importControllerProvider.notifier)
           .pick();
-      expect(env.container.read(exportableClipProvider), isNull);
+      expect(env.container.read(exportableClipsProvider), isNull);
       await picking;
-      expect(env.container.read(exportableClipProvider), isNotNull);
+      expect(env.container.read(exportableClipsProvider), isNotNull);
     });
   });
 

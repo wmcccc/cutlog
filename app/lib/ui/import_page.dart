@@ -3,13 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'clip_strip.dart';
 import 'covers_controller.dart';
+import 'edit_bar.dart';
 import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
-import 'preview_view.dart';
+import 'sequence_view.dart';
 import 'timeline_controller.dart';
 
-/// 剪輯頁：上面是預覽和剪點，中間匯出，下面是片段列和匯入鈕。
+/// 剪輯頁：上面是整條預覽（或打開的那段和剪點），中間匯出，下面是長條時間軸和匯入鈕。
 /// （檔名沿用第 1 步的 import_page.dart。）
 class ImportPage extends ConsumerWidget {
   const ImportPage({super.key});
@@ -47,49 +48,55 @@ class ImportPage extends ConsumerWidget {
               )
             : null,
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final note in notes) SelectableText(note),
-                    for (final error in coverErrors)
-                      SelectableText(
-                        error,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+      // 點空白處（沒被按鈕、片段接走的點擊）取消選取，播放照舊
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => ref.read(importControllerProvider.notifier).reset(),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final note in notes) SelectableText(note),
+                      for (final error in coverErrors)
+                        SelectableText(
+                          error,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
                         ),
-                      ),
-                    _TimelineStatus(timeline: timeline, locked: exporting),
-                    _OpenedView(timeline: timeline),
-                    const SizedBox(height: 16),
-                    const PreviewView(),
-                    const SizedBox(height: 16),
-                    const ExportView(),
-                  ],
+                      _TimelineStatus(timeline: timeline, locked: exporting),
+                      const SequenceView(),
+                      _OpenedView(timeline: timeline),
+                      const SizedBox(height: 16),
+                      const ExportView(),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const ClipStrip(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  // 匯入中、匯出中、整理中、存檔壞掉時停用
-                  onPressed: importing || exporting || !timeline.ready
-                      ? null
-                      : () =>
-                            ref.read(importControllerProvider.notifier).pick(),
-                  child: const Text('從相簿匯入'),
+              const EditBar(),
+              const ClipStrip(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    // 匯入中、匯出中、整理中、存檔壞掉時停用
+                    onPressed: importing || exporting || !timeline.ready
+                        ? null
+                        : () => ref
+                              .read(importControllerProvider.notifier)
+                              .pick(),
+                    child: const Text('從相簿匯入'),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -159,7 +166,7 @@ class _TimelineStatus extends ConsumerWidget {
   }
 }
 
-/// 打開的那一段：讀取中、完整錯誤、解析度與長度；還沒點任何一段時的提示。
+/// 選的那一段：讀取中、打不開的完整錯誤；還沒選時的提示。
 class _OpenedView extends ConsumerWidget {
   const _OpenedView({required this.timeline});
 
@@ -171,18 +178,10 @@ class _OpenedView extends ConsumerWidget {
     return switch (state) {
       ImportIdle() =>
         timeline.ready && timeline.clips.isNotEmpty
-            ? const Text('點下面的一段來打開')
+            ? const Text('點一段可以選取')
             : const SizedBox.shrink(),
       ImportLoading() => const Text('讀取中…'),
-      ImportLoaded(:final path, :final info, :final index) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('第 ${index + 1} 段'),
-          Text('解析度：${info.displayWidth} × ${info.displayHeight}'),
-          Text('長度：${info.videoSeconds.toStringAsFixed(3)} 秒'),
-          Text('檔案：$path'),
-        ],
-      ),
+      ImportLoaded() => const SizedBox.shrink(),
       ImportFailed(:final message) => SelectableText(
         message,
         style: TextStyle(color: Theme.of(context).colorScheme.error),

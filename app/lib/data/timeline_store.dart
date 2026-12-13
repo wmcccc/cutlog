@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show Value;
 
 import '../logic/clip.dart';
 import '../logic/timeline.dart';
 import '../logic/timeline_json.dart';
+import '../logic/video_source.dart';
 import 'app_database.dart';
 
 /// 把時間軸（一份 JSON）存進資料庫、再讀出來。
@@ -30,24 +33,62 @@ class TimelineStore {
   /// 加一段到最後面，回傳加完的時間軸。讀和寫在同一個交易裡，
   /// 同時加好幾段也不會互相蓋掉；舊資料讀不懂時丟錯，不覆蓋。
   Future<List<Clip>> append(Clip clip) =>
-      _change((clips) => appendClip(clips, clip));
+      change((clips) => appendClip(clips, clip));
 
   /// 一次加好幾段到最後面（照傳進來的順序）。全部加好或一段都不加。
   Future<List<Clip>> appendAll(List<Clip> added) =>
-      _change((clips) => [...clips, ...added]);
+      change((clips) => [...clips, ...added]);
 
   /// 改第 [index] 段的剪點（規則見 [replaceClip]），回傳改完的時間軸。
   Future<List<Clip>> replaceAt(int index, Clip clip) =>
-      _change((clips) => replaceClip(clips, index, clip));
+      change((clips) => replaceClip(clips, index, clip));
 
   /// 讀出 → 改 → 寫回，整個包在一個交易裡。
-  Future<List<Clip>> _change(List<Clip> Function(List<Clip>) change) {
+  /// 同時記下「改完後時間軸不再用的影片檔」，下次開 app 才刪（見 [pendingDeletes]）。
+  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) {
     return _db.transaction(() async {
-      final changed = change(await load() ?? const []);
+      final before = await load() ?? const <Clip>[];
+      final changed = edit(before);
       await save(changed);
+
+      final used = {for (final clip in changed) clip.file};
+      final removed = {
+        for (final clip in before)
+          if (!used.contains(clip.file) && !isContentUri(clip.file)) clip.file,
+      };
+      final pending = await pendingDeletes();
+      final next = {...pending, ...removed}.difference(used);
+      if (next.length != pending.length || !next.containsAll(pending)) {
+        await setPendingDeletes(next);
+      }
       return changed;
     });
   }
+
+  /// 存在同一張表的第二列（一份字串清單），不用改資料庫格式。
+  static const _pendingRowId = 2;
+
+  /// 被刪掉、下次開 app 要刪的影片檔。讀不懂時丟 [FormatException]。
+  Future<Set<String>> pendingDeletes() async {
+    final row = await (_db.select(
+      _db.timelines,
+    )..where((t) => t.id.equals(_pendingRowId))).getSingleOrNull();
+    if (row == null) return {};
+    final json = jsonDecode(row.json);
+    if (json is! List || json.any((f) => f is! String)) {
+      throw FormatException('要刪的影片清單讀不懂：${row.json}');
+    }
+    return json.cast<String>().toSet();
+  }
+
+  Future<void> setPendingDeletes(Set<String> files) => _db
+      .into(_db.timelines)
+      .insertOnConflictUpdate(
+        TimelinesCompanion.insert(
+          id: const Value(_pendingRowId),
+          json: jsonEncode(files.toList()..sort()),
+        ),
+      );
 
   /// 讀時間軸。從來沒存過回傳 `null`；存的內容讀不懂時丟出 [TimelineFormatException]。
   Future<List<Clip>?> load() async {

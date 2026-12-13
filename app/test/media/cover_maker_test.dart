@@ -72,6 +72,31 @@ void main() {
     });
   });
 
+  test('GIF：有預覽小檔就讀小檔（透明處是黑的），封面檔名仍用 GIF 原檔算', () async {
+    const gif = 'content://media/picker/0/p/gif1';
+    const preview = '/gif_previews/gif_1.mp4';
+    final maker = CoverMaker(
+      runner,
+      () async => dir.path,
+      inputFor: (file) => file == gif ? preview : file,
+    );
+    const mine = Clip(file: gif, start: 12, end: 42);
+
+    final result = await maker.make(mine);
+
+    final args = runner.ffmpegCalls.single;
+    expect(args[args.indexOf('-i') + 1], preview);
+    expect(args[args.indexOf('-ss') + 1], '0.200000');
+    expect(result.path, endsWith(CoverMaker.nameFor(mine)));
+    expect(CoverMaker.nameFor(mine), startsWith('uri_'));
+  });
+
+  test('沒給 inputFor：照原檔讀（一般影片）', () async {
+    await maker().make(clip);
+    final args = runner.ffmpegCalls.single;
+    expect(args[args.indexOf('-i') + 1], clip.file);
+  });
+
   test('63. 做開頭那一格：時間 = 格數÷60（第 12 格 = 0.2 秒）、不加 -pix_fmt', () async {
     final result = await maker().make(clip);
 
@@ -144,20 +169,16 @@ void main() {
     expect(runner.ffmpegCalls, hasLength(1));
   });
 
-  test('64b. 開頭改了：做新的、刪舊的；別支影片的封面不動', () async {
-    final other = const Clip(file: '/videos/rec_10.mp4', start: 12, end: 50);
-    await maker().make(other);
+  test('64b. 同一支影片不同開頭（分割、復原）的封面都留著，開 app 才清', () async {
     await maker().make(clip);
-
-    final result = await maker().make(
+    await maker().make(
       const Clip(file: '/videos/rec_100.mp4', start: 30, end: 300),
     );
 
-    expect(result.warning, isNull);
     final names = Directory(
       '${dir.path}/covers',
     ).listSync().map((e) => e.uri.pathSegments.last).toList()..sort();
-    expect(names, ['rec_100@30.jpg', 'rec_10@12.jpg']);
+    expect(names, ['rec_100@12.jpg', 'rec_100@30.jpg']);
   });
 
   test('65. 已經做好的（重開 app）不重做', () async {
@@ -230,5 +251,58 @@ void main() {
 
   test('70b. 還沒有封面資料夾：清也不出錯', () async {
     expect(await maker().removeUnused([clip]), isEmpty);
+  });
+
+  group('照片、定格、黑白的封面', () {
+    test('定格：封面是停的那一格，檔名跟同一格的影片封面一樣（共用）', () {
+      final freeze = Clip.freeze('/videos/rec_100.mp4', at: 300, frames: 180);
+      expect(
+        CoverMaker.nameFor(freeze),
+        CoverMaker.nameFor(
+          const Clip(file: '/videos/rec_100.mp4', start: 300, end: 301),
+        ),
+      );
+    });
+
+    test('照片：一律第 0 格，分割後的兩半共用同一張', () {
+      final whole = Clip.photo('/p/a.jpg', frames: 180);
+      final second = whole.copyWith(start: 90);
+      expect(CoverMaker.nameFor(whole), 'a@0.jpg');
+      expect(CoverMaker.nameFor(second), 'a@0.jpg');
+    });
+
+    test('黑白沒有封面：檔名是空的，要做就報錯', () async {
+      expect(CoverMaker.nameFor(Clip.black(frames: 60)), '');
+      await expectLater(
+        maker().make(Clip.white(frames: 60)),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
+
+    test('定格：FFmpeg 讀停的那一格', () async {
+      await maker().make(
+        Clip.freeze('/videos/rec_100.mp4', at: 300, frames: 6),
+      );
+      final args = runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-ss') + 1], '5.000000');
+    });
+
+    test('照片：不加 -ss（手機實測 JPEG 加 -ss 會沒有輸出畫面，電腦 FFmpeg 6.1 同樣）', () async {
+      await maker().make(Clip.photo('/p/a.jpg', frames: 60));
+      expect(runner.ffmpegCalls.single, isNot(contains('-ss')));
+    });
+
+    test('預覽圖：放在 previews，短邊最多 1080，不放大', () async {
+      final big = CoverMaker(
+        runner,
+        () async => dir.path,
+        folder: 'previews',
+        scale: CoverMaker.previewScale,
+      );
+      final result = await big.make(Clip.photo('/p/a.jpg', frames: 60));
+      expect(result.path, '${dir.path}/previews/a@0.jpg');
+      final args = runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-vf') + 1], contains('1080'));
+    });
   });
 }

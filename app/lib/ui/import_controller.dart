@@ -4,16 +4,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/app_database.dart';
 import '../data/timeline_store.dart';
 import '../logic/clip.dart';
+import '../logic/video_source.dart';
 import '../logic/trim.dart';
 import '../media/app_directory.dart';
 import '../media/content_uri_runner.dart';
 import '../media/content_videos.dart';
 import '../media/ffmpeg_kit_runner.dart';
+import '../media/gif_preview_maker.dart';
 import '../media/media_runner.dart';
+import '../media/photo_size.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
 import '../media/video_picker.dart';
 import 'export_controller.dart';
+import 'gif_previews.dart';
 import 'timeline_controller.dart';
 
 /// 匯入畫面的狀態。
@@ -40,10 +44,16 @@ class ImportLoaded extends ImportState {
     required this.info,
     required this.clip,
     required this.index,
+    this.fresh = false,
   });
 
   final String path;
-  final VideoInfo info;
+
+  /// 剛從相簿匯入而選取的（紅線要對準它的開頭）；點選的不是。
+  final bool fresh;
+
+  /// 黑白、照片沒有影片資訊（null）；定格是來源影片的資訊。
+  final VideoInfo? info;
 
   /// 打開時時間軸上這一段的剪點（已檢查過）。
   final Clip clip;
@@ -138,6 +148,18 @@ class ImportController extends Notifier<ImportState> {
     state = const ImportIdle();
   }
 
+  /// 打開的那一段改了速度或音量：還是同一段，只換剪點資料（不重新讀影片）。
+  void refreshClip(Clip clip) {
+    final shown = state;
+    if (shown is! ImportLoaded) return;
+    state = ImportLoaded(
+      path: shown.path,
+      info: shown.info,
+      clip: clip,
+      index: shown.index,
+    );
+  }
+
   bool get _exporting => ref.read(exportControllerProvider).busy;
 
   /// 打開時間軸上第 [index] 段（從 0 開始）：讀影片資訊、檢查剪點。
@@ -147,7 +169,12 @@ class ImportController extends Notifier<ImportState> {
     final timeline = ref.read(timelineControllerProvider);
     if (!timeline.ready) return;
     final shown = state;
-    if (shown is ImportLoaded && shown.index == index) return;
+    // 再點已選的同一段 = 取消選取
+    if ((shown is ImportLoaded && shown.index == index) ||
+        (shown is ImportFailed && shown.index == index)) {
+      reset();
+      return;
+    }
     if (shown is ImportLoading && shown.index == index) return;
 
     void fail(String message) {
@@ -162,6 +189,22 @@ class ImportController extends Notifier<ImportState> {
     final token = ++_openToken;
     state = ImportLoading(index: index);
 
+    if (clip.isSolid || clip.type == ClipType.photo) {
+      // 沒有影片可讀；照片讀不到時，預覽打開會顯示完整錯誤
+      try {
+        validateClip(clip, videoLength: 0);
+      } on ClipException catch (e) {
+        fail('第 ${index + 1} 段存的資料不合理：$e');
+        return;
+      }
+      state = ImportLoaded(
+        path: clip.file,
+        info: null,
+        clip: clip,
+        index: index,
+      );
+      return;
+    }
     if (clip.file.trim().isEmpty) {
       fail('第 ${index + 1} 段的影片檔案路徑是空的');
       return;
@@ -234,6 +277,32 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
 
+    // 照片和影片在同一個挑選畫面；先問系統是哪一種（測試用的檔案路徑當影片）
+    final String? mime;
+    try {
+      mime = isContentUri(path)
+          ? await ref.read(contentVideosProvider).mimeType(path)
+          : 'video/mp4';
+    } catch (e, stack) {
+      if (!ref.mounted) return;
+      state = ImportFailed('問系統這個檔案是照片還是影片時失敗\n檔案：$path\n$e\n$stack');
+      return;
+    }
+    if (!ref.mounted) return;
+    // GIF 當影片匯入（會動、可以分割刪除改速度）；其他圖片是照片
+    final isGif = mime == 'image/gif';
+    if (!isGif && mime != null && mime.startsWith('image/')) {
+      await _pickPhoto(path, token);
+      return;
+    }
+    if (!isGif && (mime == null || !mime.startsWith('video/'))) {
+      state = ImportFailed(
+        '系統分不出選到的是照片還是影片，沒有加入\n'
+        '檔案：$path\n系統回報的類型：${mime == null || mime.isEmpty ? '（沒有）' : mime}',
+      );
+      return;
+    }
+
     final VideoInfo info;
     try {
       info = await readVideoInfo(ref.read(mediaRunnerProvider), path);
@@ -254,6 +323,23 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
 
+    // GIF 先轉預覽小檔（預覽播它，匯出讀原檔）；轉不出來就整個不加入
+    String? gifPreview;
+    if (isGif) {
+      try {
+        gifPreview = await ref.read(gifPreviewMakerProvider).make(path, info);
+      } on GifPreviewException catch (e) {
+        if (!ref.mounted) return;
+        state = ImportFailed(e.message);
+        return;
+      } catch (e, stack) {
+        if (!ref.mounted) return;
+        state = ImportFailed('做 GIF 預覽小檔時發生非預期錯誤\n檔案：$path\n$e\n$stack');
+        return;
+      }
+      if (!ref.mounted) return;
+    }
+
     // 確定能用才保留讀取權限，重開 app 後還讀得到
     final content = ref.read(contentVideosProvider);
     try {
@@ -269,6 +355,10 @@ class ImportController extends Notifier<ImportState> {
     final Clip clip;
     final int index;
     try {
+      // 先記進索引：時間軸一變預覽就會建播放器，那時要找得到小檔
+      if (gifPreview != null) {
+        ref.read(gifPreviewsProvider.notifier).add(path, gifPreview);
+      }
       clip = fullClip(path, videoLength: info.lengthInFrames);
       final clips = await ref
           .read(timelineControllerProvider.notifier)
@@ -277,11 +367,16 @@ class ImportController extends Notifier<ImportState> {
     } catch (e, stack) {
       if (!ref.mounted) return;
       String? problem;
-      // 同一支影片的別段還在用，權限不能放
-      final used = ref
-          .read(timelineControllerProvider)
-          .clips
-          .any((c) => c.file == path);
+      // 同一支影片的別段還在用、或復原可能用到，權限不能放
+      final used =
+          ref
+              .read(timelineControllerProvider)
+              .clips
+              .any((c) => c.file == path) ||
+          ref
+              .read(timelineControllerProvider.notifier)
+              .filesInHistory
+              .contains(path);
       if (!used) {
         try {
           await content.release(path);
@@ -297,6 +392,75 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
     if (!ref.mounted || token != _openToken) return;
-    state = ImportLoaded(path: path, info: info, clip: clip, index: index);
+    state = ImportLoaded(
+      path: path,
+      info: info,
+      clip: clip,
+      index: index,
+      fresh: true,
+    );
+  }
+
+  /// 選到的是照片：讀得到才保留權限、加到時間軸最後面（預設 3 秒），再打開它。
+  Future<void> _pickPhoto(String path, int token) async {
+    try {
+      await readPhotoSize(ref.read(mediaRunnerProvider), path);
+    } on PhotoReadException catch (e) {
+      if (!ref.mounted) return;
+      state = ImportFailed(e.message);
+      return;
+    } catch (e, stack) {
+      if (!ref.mounted) return;
+      state = ImportFailed('讀照片時發生非預期錯誤\n檔案：$path\n$e\n$stack');
+      return;
+    }
+    if (!ref.mounted) return;
+
+    final content = ref.read(contentVideosProvider);
+    try {
+      await content.take(path);
+    } catch (e, stack) {
+      if (!ref.mounted) return;
+      state = ImportFailed('拿不到這張照片的長期讀取權限\n檔案：$path\n$e\n$stack');
+      return;
+    }
+    if (!ref.mounted) return;
+
+    final clip = Clip.photo(path, frames: defaultStillFrames);
+    final int index;
+    try {
+      final clips = await ref
+          .read(timelineControllerProvider.notifier)
+          .append(clip);
+      index = clips.length - 1;
+    } catch (e, stack) {
+      if (!ref.mounted) return;
+      String? problem;
+      final used = ref
+          .read(timelineControllerProvider)
+          .clips
+          .any((c) => c.file == path);
+      if (!used) {
+        try {
+          await content.release(path);
+        } catch (e2, stack2) {
+          problem = '放掉剛拿的讀取權限也失敗：$path\n$e2\n$stack2';
+        }
+        if (!ref.mounted) return;
+      }
+      state = ImportFailed(
+        '匯入的照片加不進時間軸：\n$e\n$stack'
+        '${problem == null ? '' : '\n$problem'}',
+      );
+      return;
+    }
+    if (!ref.mounted || token != _openToken) return;
+    state = ImportLoaded(
+      path: path,
+      info: null,
+      clip: clip,
+      index: index,
+      fresh: true,
+    );
   }
 }

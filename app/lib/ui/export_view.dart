@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'export_controller.dart';
-import 'preview_controller.dart';
+import 'sequence_controller.dart';
 
 /// 匯出區：匯出／取消按鈕、結果、完整錯誤、還沒存進相簿的影片。
 class ExportView extends ConsumerWidget {
@@ -12,15 +12,13 @@ class ExportView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(exportControllerProvider);
     final controller = ref.read(exportControllerProvider.notifier);
-    final clip = ref.watch(exportableClipProvider);
-    // 拖動中（還沒跳到位）不能匯出
+    final clips = ref.watch(exportableClipsProvider);
+    // 拖動中不能匯出
     final scrubbing = ref.watch(
-      previewControllerProvider.select(
-        (s) => s is PreviewReady && s.scrub != null,
-      ),
+      sequenceControllerProvider.select((s) => s.scrub != null),
     );
     final canExport =
-        state.checked && !state.busy && clip != null && !scrubbing;
+        state.checked && !state.busy && clips != null && !scrubbing;
     final error = TextStyle(color: Theme.of(context).colorScheme.error);
 
     return Column(
