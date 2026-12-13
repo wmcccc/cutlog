@@ -10,6 +10,7 @@ import '../media/app_directory.dart';
 import '../media/cover_maker.dart';
 import '../media/preview_player.dart';
 import '../media/still_player.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 
 /// 預覽用的大圖（照片、定格）：FFmpeg 轉出來，方向和匯出一致。
@@ -19,6 +20,8 @@ final previewImageMakerProvider = Provider<CoverMaker>(
     appSupportDirectory,
     folder: 'previews',
     scale: CoverMaker.previewScale,
+    // GIF 的定格從預覽小檔讀：透明處跟匯出一樣是黑的
+    inputFor: previewInputOf(ref),
   ),
 );
 

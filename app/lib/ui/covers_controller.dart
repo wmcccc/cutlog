@@ -10,12 +10,17 @@ import '../logic/video_source.dart';
 import '../media/app_directory.dart';
 import '../media/cover_maker.dart';
 import 'export_controller.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 import 'recording_controller.dart';
 import 'timeline_controller.dart';
 
 final coverMakerProvider = Provider<CoverMaker>(
-  (ref) => CoverMaker(ref.read(mediaRunnerProvider), appSupportDirectory),
+  (ref) => CoverMaker(
+    ref.read(mediaRunnerProvider),
+    appSupportDirectory,
+    inputFor: previewInputOf(ref),
+  ),
 );
 
 /// 確認原檔讀得到；讀不到就丟例外。

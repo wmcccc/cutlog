@@ -38,10 +38,17 @@ class CoverMaker {
     this.baseDirectory, {
     this.folder = 'covers',
     this.scale = 'scale=-2:$coverHeight',
+    this.inputFor = _same,
   });
 
   final MediaRunner runner;
   final Future<String> Function() baseDirectory;
+
+  /// 實際讀哪個檔（預設就是原檔）。GIF 讀轉好的預覽小檔：透明處是黑的，跟預覽、匯出一致。
+  /// 封面檔名仍用原檔算。
+  final String Function(String file) inputFor;
+
+  static String _same(String file) => file;
 
   /// 放在 `<base>/` 底下哪個資料夾（預覽大圖另外放，才不會被當成封面清掉）。
   final String folder;
@@ -110,10 +117,13 @@ class CoverMaker {
       throw CoverException('刪不掉上次做一半的封面：$part\n${_describe(e)}');
     }
     final args = [
-      '-ss',
-      frameToSeconds(_frameOf(clip)).toStringAsFixed(6),
+      // 照片只有一格，不用跳；JPEG 加 -ss 會整張沒輸出（手機 8.1.3、電腦 6.1 都重現）
+      if (clip.type != ClipType.photo) ...[
+        '-ss',
+        frameToSeconds(_frameOf(clip)).toStringAsFixed(6),
+      ],
       '-i',
-      clip.file,
+      inputFor(clip.file),
       '-frames:v',
       '1',
       '-vf',

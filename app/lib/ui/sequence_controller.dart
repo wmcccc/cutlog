@@ -12,6 +12,7 @@ import '../logic/timeline.dart';
 import '../media/audio_focus.dart';
 import '../media/preview_player.dart';
 import '../media/sequence_player.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 import 'still_player_factory.dart';
 import 'timeline_controller.dart';
@@ -200,9 +201,13 @@ class SequenceController extends Notifier<SequenceState> {
         return;
       }
     }
+    final makePlayer = ref.read(sequencePlayerFactoryProvider);
     final player = SequencePlayer(
       clips,
-      ref.read(sequencePlayerFactoryProvider),
+      // GIF 預覽播轉好的小檔（匯出才讀原檔）；索引裡沒有的照原檔播
+      (source) => makePlayer(
+        (ref.mounted ? ref.read(gifPreviewsProvider)[source] : null) ?? source,
+      ),
       stills: ref.read(stillPlayerFactoryProvider),
       afterFrame: ref.read(sequenceAfterFrameProvider),
     );

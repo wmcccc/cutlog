@@ -95,12 +95,4 @@ void main() {
     expect((env.state as ImportFailed).message, contains('查不到'));
     expect(env.clips, isEmpty);
   });
-
-  test('GIF 還不能匯入（小項 9 才做）：說清楚，不加入', () async {
-    final env = Env(mime: 'image/gif');
-    await env.pick();
-    expect(env.state, isA<ImportFailed>());
-    expect((env.state as ImportFailed).message, contains('GIF'));
-    expect(env.clips, isEmpty);
-  });
 }

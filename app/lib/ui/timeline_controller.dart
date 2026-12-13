@@ -9,6 +9,7 @@ import '../logic/timeline.dart';
 import '../logic/timeline_json.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 
 /// 時間軸上有哪些段（剪輯頁的片段列照這個畫）。
@@ -132,6 +133,7 @@ class TimelineController extends Notifier<TimelineState> {
       final skip = {...used, ...discarded};
       await _listUnusedImports(skip, notes).timeout(timeout);
       await _recover(skip, notes).timeout(timeout);
+      await _tidyGifPreviews(used, notes).timeout(timeout);
       // 排最後：就算卡住超時，錄影也已經找回來了
       await _releaseUnusedPermissions(used, notes).timeout(timeout);
     } on TimeoutException {
@@ -201,6 +203,19 @@ class TimelineController extends Notifier<TimelineState> {
       notes.add('app 裡有沒用到的影片（沒有刪除）：\n${unused.join('\n')}');
     } catch (e, stack) {
       if (ref.mounted) notes.add('檢查沒用到的影片失敗：$e\n$stack');
+    }
+  }
+
+  /// 刪掉時間軸沒用到的 GIF 預覽小檔，把還在用的載進索引（預覽靠它找小檔）。
+  Future<void> _tidyGifPreviews(Set<String> used, StartupNotes notes) async {
+    try {
+      final problems = await ref.read(gifPreviewsProvider.notifier).tidy(used);
+      if (!ref.mounted) return;
+      for (final problem in problems) {
+        notes.add(problem);
+      }
+    } catch (e, stack) {
+      if (ref.mounted) notes.add('整理 GIF 預覽小檔失敗：$e\n$stack');
     }
   }
 

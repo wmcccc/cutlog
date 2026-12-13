@@ -10,12 +10,14 @@ import '../media/app_directory.dart';
 import '../media/content_uri_runner.dart';
 import '../media/content_videos.dart';
 import '../media/ffmpeg_kit_runner.dart';
+import '../media/gif_preview_maker.dart';
 import '../media/media_runner.dart';
 import '../media/photo_size.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
 import '../media/video_picker.dart';
 import 'export_controller.dart';
+import 'gif_previews.dart';
 import 'timeline_controller.dart';
 
 /// 匯入畫面的狀態。
@@ -287,15 +289,13 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
     if (!ref.mounted) return;
-    if (mime == 'image/gif') {
-      state = ImportFailed('GIF 還不能匯入（之後的小項才做）\n檔案：$path');
-      return;
-    }
-    if (mime != null && mime.startsWith('image/')) {
+    // GIF 當影片匯入（會動、可以分割刪除改速度）；其他圖片是照片
+    final isGif = mime == 'image/gif';
+    if (!isGif && mime != null && mime.startsWith('image/')) {
       await _pickPhoto(path, token);
       return;
     }
-    if (mime == null || !mime.startsWith('video/')) {
+    if (!isGif && (mime == null || !mime.startsWith('video/'))) {
       state = ImportFailed(
         '系統分不出選到的是照片還是影片，沒有加入\n'
         '檔案：$path\n系統回報的類型：${mime == null || mime.isEmpty ? '（沒有）' : mime}',
@@ -323,6 +323,23 @@ class ImportController extends Notifier<ImportState> {
       return;
     }
 
+    // GIF 先轉預覽小檔（預覽播它，匯出讀原檔）；轉不出來就整個不加入
+    String? gifPreview;
+    if (isGif) {
+      try {
+        gifPreview = await ref.read(gifPreviewMakerProvider).make(path, info);
+      } on GifPreviewException catch (e) {
+        if (!ref.mounted) return;
+        state = ImportFailed(e.message);
+        return;
+      } catch (e, stack) {
+        if (!ref.mounted) return;
+        state = ImportFailed('做 GIF 預覽小檔時發生非預期錯誤\n檔案：$path\n$e\n$stack');
+        return;
+      }
+      if (!ref.mounted) return;
+    }
+
     // 確定能用才保留讀取權限，重開 app 後還讀得到
     final content = ref.read(contentVideosProvider);
     try {
@@ -338,6 +355,10 @@ class ImportController extends Notifier<ImportState> {
     final Clip clip;
     final int index;
     try {
+      // 先記進索引：時間軸一變預覽就會建播放器，那時要找得到小檔
+      if (gifPreview != null) {
+        ref.read(gifPreviewsProvider.notifier).add(path, gifPreview);
+      }
       clip = fullClip(path, videoLength: info.lengthInFrames);
       final clips = await ref
           .read(timelineControllerProvider.notifier)

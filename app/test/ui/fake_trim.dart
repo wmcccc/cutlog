@@ -7,6 +7,7 @@ import 'package:app/media/cover_maker.dart';
 import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/covers_controller.dart';
+import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/phone_orientation.dart';
 import 'package:app/ui/sequence_controller.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
+import '../media/fake_gif_preview_maker.dart';
 import '../media/fake_phone_orientation.dart';
 import 'fake_audio_focus.dart';
 import 'fake_preview_player.dart';
@@ -157,6 +159,9 @@ class FakeCoverMaker implements CoverMaker {
   String get scale => throw UnimplementedError();
 
   @override
+  String Function(String file) get inputFor => throw UnimplementedError();
+
+  @override
   Future<String> pathFor(Clip clip) async =>
       '/covers/${CoverMaker.nameFor(clip)}';
 
@@ -194,6 +199,7 @@ List<Override> trimOverrides({
   FakeVideoKeeper? keeper,
   FakeCoverMaker? covers,
   FakeContentVideos? content,
+  FakeGifPreviewMaker? gifs,
 
   /// 錄影控制器一建好就聽手機方向；不給就用一個不會送角度的假感應器。
   FakePhoneOrientation? orientation,
@@ -217,6 +223,7 @@ List<Override> trimOverrides({
   audioFocusProvider.overrideWithValue(focus ?? FakeAudioFocus()),
   coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
   contentVideosProvider.overrideWithValue(content ?? FakeContentVideos()),
+  gifPreviewMakerProvider.overrideWithValue(gifs ?? FakeGifPreviewMaker()),
   phoneOrientationSourceProvider.overrideWithValue(
     orientation ?? FakePhoneOrientation(),
   ),

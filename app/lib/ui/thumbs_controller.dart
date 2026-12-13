@@ -8,6 +8,7 @@ import '../media/app_directory.dart';
 import '../media/thumb_store.dart';
 import '../media/thumbnailer.dart';
 import '../media/video_info.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 import 'timeline_controller.dart';
 
@@ -93,8 +94,23 @@ typedef ThumbStarter = ThumbJob Function({
   required String directory,
 });
 
+/// 包一層縮圖啟動器：GIF 的縮圖從預覽小檔抽（透明處是黑的，跟預覽、匯出一致），
+/// 資料夾和長度照原本的（縮圖仍算在 GIF 原檔名下）。
+ThumbStarter withGifPreviews(
+  ThumbStarter start,
+  Map<String, String> Function() index,
+) =>
+    ({required videoPath, required videoLength, required directory}) => start(
+      videoPath: index()[videoPath] ?? videoPath,
+      videoLength: videoLength,
+      directory: directory,
+    );
+
 final thumbStarterProvider = Provider<ThumbStarter>(
-  (ref) => Thumbnailer(ref.read(mediaRunnerProvider)).start,
+  (ref) => withGifPreviews(
+    Thumbnailer(ref.read(mediaRunnerProvider)).start,
+    () => ref.read(gifPreviewsProvider),
+  ),
 );
 
 /// 縮圖放 app 正式資料夾（實驗 R2 定案方法 2）。

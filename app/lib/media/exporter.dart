@@ -176,6 +176,7 @@ class Exporter {
           clip: clips[i],
           videoLength: infos[i].video?.lengthInFrames ?? 0,
           hasAudio: infos[i].video?.hasAudio ?? false,
+          flattenOnBlack: infos[i].video?.isGif ?? false,
         ),
     ];
     // 黑白不算畫面大小；整條都是黑白就是 1080×1920 直的

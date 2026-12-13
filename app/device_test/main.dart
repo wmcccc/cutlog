@@ -700,7 +700,7 @@ Future<void> _checkOutput(
 
   // 22. 位元率（只記錄）
   if (!brokenHardware) {
-    final ratio = info.bitrate / source.info.bitrate;
+    final ratio = info.bitrate! / source.info.bitrate!; // 測試用的都是 mp4，有位元率
     note(
       '22 位元率 $label',
       '原片 ${source.info.bitrate}，輸出 ${info.bitrate}，'

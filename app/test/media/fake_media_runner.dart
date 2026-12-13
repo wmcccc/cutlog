@@ -77,6 +77,24 @@ MediaResult cancelledResult(List<String> args) => MediaResult(
   output: 'cancelled',
 );
 
+/// 手機實測 `anim.gif`（3 格，停留 0.1／0.5／0.1 秒）的 ffprobe：
+/// 影像串流沒有 `bit_rate`、沒有聲音，`avg_frame_rate` 是 100/23。
+String gifProbeJson({
+  String duration = '0.700000',
+  int width = 320,
+  int height = 240,
+}) => probeJson(
+  codec: 'gif',
+  width: width,
+  height: height,
+  rFrameRate: '10/1',
+  avgFrameRate: '100/23',
+  duration: duration,
+  bitRate: null,
+  audio: false,
+  formatDuration: duration,
+);
+
 /// 組出 ffprobe -print_format json 的輸出文字。
 /// 參數是 null 就不放那個欄位；要模擬 N/A 就傳字串 'N/A'。
 String probeJson({
@@ -92,6 +110,7 @@ String probeJson({
   bool audio = true,
   bool coverFirst = false,
   String? formatDuration = '15.000000',
+  String codec = 'h264',
 }) {
   final streams = <Map<String, Object?>>[];
   if (coverFirst) {
@@ -110,7 +129,7 @@ String probeJson({
     streams.add({
       'index': streams.length,
       'codec_type': 'video',
-      'codec_name': 'h264',
+      'codec_name': codec,
       'width': ?width,
       'height': ?height,
       'r_frame_rate': ?rFrameRate,

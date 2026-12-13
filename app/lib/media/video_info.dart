@@ -24,7 +24,11 @@ class VideoInfo {
     required this.videoSeconds,
     required this.bitrate,
     required this.hasAudio,
+    this.isGif = false,
   });
+
+  /// 是 GIF（有透明、沒有位元率、沒有聲音）。
+  final bool isGif;
 
   /// 檔案裡記的寬高（直拍通常是 1920×1080 加旋轉標記）。
   final int codedWidth;
@@ -36,7 +40,9 @@ class VideoInfo {
 
   /// 影像串流的長度，不是整個檔案的長度。
   final double videoSeconds;
-  final int bitrate;
+
+  /// 影像位元率；GIF 沒有，是 null（匯出時不拿它決定位元率）。
+  final int? bitrate;
   final bool hasAudio;
 
   bool get _sideways => rotation == 90 || rotation == 270;
@@ -101,8 +107,17 @@ Future<VideoInfo> readVideoInfo(MediaRunner runner, String path) async {
   final height = _positiveInt(video['height']);
   if (height == null) throw fail('讀不到高度（height）：${video['height']}');
 
-  final bitrate = _positiveInt(_parseInt(video['bit_rate']));
-  if (bitrate == null) throw fail('讀不到位元率（bit_rate）：${video['bit_rate']}');
+  // GIF 的影像串流沒有位元率（手機實測 ffprobe 沒給）：只有 GIF 可以沒有，
+  // 其他格式缺了照舊報錯；GIF 真的寫了就照讀，寫壞了也報錯
+  final rawBitrate = video['bit_rate'];
+  final isGif = video['codec_name'] == 'gif';
+  final int? bitrate;
+  if (isGif && (rawBitrate == null || rawBitrate == 'N/A')) {
+    bitrate = null;
+  } else {
+    bitrate = _positiveInt(_parseInt(rawBitrate));
+    if (bitrate == null) throw fail('讀不到位元率（bit_rate）：$rawBitrate');
+  }
 
   final seconds = _parseSeconds(video['duration']);
   if (seconds == null) {
@@ -129,6 +144,7 @@ Future<VideoInfo> readVideoInfo(MediaRunner runner, String path) async {
     videoSeconds: seconds,
     bitrate: bitrate,
     hasAudio: maps.any((s) => s['codec_type'] == 'audio'),
+    isGif: isGif,
   );
 }
 

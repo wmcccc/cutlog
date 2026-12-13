@@ -39,6 +39,14 @@ cd /mnt/c/Users/ninaw/platform-tools
 - 要看 app 內部檔案、或要弄壞資料又不能動使用者的：暫時在 `build.gradle.kts` 加 `debug { applicationIdSuffix = ".wraptest" }`，打 `--debug` 版和正式版並存（`run-as` 可用），打完還原。第一次安裝要使用者在手機上手動點；測完解除安裝。安裝前用 `aapt2 dump packagename` 確認拿到的是測試版。
 - 不要在 release 加 `isDebuggable`：一開就閃退（`dart.cc: unreachable code`），輸出檔名也變 `-debug.apk`，容易裝到舊檔。
 
+- 手機螢幕鎖住（`dumpsys power` 的 `mWakefulness=Asleep`）時，`screencap` 拿到的是全黑圖，不是 app 壞了；要使用者先解鎖，AI 不碰鎖屏。
+- 手機測試版要讀相簿裡的圖片（GIF、照片）：`AndroidManifest.xml` 暫時加 `READ_MEDIA_IMAGES`＋`pm grant`，測完要拿掉（正式版走選片器授權，不需要）。測試圖用 `adb push` 放 `Pictures/cutlog-m3/`，必要時用 `MEDIA_SCANNER_SCAN_FILE` 廣播讓它進相簿資料庫。
+- 照片（JPEG）手機測試要連封面、預覽一起看：FFmpeg 對單張 JPEG 加 `-ss` 會沒有輸出（電腦 6.1、手機 8.1.3 都是），只驗匯出看不出來。測不同大小的圖時，放 `Pictures/cutlog-m3/` 並用 `MEDIA_SCANNER_SCAN_FILE`，選片器最新的在最上面；測完把自己放的圖刪掉。
+- 手機上讀畫面文字：`uiautomator dump` 放到 `Pictures/cutlog-m3/` 再 `cat`，用 grep 取 `content-desc="62.033 / 67.033 秒"` 就知道播放線時間，比看截圖準。逐格比對用 g_seq.gif（紅色通道＝5×格數）；匯出是 30fps，取樣時間要對準 1/30 秒的整數倍（如 63.400），落在兩格中間會取到下一格。
+- 匯出有照片時要 `ffprobe` 看 `pix_fmt` 和 `color_range`：手機 FFmpeg 8.1.3 會把 JPEG 照片的全範圍（pc）帶進整支輸出，變成 `yuvj420p`／`pc`（電腦 6.1 不會）。每段結尾已明確轉 `scale=out_range=tv,format=yuv420p`；改到濾鏡結尾時要在手機重驗。
+- GIF 用 `-ss` 跳到「最後一格開始之後」會讀不到畫面（手機 FFmpeg 8.1.3；電腦 6.1 重現不了，所以電腦測不出來）：匯出的 GIF 段改用 `fps=60,trim=start_frame` 照格數切。**匯出有 GIF 時，除了 `ffprobe` 長度，還要取像素確認畫面不是全黑**（長度對、畫面全黑是真的發生過）。
+- 在手機上取單一像素顏色：`-vf scale=1:1:flags=area`（整張平均）或 `format=rgb24,crop=1:1:0:0`（左上角）；yuv420p 的畫面直接 `crop=1:1` 會被進位成 0 而失敗，要先轉 rgb24。輸出用 `-f rawvideo -pix_fmt rgb24`，讀檔案的前 3 個位元組。取樣時間不要超過最後一格的開始時間，不然輸出是空的。
+
 ## 測試影片
 - app 要讀的測試影片放相簿資料夾（位置見下表），**不能放 `Android/data/<app>/`**（Permission denied）；`AndroidManifest.xml` 要有 `READ_MEDIA_VIDEO`。
 
