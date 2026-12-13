@@ -3,6 +3,7 @@ import 'package:app/logic/edit_history.dart';
 import 'package:app/logic/sequence.dart';
 import 'package:app/logic/strip_layout.dart';
 import 'package:app/logic/timeline.dart';
+import 'package:app/logic/timeline_data.dart';
 import 'package:app/logic/timeline_json.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -190,8 +191,11 @@ void main() {
 
     test('改音量留一個復原步驟', () {
       final history = EditHistory();
-      history.record([clip()], [clip(volume: 50)]);
-      expect(history.undoTarget!.single.volume, 100);
+      history.record(
+        TimelineData(clips: [clip()]),
+        TimelineData(clips: [clip(volume: 50)]),
+      );
+      expect(history.undoTarget!.clips.single.volume, 100);
     });
   });
 

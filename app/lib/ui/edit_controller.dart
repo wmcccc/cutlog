@@ -169,7 +169,12 @@ class EditController extends Notifier<EditState> {
             ? seq.startOf(index)
             : seq.startOf(index) + clipFrames(changed) - 1,
       );
-      await _timeline.replaceAt(index, changed, expected: expected);
+      await _timeline.replaceAt(
+        index,
+        changed,
+        expected: expected,
+        fromStart: fromStart,
+      );
       if (!ref.mounted) return;
       ref.read(importControllerProvider.notifier).refreshClip(changed);
       state = const EditState();

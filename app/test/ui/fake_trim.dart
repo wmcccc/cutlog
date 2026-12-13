@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timeline.dart';
+import 'package:app/logic/timeline_data.dart';
 import 'package:app/media/cover_maker.dart';
 import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_keeper.dart';
@@ -36,21 +38,35 @@ class FakeTimelineStore implements TimelineStore {
   /// 不是 null 時，下一次 [save] 要等它放行。
   Completer<void>? saveGate;
 
+  /// 目前「資料庫裡」的文字。
+  List<TextItem> storedTexts = const [];
+
   @override
-  Future<void> save(List<Clip> clips) async {
+  Future<void> save(List<Clip> clips) => saveData(TimelineData(clips: clips));
+
+  @override
+  Future<void> saveData(TimelineData data) async {
     final gate = saveGate;
     saveGate = null;
     final error = saveError;
     if (gate != null) await gate.future;
     if (error != null) throw error;
-    stored = clips;
-    saved.add(clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
+    stored = data.clips;
+    storedTexts = data.texts;
+    saved.add(data.clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
   }
 
   @override
   Future<List<Clip>?> load() async {
     if (loadError case final e?) throw e;
     return stored;
+  }
+
+  @override
+  Future<TimelineData?> loadData() async {
+    final clips = await load();
+    if (clips == null) return null;
+    return TimelineData(clips: clips, texts: storedTexts);
   }
 
   @override
@@ -66,17 +82,27 @@ class FakeTimelineStore implements TimelineStore {
       change((clips) => replaceClip(clips, index, clip));
 
   @override
-  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async {
-    final before = await load() ?? const <Clip>[];
-    final changed = edit(before);
-    await save(changed);
+  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async =>
+      (await changeData(
+        (d) => TimelineData(clips: edit(d.clips), texts: d.texts),
+      )).clips;
+
+  @override
+  Future<TimelineData> changeData(
+    TimelineData Function(TimelineData) edit,
+  ) async {
+    final current = await loadData() ?? const TimelineData();
+    final before = current.clips;
+    final changedData = edit(current);
+    final changed = changedData.clips;
+    await saveData(changedData);
     final used = {for (final c in changed) c.file};
     pending = {
       ...pending,
       for (final c in before)
         if (!c.file.startsWith('content://')) c.file,
     }.difference(used);
-    return changed;
+    return changedData;
   }
 
   Set<String> pending = {};

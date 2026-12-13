@@ -23,7 +23,7 @@ String encodeTimeline(List<Clip> clips) =>
 List<Clip> decodeTimeline(String text) {
   final Object? data;
   try {
-    data = jsonDecode(text, reviver: _duplicateFieldChecker());
+    data = jsonDecode(text, reviver: duplicateFieldChecker());
   } on FormatException catch (e) {
     throw TimelineFormatException('時間軸不是正確的 JSON：$e');
   }
@@ -37,7 +37,9 @@ List<Clip> decodeTimeline(String text) {
 ///
 /// jsonDecode 會依序把讀到的每個欄位交給這個函式：先給一段裡的每個欄位，
 /// 再給整段（這時 key 是第幾段，從 0 開始）。
-Object? Function(Object?, Object?) _duplicateFieldChecker() {
+///
+/// [unit] 是錯誤訊息裡「第 N ＿」的量詞（片段是「段」、文字是「句」）。
+Object? Function(Object?, Object?) duplicateFieldChecker({String unit = '段'}) {
   var seen = <String>{};
   String? duplicate;
   return (key, value) {
@@ -46,7 +48,7 @@ Object? Function(Object?, Object?) _duplicateFieldChecker() {
     }
     if (value is Map || value is List) {
       if (duplicate != null && key is int) {
-        throw TimelineFormatException('第 ${key + 1} 段的 $duplicate 重複出現');
+        throw TimelineFormatException('第 ${key + 1} $unit的 $duplicate 重複出現');
       }
       seen = {};
       duplicate = null;
