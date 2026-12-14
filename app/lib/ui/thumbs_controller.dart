@@ -8,6 +8,7 @@ import '../media/app_directory.dart';
 import '../media/thumb_store.dart';
 import '../media/thumbnailer.dart';
 import '../media/video_info.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 import 'timeline_controller.dart';
 
@@ -93,8 +94,23 @@ typedef ThumbStarter = ThumbJob Function({
   required String directory,
 });
 
+/// 包一層縮圖啟動器：GIF 的縮圖從預覽小檔抽（透明處是黑的，跟預覽、匯出一致），
+/// 資料夾和長度照原本的（縮圖仍算在 GIF 原檔名下）。
+ThumbStarter withGifPreviews(
+  ThumbStarter start,
+  Map<String, String> Function() index,
+) =>
+    ({required videoPath, required videoLength, required directory}) => start(
+      videoPath: index()[videoPath] ?? videoPath,
+      videoLength: videoLength,
+      directory: directory,
+    );
+
 final thumbStarterProvider = Provider<ThumbStarter>(
-  (ref) => Thumbnailer(ref.read(mediaRunnerProvider)).start,
+  (ref) => withGifPreviews(
+    Thumbnailer(ref.read(mediaRunnerProvider)).start,
+    () => ref.read(gifPreviewsProvider),
+  ),
 );
 
 /// 縮圖放 app 正式資料夾（實驗 R2 定案方法 2）。
@@ -187,7 +203,10 @@ class ThumbsController extends Notifier<ThumbsState> {
   void _useTimeline(TimelineState timeline) {
     // 讀不懂時間軸時不知道哪些還在用，什麼都不要動
     if (!timeline.ready) return;
-    final paths = [for (final clip in timeline.clips) clip.file];
+    final paths = [
+      for (final clip in timeline.clips)
+        if (!clip.isStill) clip.file,
+    ];
     if (listEquals(paths, _paths) && _paths.isNotEmpty) return;
     _paths = paths;
     _needsPrune = true;
@@ -210,6 +229,11 @@ class ThumbsController extends Notifier<ThumbsState> {
   void _follow(ImportState next) {
     if (next is! ImportLoaded) {
       if (next is! ImportLoading) _opened = null;
+      return;
+    }
+    // 靜止段沒有影片可做拖動縮圖
+    if (next.clip.isStill) {
+      _opened = null;
       return;
     }
     if (identical(next, _opened)) return;
@@ -301,7 +325,8 @@ class ThumbsController extends Notifier<ThumbsState> {
     try {
       final opened = _opened;
       final info = opened != null && opened.path == path
-          ? opened.info
+          ? opened.info ??
+                await readVideoInfo(ref.read(mediaRunnerProvider), path)
           : await readVideoInfo(ref.read(mediaRunnerProvider), path);
       if (stopped()) return;
       final length = Duration(

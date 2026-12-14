@@ -40,6 +40,9 @@ const forceX264 = bool.fromEnvironment('FORCE_X264');
 /// 有給就只跑「相簿位置多段匯出」。素材規格見 [_safTimeline]。
 const safIds = String.fromEnvironment('SAF_IDS');
 
+/// `=true` 就只跑「速度與音量匯出」（見 [_speedTimeline]）。
+const speedOnly = bool.fromEnvironment('SPEED_ONLY');
+
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
 
@@ -113,6 +116,10 @@ Future<void> _runAll() async {
     }
     if (safIds.isNotEmpty) {
       await _safTimeline(base);
+      return;
+    }
+    if (speedOnly) {
+      await _speedTimeline(base);
       return;
     }
     if (await _leftoverCheck(base)) return;
@@ -516,6 +523,37 @@ Future<void> _safTimeline(String base) async {
   }
 }
 
+/// 同一段橫拍（原片 0～3 秒）接 6 次，只差速度和音量，成品存進相簿讓電腦抓下來量。
+/// 時間軸上依序：1.0x/100%、1.0x/50%、1.0x/200%、1.0x/0%、2.0x/100%、0.5x/100%
+/// → 預期長度 3+3+3+3+1.5+6 = 19.5 秒。
+Future<void> _speedTimeline(String base) async {
+  const clips = [
+    Clip(file: landscape, start: 0, end: 180),
+    Clip(file: landscape, start: 0, end: 180, volume: 50),
+    Clip(file: landscape, start: 0, end: 180, volume: 200),
+    Clip(file: landscape, start: 0, end: 180, volume: 0),
+    Clip(file: landscape, start: 0, end: 180, speed: 200),
+    Clip(file: landscape, start: 0, end: 180, speed: 50),
+  ];
+  const label = '速度與音量匯出';
+  try {
+    final result = await Exporter(runner)
+        .export(clips, baseDirectory: base, fileName: 'speed_timeline.mp4');
+    final info = await readVideoInfo(runner, result.outputPath);
+    final saved = await GallerySaver(
+      MediaStoreGalleryWriter(),
+      exportDirectory: File(result.outputPath).parent.path,
+    ).save(result.outputPath);
+    pass(
+      label,
+      '編碼器 ${result.encoderUsed}\n${_describeInfo(info)}\n'
+      'SAVED ${saved.location}',
+    );
+  } catch (e, stack) {
+    fail(label, '$e\n$stack');
+  }
+}
+
 Future<void> _exports(String base, Map<String, Source> sources) async {
   await _timeline(base);
   for (final c in exportCases) {
@@ -662,7 +700,7 @@ Future<void> _checkOutput(
 
   // 22. 位元率（只記錄）
   if (!brokenHardware) {
-    final ratio = info.bitrate / source.info.bitrate;
+    final ratio = info.bitrate! / source.info.bitrate!; // 測試用的都是 mp4，有位元率
     note(
       '22 位元率 $label',
       '原片 ${source.info.bitrate}，輸出 ${info.bitrate}，'

@@ -106,6 +106,23 @@ void main() {
       expect(env.store.log, isEmpty);
     });
 
+    test('照片、黑白、定格不做拖動縮圖（只做影片）', () async {
+      final env = Env();
+      env.timeline.stored = [
+        Clip.photo(pathB, frames: 180),
+        Clip.black(frames: 60),
+        Clip.freeze(pathC, at: 10, frames: 180),
+        clip(pathA),
+      ];
+      await env.container.read(timelineControllerProvider.notifier).load();
+      env.watch();
+      await pumpEventQueue();
+      expect(env.started, [pathA]);
+      await env.done(0);
+      expect(env.state.videos.keys, [pathA]);
+      expect(env.starter.jobs, hasLength(1));
+    });
+
     test('用影像長度和 store 給的資料夾開始，狀態是準備中', () async {
       final env = Env();
       await env.start([pathA]);

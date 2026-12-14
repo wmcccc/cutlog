@@ -56,6 +56,7 @@ class ContentVideos(
             "persisted" -> run(result) {
                 activity.contentResolver.persistedUriPermissions.map { it.uri.toString() }
             }
+            "mimeType" -> run(result) { activity.contentResolver.getType(uriOf(call)) }
             "stat" -> run(result) {
                 val uri = uriOf(call)
                 val file = activity.contentResolver.openFileDescriptor(uri, "r")
@@ -83,7 +84,15 @@ class ContentVideos(
         } else {
             Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
         }
-        intent.type = "video/*"
+        // 照片和影片一起列（2026-12-08）；類型之後用 mimeType 問系統
+        val types = arrayOf("image/*", "video/*")
+        if (Build.VERSION.SDK_INT >= 33) {
+            // 不設 type：選圖工具預設就是照片和影片都列
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, types)
+        } else {
+            intent.type = "*/*"
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, types)
+        }
         picking = result
         try {
             activity.startActivityForResult(intent, PICK_REQUEST)

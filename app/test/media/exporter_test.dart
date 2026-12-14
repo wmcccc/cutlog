@@ -492,6 +492,52 @@ void main() {
       );
     });
 
+    test('GIF 沒有位元率：整條只有 GIF 用預設值；沒有聲音那段放靜音', () async {
+      final h = Harness(
+        sourceJson: gifProbeJson(),
+        outputJson: (_) =>
+            outJson(duration: '0.700000', width: 320, height: 240),
+      );
+      final clip = Clip(file: h.src, start: 0, end: 42);
+
+      final result = await h.export(clip: clip);
+
+      expect(result.encoderUsed, Encoder.hardware);
+      expect(
+        h.runner.ffmpegCalls.single,
+        buildExportArguments(
+          [
+            ExportSource(
+              clip: clip,
+              videoLength: 42,
+              hasAudio: false,
+              flattenOnBlack: true, // GIF：透明處疊黑底
+            ),
+          ],
+          canvas: const ExportCanvas(320, 240),
+          bitrate: defaultBitrate,
+          outputPath: h.tmpPath,
+        ),
+      );
+    });
+
+    test('GIF 接在影片後面：位元率只看有位元率的影片，GIF 不拉低也不拉高', () async {
+      final h = Harness(
+        outputJson: (_) =>
+            outJson(duration: '4.700000', width: 1920, height: 1080), // 4 + 0.7
+      );
+      final gif = h.addSource('b.gif', gifProbeJson());
+      final clips = [
+        h.clip, // 4 秒，16 Mbps
+        Clip(file: gif, start: 0, end: 42),
+      ];
+
+      await h.export(clips: clips);
+
+      final args = h.runner.ffmpegCalls.single;
+      expect(args[args.indexOf('-b:v') + 1], '16000000');
+    });
+
     test('18. 驗證輸出時，暫存檔在、正式檔還不在', () async {
       late bool tmpExists;
       late bool finalExists;

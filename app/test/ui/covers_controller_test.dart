@@ -76,6 +76,33 @@ void main() {
     expect(covers(c).unreadable, {rec(2).file});
   });
 
+  test('黑白：不做封面、不檢查原檔，永遠不會變成壞片段；照片原檔不見會標壞', () async {
+    store.stored = [
+      Clip.black(frames: 60),
+      Clip.white(frames: 60),
+      Clip.photo('/p/gone.jpg', frames: 180),
+      rec(1),
+    ];
+    final c = ProviderContainer.test(
+      overrides: [
+        ...trimOverrides(
+          store: store,
+          covers: maker,
+          readyTimeline: false,
+          // 就算空檔名被當成不存在，黑白也不該受影響
+          missing: {'', '/p/gone.jpg'},
+        ),
+        fakeExport(),
+      ],
+    );
+    c.listen(coversControllerProvider, (_, _) {});
+    await load(c);
+
+    expect(maker.made, ['rec_1@0.jpg']);
+    expect(covers(c).unreadable, {'/p/gone.jpg'});
+    expect(covers(c).errors, isEmpty);
+  });
+
   test('63. 封面對應的是剪點開頭；同一支改了開頭會再做一張', () async {
     store.stored = [rec(1, start: 12)];
     final c = make();

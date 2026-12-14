@@ -2,11 +2,15 @@ import 'dart:async';
 
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/favorite_colors.dart' as favorites;
+import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timeline.dart';
+import 'package:app/logic/timeline_data.dart';
 import 'package:app/media/cover_maker.dart';
 import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_keeper.dart';
 import 'package:app/ui/covers_controller.dart';
+import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/phone_orientation.dart';
 import 'package:app/ui/sequence_controller.dart';
@@ -16,6 +20,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
+import '../media/fake_gif_preview_maker.dart';
 import '../media/fake_phone_orientation.dart';
 import 'fake_audio_focus.dart';
 import 'fake_preview_player.dart';
@@ -34,21 +39,35 @@ class FakeTimelineStore implements TimelineStore {
   /// 不是 null 時，下一次 [save] 要等它放行。
   Completer<void>? saveGate;
 
+  /// 目前「資料庫裡」的文字。
+  List<TextItem> storedTexts = const [];
+
   @override
-  Future<void> save(List<Clip> clips) async {
+  Future<void> save(List<Clip> clips) => saveData(TimelineData(clips: clips));
+
+  @override
+  Future<void> saveData(TimelineData data) async {
     final gate = saveGate;
     saveGate = null;
     final error = saveError;
     if (gate != null) await gate.future;
     if (error != null) throw error;
-    stored = clips;
-    saved.add(clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
+    stored = data.clips;
+    storedTexts = data.texts;
+    saved.add(data.clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
   }
 
   @override
   Future<List<Clip>?> load() async {
     if (loadError case final e?) throw e;
     return stored;
+  }
+
+  @override
+  Future<TimelineData?> loadData() async {
+    final clips = await load();
+    if (clips == null) return null;
+    return TimelineData(clips: clips, texts: storedTexts);
   }
 
   @override
@@ -64,18 +83,46 @@ class FakeTimelineStore implements TimelineStore {
       change((clips) => replaceClip(clips, index, clip));
 
   @override
-  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async {
-    final before = await load() ?? const <Clip>[];
-    final changed = edit(before);
-    await save(changed);
+  Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async =>
+      (await changeData(
+        (d) => TimelineData(clips: edit(d.clips), texts: d.texts),
+      )).clips;
+
+  @override
+  Future<TimelineData> changeData(
+    TimelineData Function(TimelineData) edit,
+  ) async {
+    final current = await loadData() ?? const TimelineData();
+    final before = current.clips;
+    final changedData = edit(current);
+    final changed = changedData.clips;
+    await saveData(changedData);
     final used = {for (final c in changed) c.file};
     pending = {
       ...pending,
       for (final c in before)
         if (!c.file.startsWith('content://')) c.file,
     }.difference(used);
-    return changed;
+    return changedData;
   }
+
+  /// 目前「資料庫裡」的常用色；[favoriteError] 不是 null 時讀寫都丟它。
+  List<int> storedFavorites = const [];
+  Object? favoriteError;
+
+  @override
+  Future<List<int>> loadFavorites() async {
+    if (favoriteError case final e?) throw e;
+    return storedFavorites;
+  }
+
+  @override
+  Future<List<int>> addFavorite(int color) async =>
+      storedFavorites = favorites.addFavorite(await loadFavorites(), color);
+
+  @override
+  Future<List<int>> removeFavorite(int color) async =>
+      storedFavorites = favorites.removeFavorite(await loadFavorites(), color);
 
   Set<String> pending = {};
 
@@ -151,6 +198,15 @@ class FakeCoverMaker implements CoverMaker {
   Future<String> Function() get baseDirectory => throw UnimplementedError();
 
   @override
+  String get folder => 'covers';
+
+  @override
+  String get scale => throw UnimplementedError();
+
+  @override
+  String Function(String file) get inputFor => throw UnimplementedError();
+
+  @override
   Future<String> pathFor(Clip clip) async =>
       '/covers/${CoverMaker.nameFor(clip)}';
 
@@ -188,6 +244,7 @@ List<Override> trimOverrides({
   FakeVideoKeeper? keeper,
   FakeCoverMaker? covers,
   FakeContentVideos? content,
+  FakeGifPreviewMaker? gifs,
 
   /// 錄影控制器一建好就聽手機方向；不給就用一個不會送角度的假感應器。
   FakePhoneOrientation? orientation,
@@ -211,6 +268,7 @@ List<Override> trimOverrides({
   audioFocusProvider.overrideWithValue(focus ?? FakeAudioFocus()),
   coverMakerProvider.overrideWithValue(covers ?? FakeCoverMaker()),
   contentVideosProvider.overrideWithValue(content ?? FakeContentVideos()),
+  gifPreviewMakerProvider.overrideWithValue(gifs ?? FakeGifPreviewMaker()),
   phoneOrientationSourceProvider.overrideWithValue(
     orientation ?? FakePhoneOrientation(),
   ),

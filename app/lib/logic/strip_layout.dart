@@ -16,7 +16,7 @@ class StripLayout {
     var x = 0.0;
     var frame = 0;
     for (final clip in clips) {
-      final frames = max(0, clip.end - clip.start);
+      final frames = clip.end <= clip.start ? 0 : clipFrames(clip);
       _frames.add(frames);
       _starts.add(x);
       _startFrames.add(frame);

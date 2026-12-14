@@ -5,16 +5,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/clip.dart';
 import '../logic/edit_history.dart';
 import '../logic/recover_recordings.dart';
-import '../logic/timeline.dart';
+import '../logic/text_item.dart';
+import '../logic/timeline.dart' show sameClips;
+import '../logic/timeline_data.dart';
 import '../logic/timeline_json.dart';
 import '../media/video_info.dart';
 import '../media/video_keeper.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
 
 /// 時間軸上有哪些段（剪輯頁的片段列照這個畫）。
 class TimelineState {
   const TimelineState({
     this.clips = const [],
+    this.texts = const [],
     this.loaded = false,
     this.error,
     this.organizing = false,
@@ -27,6 +31,12 @@ class TimelineState {
 
   /// 照順序的所有片段。
   final List<Clip> clips;
+
+  /// 所有文字（跟片段一起存、一起復原）。
+  final List<TextItem> texts;
+
+  /// 片段加文字。
+  TimelineData get data => TimelineData(clips: clips, texts: texts);
 
   /// 開 app 的第一次讀取做完了（成功或失敗都算）。沒做完時不能說「沒有片段」。
   final bool loaded;
@@ -72,12 +82,12 @@ class TimelineController extends Notifier<TimelineState> {
   Future<void> _loadNow() async {
     final store = ref.read(timelineStoreProvider);
     try {
-      final clips = await store.load() ?? const <Clip>[];
-      _set(clips: clips, error: null);
+      final data = await store.loadData() ?? const TimelineData();
+      _set(clips: data.clips, texts: data.texts, error: null);
     } on TimelineFormatException catch (e) {
-      _set(clips: const [], error: '時間軸的存檔讀不懂：$e');
+      _set(clips: const [], texts: const [], error: '時間軸的存檔讀不懂：$e');
     } catch (e, stack) {
-      _set(clips: const [], error: '讀時間軸失敗：$e\n$stack');
+      _set(clips: const [], texts: const [], error: '讀時間軸失敗：$e\n$stack');
     }
   }
 
@@ -88,6 +98,7 @@ class TimelineController extends Notifier<TimelineState> {
   Future<void> _startupNow() {
     state = TimelineState(
       clips: state.clips,
+      texts: state.texts,
       loaded: state.loaded,
       error: state.error,
       organizing: true,
@@ -108,7 +119,7 @@ class TimelineController extends Notifier<TimelineState> {
     return _run(() async {
       await store.save(const []);
       _history.clear();
-      _set(clips: const [], error: null, organizing: true);
+      _set(clips: const [], texts: const [], error: null, organizing: true);
       try {
         // 刪過的影片下次開 app 才刪，這裡只是不找回它們
         await _tidy(deleteDiscarded: false);
@@ -132,6 +143,7 @@ class TimelineController extends Notifier<TimelineState> {
       final skip = {...used, ...discarded};
       await _listUnusedImports(skip, notes).timeout(timeout);
       await _recover(skip, notes).timeout(timeout);
+      await _tidyGifPreviews(used, notes).timeout(timeout);
       // 排最後：就算卡住超時，錄影也已經找回來了
       await _releaseUnusedPermissions(used, notes).timeout(timeout);
     } on TimeoutException {
@@ -201,6 +213,19 @@ class TimelineController extends Notifier<TimelineState> {
       notes.add('app 裡有沒用到的影片（沒有刪除）：\n${unused.join('\n')}');
     } catch (e, stack) {
       if (ref.mounted) notes.add('檢查沒用到的影片失敗：$e\n$stack');
+    }
+  }
+
+  /// 刪掉時間軸沒用到的 GIF 預覽小檔，把還在用的載進索引（預覽靠它找小檔）。
+  Future<void> _tidyGifPreviews(Set<String> used, StartupNotes notes) async {
+    try {
+      final problems = await ref.read(gifPreviewsProvider.notifier).tidy(used);
+      if (!ref.mounted) return;
+      for (final problem in problems) {
+        notes.add(problem);
+      }
+    } catch (e, stack) {
+      if (ref.mounted) notes.add('整理 GIF 預覽小檔失敗：$e\n$stack');
     }
   }
 
@@ -275,20 +300,76 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   /// 加一段到最後面，回傳加完的時間軸。寫入失敗時丟出原本的錯誤，畫面上的清單不變。
-  Future<List<Clip>> append(Clip clip) =>
-      _edit((clips) => appendClip(clips, clip));
+  Future<List<Clip>> append(Clip clip) => _clips((d) => d.append(clip));
+
+  /// 把 [clip] 插在整條的第 [frame] 格（播放線）；規則見 [TimelineData.insertAt]。
+  Future<List<Clip>> insertAt(int frame, Clip clip) =>
+      _clips((d) => d.insertAt(frame, clip).data);
+
+  /// 第 [index] 段（[expected] 是畫面上看到的）在原片第 [sourceFrame] 格做定格。
+  Future<List<Clip>> freezeAt(
+    int index,
+    Clip expected,
+    int sourceFrame, {
+    required int frames,
+  }) => _clips(
+    (d) =>
+        d.freezeAt(index, sourceFrame, frames: frames, expected: expected).data,
+  );
 
   /// 改第 [index] 段（從 0 開始）的剪點，回傳改完的時間軸。
   /// 那一段已經是別支影片、或沒有那一段時丟 [ClipException]。
-  Future<List<Clip>> replaceAt(int index, Clip clip) =>
-      _edit((clips) => replaceClip(clips, index, clip));
+  /// [expected] 是畫面上看到的那一段；時間軸上已經不一樣就丟 [ClipException]。
+  /// [fromStart]：拖的是左邊（照片、黑白、定格的文字要照這個移，見 [TimelineData.replaceClip]）。
+  Future<List<Clip>> replaceAt(
+    int index,
+    Clip clip, {
+    Clip? expected,
+    bool fromStart = false,
+  }) => _clips((d) {
+    if (expected != null) {
+      if (index < 0 || index >= d.clips.length) {
+        throw ClipException('時間軸沒有第 ${index + 1} 段（共 ${d.clips.length} 段）');
+      }
+      if (!sameClips([d.clips[index]], [expected])) {
+        throw ClipException('第 ${index + 1} 段跟畫面上的不一樣，沒有改');
+      }
+    }
+    return d.replaceClip(index, clip, fromStart: fromStart);
+  });
 
-  /// 分割、刪除；規則見 [splitClip]、[removeClip]。
+  /// 分割、刪除；規則見 [TimelineData.split]、[TimelineData.removeClip]。
   Future<List<Clip>> split(int index, Clip expected, int frame) =>
-      _edit((clips) => splitClip(clips, index, expected, frame));
+      _clips((d) => d.split(index, expected, frame));
 
   Future<List<Clip>> remove(int index, Clip expected) =>
-      _edit((clips) => removeClip(clips, index, expected));
+      _clips((d) => d.removeClip(index, expected));
+
+  /// 把第 [from] 段移到第 [to] 個位置；規則見 [TimelineData.moveClip]。
+  Future<List<Clip>> move(int from, int to, Clip expected) =>
+      _clips((d) => d.moveClip(from, to, expected));
+
+  /// 文字的操作（都算一個復原步驟；規則見 [TimelineData]）。
+  Future<TimelineData> addText(
+    int frame, {
+    required String text,
+    TextLook look = const TextLook(),
+  }) => _edit((d) => d.addText(frame, text: text, look: look));
+
+  Future<TimelineData> moveText(int index, int frame) =>
+      _edit((d) => d.moveText(index, frame));
+
+  Future<TimelineData> resizeText(
+    int index, {
+    required bool fromStart,
+    required int frame,
+  }) => _edit((d) => d.resizeText(index, fromStart: fromStart, frame: frame));
+
+  Future<TimelineData> updateText(int index, {String? text, TextLook? look}) =>
+      _edit((d) => d.updateText(index, text: text, look: look));
+
+  Future<TimelineData> removeText(int index) =>
+      _edit((d) => d.removeText(index));
 
   /// 回到上一步／重做；沒得做時什麼都不做。寫入失敗時丟錯，紀錄不變。
   Future<void> undo() =>
@@ -298,45 +379,54 @@ class TimelineController extends Notifier<TimelineState> {
       _travel(() => _history.redoTarget, (c) => _history.redone(c));
 
   Future<void> _travel(
-    List<Clip>? Function() target,
-    void Function(List<Clip> current) done,
+    TimelineData? Function() target,
+    void Function(TimelineData current) done,
   ) {
     final store = ref.read(timelineStoreProvider);
     return _run(() async {
       final to = target();
       if (to == null) return;
-      var before = const <Clip>[];
-      final clips = await store.change((current) {
+      var before = const TimelineData();
+      final data = await store.changeData((current) {
         before = current;
         return to;
       });
       done(before);
-      _set(clips: clips, error: null);
+      _set(clips: data.clips, texts: data.texts, error: null);
     });
   }
 
-  /// 改時間軸並記進復原紀錄。
-  Future<List<Clip>> _edit(List<Clip> Function(List<Clip>) edit) {
+  Future<List<Clip>> _clips(TimelineData Function(TimelineData) edit) async =>
+      (await _edit(edit)).clips;
+
+  /// 改時間軸（片段和文字）並記進復原紀錄。
+  Future<TimelineData> _edit(TimelineData Function(TimelineData) edit) {
     final store = ref.read(timelineStoreProvider);
     return _run(() async {
-      var before = const <Clip>[];
-      final clips = await store.change((current) {
+      var before = const TimelineData();
+      final data = await store.changeData((current) {
         before = current;
         return edit(current);
       });
-      _history.record(before, clips);
-      _set(clips: clips, error: null);
-      return clips;
+      _history.record(before, data);
+      _set(clips: data.clips, texts: data.texts, error: null);
+      return data;
     });
   }
 
   static const _keep = Object();
 
   /// 只改有傳的欄位；畫面關掉後才做完的操作：資料庫已經寫了，畫面不用更新。
-  void _set({List<Clip>? clips, Object? error = _keep, bool? organizing}) {
+  void _set({
+    List<Clip>? clips,
+    List<TextItem>? texts,
+    Object? error = _keep,
+    bool? organizing,
+  }) {
     if (!ref.mounted) return;
     state = TimelineState(
       clips: clips ?? state.clips,
+      texts: texts ?? state.texts,
       loaded: true,
       error: identical(error, _keep) ? state.error : error as String?,
       organizing: organizing ?? state.organizing,

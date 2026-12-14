@@ -1,10 +1,13 @@
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/edit_history.dart';
 import 'package:app/logic/timeline.dart';
+import 'package:app/logic/timeline_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const a = Clip(file: '/videos/rec_1.mp4', start: 0, end: 862);
 const b = Clip(file: 'content://media/7', start: 12, end: 301);
+
+TimelineData td(List<Clip> clips) => TimelineData(clips: clips);
 
 List<String> d(List<Clip> clips) => [
   for (final c in clips) '${c.file} ${c.start}-${c.end}',
@@ -54,35 +57,35 @@ void main() {
   group('復原紀錄', () {
     test('復原、重做可以連續做', () {
       final history = EditHistory();
-      history.record([], [a]);
-      history.record([a], [a, b]);
-      expect(d(history.undoTarget!), d([a]));
-      history.undone([a, b]);
-      expect(d(history.undoTarget!), isEmpty);
-      history.undone([a]);
+      history.record(td([]), td([a]));
+      history.record(td([a]), td([a, b]));
+      expect(d(history.undoTarget!.clips), d([a]));
+      history.undone(td([a, b]));
+      expect(d(history.undoTarget!.clips), isEmpty);
+      history.undone(td([a]));
       expect(history.undoTarget, isNull);
-      expect(d(history.redoTarget!), d([a]));
-      history.redone([]);
-      expect(d(history.redoTarget!), d([a, b]));
+      expect(d(history.redoTarget!.clips), d([a]));
+      history.redone(td([]));
+      expect(d(history.redoTarget!.clips), d([a, b]));
     });
 
     test('沒有改到東西不記', () {
       final history = EditHistory();
-      history.record([a], [a]);
+      history.record(td([a]), td([a]));
       expect(history.undoTarget, isNull);
     });
 
     test('復原後做了新動作：不能重做舊的', () {
       final history = EditHistory();
-      history.record([], [a]);
-      history.undone([a]);
-      history.record([], [b]);
+      history.record(td([]), td([a]));
+      history.undone(td([a]));
+      history.record(td([]), td([b]));
       expect(history.redoTarget, isNull);
     });
 
     test('紀錄裡用到的影片（縮圖、權限要留著）；清掉後是空的', () {
       final history = EditHistory();
-      history.record([a, b], [a]);
+      history.record(td([a, b]), td([a]));
       expect(history.files, {a.file, b.file});
       history.clear();
       expect(history.files, isEmpty);

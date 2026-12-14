@@ -33,6 +33,10 @@ class ContentVideos {
   /// 開相簿選一支影片；按取消回傳 null。
   Future<String?> pick() => _channel.invokeMethod<String>('pick');
 
+  /// 系統說這個位置是什麼類型（例：`image/jpeg`、`video/mp4`）；系統不知道就是 null。
+  Future<String?> mimeType(String uri) =>
+      _channel.invokeMethod<String>('mimeType', {'uri': uri});
+
   /// 保留讀取權限，app 重開後還能讀。
   Future<void> take(String uri) =>
       _channel.invokeMethod<void>('take', {'uri': uri});

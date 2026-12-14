@@ -2,8 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import '../logic/video_source.dart';
+
+/// 放大倍數的編碼：傳給外掛的音量 ≥ 10 表示「放大 (值 − 10) 倍」。
+const double gainCodeOffset = 10;
 
 /// 播放器目前的樣子。
 @immutable
@@ -47,6 +51,13 @@ abstract class PreviewPlayer implements Listenable {
 
   /// 0（靜音）到 1。
   Future<void> setVolume(double volume);
+
+  /// 播放速度（1 = 原速，音調不變）。
+  Future<void> setSpeed(double speed);
+
+  /// 放大倍數，1～2（跟 [setVolume] 的 0～1 分開；放大約 0.45 秒後才聽得到，
+  /// 所以要在這一段開始播之前設好）。
+  Future<void> setGain(double gain);
 
   /// 現在問到的播放位置（[status] 的位置更新得比較慢，接縫要用這個）。
   Future<Duration> currentPosition();
@@ -116,6 +127,18 @@ class VideoPlayerPreview extends ChangeNotifier implements PreviewPlayer {
 
   @override
   Future<void> setVolume(double volume) => _controller.setVolume(volume);
+
+  @override
+  Future<void> setSpeed(double speed) => _controller.setPlaybackSpeed(speed);
+
+  /// 套件把音量夾在 0～1；我們維護的 `video_player_android` 複製版把 10 以上的值
+  /// 當成放大倍數（10＋倍數），見 `packages/video_player_android/CUTLOG_CHANGES.md`。
+  @override
+  Future<void> setGain(double gain) => VideoPlayerPlatform.instance.setVolume(
+    // ignore: invalid_use_of_visible_for_testing_member
+    _controller.playerId,
+    gainCodeOffset + gain,
+  );
 
   @override
   Future<Duration> currentPosition() async =>

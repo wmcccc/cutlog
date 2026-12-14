@@ -8,10 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
 import '../logic/sequence.dart';
+import '../logic/timeline.dart';
 import '../media/audio_focus.dart';
 import '../media/preview_player.dart';
 import '../media/sequence_player.dart';
+import 'gif_previews.dart';
 import 'import_controller.dart';
+import 'still_player_factory.dart';
 import 'timeline_controller.dart';
 
 /// 接續播放用的播放器要能兩個同時出聲，不然第二個起播會讓第一個停掉。
@@ -38,6 +41,7 @@ class SequenceState {
     this.totalFrames = 0,
     this.playing = false,
     this.scrub,
+    this.scrubSource,
     this.error,
     this.view,
     this.standbyView,
@@ -53,6 +57,10 @@ class SequenceState {
 
   /// 正在拖（或放手後還在跳）時的位置。
   final int? scrub;
+
+  /// 拖邊緣改長短時，縮圖要顯示「第幾段的原片第幾格」。可以超出這段原本的
+  /// 範圍（把剪掉的部分拉回來）。沒在拖邊緣時是 null。
+  final (int, int)? scrubSource;
 
   /// 目前這段播不了的完整錯誤。
   final String? error;
@@ -72,6 +80,7 @@ class SequenceState {
     totalFrames,
     playing,
     scrub,
+    scrubSource,
     error,
     view,
     standbyView,
@@ -94,6 +103,16 @@ class SequenceState {
   int get hashCode => Object.hashAll(_fields);
 }
 
+/// 拖邊緣的過程中，整條「照目前拖的長度」的總格數；沒在拖是 null。
+final trimTotalProvider = NotifierProvider<TrimTotal, int?>(TrimTotal.new);
+
+class TrimTotal extends Notifier<int?> {
+  @override
+  int? build() => null;
+
+  void show(int? frames) => state = frames;
+}
+
 final sequenceControllerProvider =
     NotifierProvider.autoDispose<SequenceController, SequenceState>(
       SequenceController.new,
@@ -106,11 +125,9 @@ class SequenceController extends Notifier<SequenceState> {
   /// 關掉播放器後還記得停在哪。
   int _frame = 0;
 
-  /// 正在看某一段（整條要讓出播放器）。
-  bool _single = false;
-
   Timer? _ticker;
   int? _scrub;
+  (int, int)? _scrubSource;
   int _drag = 0;
   bool _dragging = false;
   String? _notice;
@@ -124,7 +141,7 @@ class SequenceController extends Notifier<SequenceState> {
   SequenceState build() {
     _focus = ref.watch(audioFocusProvider);
     _focus.onLost = () => unawaited(pause());
-    ref.listen(importControllerProvider, (_, _) => _sync());
+    ref.listen(importControllerProvider, (_, next) => _onSelect(next));
     ref.listen(timelineControllerProvider, (_, _) => _sync());
     ref.onDispose(() {
       _focus.onLost = null;
@@ -136,45 +153,40 @@ class SequenceController extends Notifier<SequenceState> {
     return const SequenceState();
   }
 
-  /// 下次開整條時播放線停在 [frame]（分割、刪除時用，這時在看單段）。
+  /// 下次開整條時播放線停在 [frame]（分割、刪除等改了時間軸之後用）。
   void jumpTo(int frame) => _frame = frame;
 
-  /// 照目前的時間軸和「有沒有打開某一段」決定要不要開播放器。
+  ImportLoaded? _fresh;
+
+  /// 剛匯入而選取的那一段：紅線對準它的開頭。
+  void _onSelect(ImportState next) {
+    if (next is! ImportLoaded || !next.fresh || identical(next, _fresh)) return;
+    _fresh = next;
+    final clips = ref.read(timelineControllerProvider).clips;
+    if (next.index >= clips.length) return;
+    _frame = Sequence(clips).startOf(next.index);
+    final player = _player;
+    if (player == null) return;
+    unawaited(_guard(player, '跳到新片段失敗', () => player.seek(_frame)));
+    _emit();
+  }
+
+  /// 照目前的時間軸決定要不要開播放器。
   void _sync() {
-    final shown = ref.read(importControllerProvider);
-    _single = switch (shown) {
-      ImportIdle() => false,
-      ImportLoaded() => true,
-      // 沒有第幾段 = 開相簿中或匯入失敗：開相簿時維持原樣
-      ImportLoading(:final index) => index != null || _single,
-      ImportFailed(:final index) => index != null,
-    };
     final timeline = ref.read(timelineControllerProvider);
     final clips = timeline.ready ? timeline.clips : const <Clip>[];
 
-    if (_single || clips.isEmpty) {
+    if (clips.isEmpty) {
       _close();
       _clips = const [];
       _notice = null;
       _emit();
       return;
     }
-    if (_same(clips, _clips)) return;
+    if (sameClips(clips, _clips)) return;
     _close();
     _clips = clips;
     _open(clips);
-  }
-
-  static bool _same(List<Clip> a, List<Clip> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].file != b[i].file ||
-          a[i].start != b[i].start ||
-          a[i].end != b[i].end) {
-        return false;
-      }
-    }
-    return true;
   }
 
   void _open(List<Clip> clips) {
@@ -189,9 +201,14 @@ class SequenceController extends Notifier<SequenceState> {
         return;
       }
     }
+    final makePlayer = ref.read(sequencePlayerFactoryProvider);
     final player = SequencePlayer(
       clips,
-      ref.read(sequencePlayerFactoryProvider),
+      // GIF 預覽播轉好的小檔（匯出才讀原檔）；索引裡沒有的照原檔播
+      (source) => makePlayer(
+        (ref.mounted ? ref.read(gifPreviewsProvider)[source] : null) ?? source,
+      ),
+      stills: ref.read(stillPlayerFactoryProvider),
       afterFrame: ref.read(sequenceAfterFrameProvider),
     );
     _player = player;
@@ -237,6 +254,7 @@ class SequenceController extends Notifier<SequenceState> {
       totalFrames: player?.sequence.totalFrames ?? 0,
       playing: player?.playing ?? false,
       scrub: _scrub,
+      scrubSource: _scrubSource,
       error: player?.error,
       view: player?.view,
       standbyView: player?.standbyView,
@@ -251,6 +269,7 @@ class SequenceController extends Notifier<SequenceState> {
     _drag++;
     _dragging = false;
     _scrub = null;
+    _scrubSource = null;
     _stopTicking();
     unawaited(_releaseFocus());
     final player = _player;
@@ -345,12 +364,31 @@ class SequenceController extends Notifier<SequenceState> {
     _emit();
   }
 
+  /// 拖邊緣時：[global] 是時間軸上的位置（顯示秒數用），縮圖另外指定
+  /// 第 [index] 段的原片第 [sourceFrame] 格（可以超出這段原本的範圍）。
+  void scrubClipTo(int global, int index, int sourceFrame) {
+    if (!_dragging || _player == null) return;
+    _scrubSource = (index, sourceFrame);
+    scrubTo(global);
+  }
+
+  /// 拖了又沒要跳（拖邊緣放回原位）：收掉縮圖，位置不變。
+  void cancelScrub() {
+    if (!_dragging) return;
+    _dragging = false;
+    _drag++;
+    _scrub = null;
+    _scrubSource = null;
+    _emit();
+  }
+
   /// 放手：跳過去停住，跳完才收掉縮圖。
   Future<void> endScrub() async {
     final player = _player;
     final target = _scrub;
     if (!_dragging || player == null || target == null) return;
     _dragging = false;
+    _scrubSource = null;
     final drag = _drag;
     await _guard(player, '拖動後跳轉失敗', () => player.seek(target));
     if (!ref.mounted || drag != _drag || !identical(player, _player)) return;

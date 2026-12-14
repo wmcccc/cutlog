@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app/logic/clip.dart';
+import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
@@ -41,7 +42,8 @@ void main() {
   ImportController import() =>
       container.read(importControllerProvider.notifier);
 
-  Future<void> start() async {
+  /// [gifPreviews]：GIF 原檔 → 預覽小檔（匯入或開 app 整理後索引裡有的）。
+  Future<void> start({Map<String, String> gifPreviews = const {}}) async {
     container = ProviderContainer(
       overrides: [
         ...trimOverrides(
@@ -64,6 +66,9 @@ void main() {
       ],
     );
     addTearDown(container.dispose);
+    for (final entry in gifPreviews.entries) {
+      container.read(gifPreviewsProvider.notifier).add(entry.key, entry.value);
+    }
     screen = container.listen(sequenceControllerProvider, (_, _) {});
     await container.read(timelineControllerProvider.notifier).load();
     await pumpEventQueue();
@@ -80,6 +85,55 @@ void main() {
     expect(state().playing, isFalse);
     expect(state().aspect, 1920 / 1080);
     expect(focus.calls, isEmpty);
+  });
+
+  group('GIF', () {
+    const gif = 'content://media/picker/0/p/gif1';
+    const preview = '/gif_previews/gif_1.mp4';
+    // a 3 秒＋GIF 0.7 秒（42 格）
+    const withGif = [
+      Clip(file: '/a.mp4', start: 0, end: 180),
+      Clip(file: gif, start: 0, end: 42),
+    ];
+
+    Future<void> seekTo(int frame) async {
+      await controller().startScrub();
+      controller().scrubTo(frame);
+      await controller().endScrub();
+    }
+
+    test('索引裡有小檔：GIF 那段播小檔，不播原檔；一般影片照舊', () async {
+      store.stored = withGif;
+      await start(gifPreviews: {gif: preview});
+      await seekTo(200);
+
+      final sources = players.created.map((p) => p.source).toList();
+      expect(sources, contains('/a.mp4'));
+      expect(sources, contains(preview));
+      expect(sources, isNot(contains(gif)));
+      // 紅線在整條第 200 格＝GIF 那段的第 20 格＝0.333333 秒
+      expect(playing(preview).position, const Duration(microseconds: 333333));
+    });
+
+    test('索引裡沒有（例如小檔不見）：照原檔播，不偷偷換別的', () async {
+      store.stored = withGif;
+      await start();
+      await seekTo(200);
+
+      expect(players.created.map((p) => p.source), contains(gif));
+    });
+
+    test('匯入 GIF 後馬上播得到小檔（索引先記好才加進時間軸）', () async {
+      store.stored = [clips[0]];
+      await start();
+      container.read(gifPreviewsProvider.notifier).add(gif, preview);
+      store.stored = withGif;
+      await container.read(timelineControllerProvider.notifier).load();
+      await pumpEventQueue();
+      await seekTo(200);
+
+      expect(players.created.map((p) => p.source), contains(preview));
+    });
   });
 
   test('沒有片段：不開播放器', () async {
@@ -242,24 +296,22 @@ void main() {
     expect(state().scrub, isNull);
   });
 
-  test('打開某一段：整條的播放器全部關掉、放掉焦點；回整條停在原位置', () async {
+  test('選一段：整條照開、位置不變，再點同一段取消', () async {
     await start();
     await controller().startScrub();
     controller().scrubTo(240);
     await controller().endScrub();
-    await controller().toggle();
+    final player = state().player;
 
     await import().open(0);
     await pumpEventQueue();
-    expect(state().player, isNull);
-    expect(state().playing, isFalse);
-    expect(players.created.every((p) => p.closed), isTrue);
-    expect(focus.calls.last, 'release');
-
-    import().reset();
-    await pumpEventQueue();
+    expect(state().player, same(player));
     expect(state().frame, 240);
-    expect(playing('/b.mp4').position, const Duration(seconds: 1));
+
+    await import().open(0);
+    await pumpEventQueue();
+    expect(state().player, same(player));
+    expect(state().frame, 240);
   });
 
   test('開相簿時整條留著；按取消不重開', () async {

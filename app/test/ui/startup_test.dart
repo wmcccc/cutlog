@@ -5,12 +5,14 @@ import 'dart:async';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/timeline_json.dart';
+import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
+import '../media/fake_gif_preview_maker.dart';
 import '../media/fake_media_runner.dart';
 import 'fake_trim.dart';
 
@@ -22,6 +24,7 @@ const rec3 = '/videos/rec_3000000.mp4';
 late FakeTimelineStore store;
 late FakeVideoKeeper keeper;
 late FakeContentVideos content;
+late FakeGifPreviewMaker gifs;
 final probed = <String>[];
 
 /// 路徑 → ffprobe 回的 JSON（沒列的當作打不開）。
@@ -45,6 +48,7 @@ ProviderContainer make({Duration timeout = const Duration(seconds: 60)}) {
       timelineStoreProvider.overrideWithValue(store),
       videoKeeperProvider.overrideWithValue(keeper),
       contentVideosProvider.overrideWithValue(content),
+      gifPreviewMakerProvider.overrideWithValue(gifs),
       mediaRunnerProvider.overrideWithValue(runner),
       recoveryTimeoutProvider.overrideWithValue(timeout),
     ],
@@ -66,6 +70,7 @@ void main() {
     store = FakeTimelineStore();
     keeper = FakeVideoKeeper();
     content = FakeContentVideos();
+    gifs = FakeGifPreviewMaker();
     probed.clear();
     fileJson.clear();
   });
@@ -290,6 +295,81 @@ void main() {
     });
   });
 
+  group('GIF 預覽小檔的收尾', () {
+    const a = 'content://media/picker/gif/a';
+    const b = 'content://media/picker/gif/b';
+    const stale = 'content://media/picker/gif/stale';
+    Clip of(String file) => Clip(file: file, start: 0, end: 60);
+    Map<String, String> index(ProviderContainer c) =>
+        c.read(gifPreviewsProvider);
+
+    test('開 app：時間軸用到的留著並載進索引；沒用到的請製作器刪', () async {
+      store.stored = [of(a), of(a), of(b), Clip.black(frames: 60)];
+      gifs.existing = [
+        FakeGifPreviewMaker.pathOf(a),
+        FakeGifPreviewMaker.pathOf(stale),
+      ];
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(gifs.keepAsked, containsAll([a, b]));
+      expect(gifs.keepAsked, isNot(contains(stale)));
+      expect(index(c), {a: FakeGifPreviewMaker.pathOf(a)});
+      expect(notes(c), isEmpty);
+    });
+
+    test('清空時間軸：全部不留，索引清空', () async {
+      store.stored = [of(a)];
+      gifs.existing = [FakeGifPreviewMaker.pathOf(a)];
+      final c = make();
+      await controller(c).startup();
+      expect(index(c), isNotEmpty);
+
+      gifs.existing = [];
+      await controller(c).clear();
+
+      expect(gifs.keepAsked, isEmpty);
+      expect(index(c), isEmpty);
+    });
+
+    test('時間軸讀不懂：不知道哪些還在用，一個都不刪', () async {
+      store.loadError = StateError('壞掉');
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(gifs.keepAsked, isNull);
+    });
+
+    test('刪不掉：原因寫進提示，其他照做', () async {
+      store.stored = [of(a)];
+      gifs.existing = [FakeGifPreviewMaker.pathOf(a)];
+      gifs.removeFailures = ['刪不掉沒用到的 GIF 預覽小檔 /x：Permission denied'];
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(notes(c).join('\n'), contains('Permission denied'));
+      expect(index(c), {a: FakeGifPreviewMaker.pathOf(a)});
+      expect(files(c), contains(rec1), reason: '找回錄影照常做');
+      expect(state(c).ready, isTrue);
+    });
+
+    test('整理丟例外：完整錯誤寫進提示，不卡在整理中', () async {
+      store.stored = [of(a)];
+      gifs.removeError = StateError('讀不了資料夾 QQ');
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(notes(c).join('\n'), contains('讀不了資料夾 QQ'));
+      expect(state(c).ready, isTrue);
+    });
+  });
+
   group('相簿讀取權限的收尾（116～119、127）', () {
     const a = 'content://media/picker/a';
     const b = 'content://media/picker/b';
@@ -355,6 +435,47 @@ void main() {
 
       expect(content.released, isEmpty);
       expect(content.held, {a});
+    });
+
+    test('照片、定格的來源算有在用：權限留著；黑白的空檔名不影響', () async {
+      store.stored = [
+        Clip.photo(a, frames: 180),
+        Clip.freeze(b, at: 30, frames: 180),
+        Clip.black(frames: 60),
+      ];
+      content.held.addAll([a, b, lost]);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(content.released, [lost]);
+      expect(content.held, {a, b});
+      expect(notes(c), isEmpty);
+    });
+
+    test('影片段刪掉、只剩定格用到那支錄影：不當成沒存進時間軸的錄影找回', () async {
+      store.stored = [Clip.freeze(rec1, at: 30, frames: 180)];
+      keeper.orphans = [rec1];
+      fileJson[rec1] = secs(2);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(files(c), [rec1], reason: '沒有多加一段影片');
+      expect(state(c).clips.single.type, ClipType.freeze);
+      expect(probed, isEmpty);
+    });
+
+    test('錄影排在刪除清單、但定格還用到：不刪', () async {
+      store.stored = [Clip.freeze(rec1, at: 30, frames: 180)];
+      store.pending = {rec1};
+      keeper.orphans = [rec1];
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(keeper.released, isEmpty);
+      expect(store.pending, isEmpty, reason: '又被用到，不用再記');
     });
 
     test('放權限卡住超過時間：結束整理，晚回來後不再繼續放', () async {

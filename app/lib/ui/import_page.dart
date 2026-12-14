@@ -7,8 +7,11 @@ import 'edit_bar.dart';
 import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
-import 'preview_view.dart';
 import 'sequence_view.dart';
+import 'text_actions.dart';
+import 'text_edit_controller.dart';
+import 'text_style_panel.dart';
+import 'text_track.dart';
 import 'timeline_controller.dart';
 
 /// 剪輯頁：上面是整條預覽（或打開的那段和剪點），中間匯出，下面是長條時間軸和匯入鈕。
@@ -30,16 +33,8 @@ class ImportPage extends ConsumerWidget {
       ),
     );
 
-    // 打開了某一段（含讀取中、打不開）
-    final single = ref.watch(
-      importControllerProvider.select(
-        (s) => switch (s) {
-          ImportIdle() => false,
-          ImportLoaded() => true,
-          ImportLoading(:final index) => index != null,
-          ImportFailed(:final index) => index != null,
-        },
-      ),
+    final stylePanel = ref.watch(
+      textEditControllerProvider.select((s) => s.panel && s.selected != null),
     );
 
     // 從拍攝頁打開時才有地方回去（單獨測剪輯頁時沒有）
@@ -61,62 +56,60 @@ class ImportPage extends ConsumerWidget {
               )
             : null,
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final note in notes) SelectableText(note),
-                    for (final error in coverErrors)
-                      SelectableText(
-                        error,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+      // 點空白處（沒被按鈕、片段接走的點擊）取消選取，播放照舊
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => ref.read(importControllerProvider.notifier).reset(),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final note in notes) SelectableText(note),
+                      for (final error in coverErrors)
+                        SelectableText(
+                          error,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
                         ),
-                      ),
-                    _TimelineStatus(timeline: timeline, locked: exporting),
-                    const SequenceView(),
-                    if (single)
-                      TextButton.icon(
-                        key: const ValueKey('back-to-timeline'),
-                        onPressed: exporting
-                            ? null
-                            : () => ref
-                                  .read(importControllerProvider.notifier)
-                                  .reset(),
-                        icon: const Icon(Icons.view_timeline),
-                        label: const Text('回整條'),
-                      ),
-                    _OpenedView(timeline: timeline),
-                    const SizedBox(height: 16),
-                    PreviewView(maxHeightFraction: single ? 0.3 : 0.6),
-                    const SizedBox(height: 16),
-                    const ExportView(),
-                  ],
+                      _TimelineStatus(timeline: timeline, locked: exporting),
+                      const SequenceView(),
+                      _OpenedView(timeline: timeline),
+                      const SizedBox(height: 16),
+                      const ExportView(),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const EditBar(),
-            const ClipStrip(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  // 匯入中、匯出中、整理中、存檔壞掉時停用
-                  onPressed: importing || exporting || !timeline.ready
-                      ? null
-                      : () =>
-                            ref.read(importControllerProvider.notifier).pick(),
-                  child: const Text('從相簿匯入'),
+              const EditBar(),
+              const TextActions(),
+              const TextEditHost(),
+              // 樣式面板開著時蓋住時間軸（預覽還看得到）
+              if (stylePanel)
+                const TextStylePanel()
+              else ...const [ClipStrip(), TextTrack()],
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    // 匯入中、匯出中、整理中、存檔壞掉時停用
+                    onPressed: importing || exporting || !timeline.ready
+                        ? null
+                        : () => ref
+                              .read(importControllerProvider.notifier)
+                              .pick(),
+                    child: const Text('從相簿匯入'),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -186,7 +179,7 @@ class _TimelineStatus extends ConsumerWidget {
   }
 }
 
-/// 打開的那一段：讀取中、完整錯誤、解析度與長度；還沒點任何一段時的提示。
+/// 選的那一段：讀取中、打不開的完整錯誤；還沒選時的提示。
 class _OpenedView extends ConsumerWidget {
   const _OpenedView({required this.timeline});
 
@@ -198,18 +191,10 @@ class _OpenedView extends ConsumerWidget {
     return switch (state) {
       ImportIdle() =>
         timeline.ready && timeline.clips.isNotEmpty
-            ? const Text('點下面的一段來打開')
+            ? const Text('點一段可以選取')
             : const SizedBox.shrink(),
       ImportLoading() => const Text('讀取中…'),
-      ImportLoaded(:final path, :final info, :final index) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('第 ${index + 1} 段'),
-          Text('解析度：${info.displayWidth} × ${info.displayHeight}'),
-          Text('長度：${info.videoSeconds.toStringAsFixed(3)} 秒'),
-          Text('檔案：$path'),
-        ],
-      ),
+      ImportLoaded() => const SizedBox.shrink(),
       ImportFailed(:final message) => SelectableText(
         message,
         style: TextStyle(color: Theme.of(context).colorScheme.error),

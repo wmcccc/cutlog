@@ -51,7 +51,8 @@ const graph120to300 =
     '[0:v]fps=30,tpad=stop_mode=clone:stop_duration=1,'
     'trim=end_frame=90,setpts=PTS-STARTPTS,'
     'scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-    'pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[v0];'
+    'pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,'
+    'scale=out_range=tv,format=yuv420p[v0];'
     '[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,'
     'atrim=end_sample=144000,asetpts=PTS-STARTPTS[a0];'
     '[v0][a0]concat=n=1:v=1:a=1[v][a]';
@@ -652,7 +653,8 @@ void main() {
         '[0:v]fps=30,tpad=stop_mode=clone:stop_duration=1,'
         'trim=end_frame=90,setpts=PTS-STARTPTS,'
         'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-        'pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[v0]',
+        'pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,'
+        'scale=out_range=tv,format=yuv420p[v0]',
       );
       expect(parts[4], contains('trim=end_frame=75,'));
       expect(parts[5], contains('atrim=end_sample=120000'));

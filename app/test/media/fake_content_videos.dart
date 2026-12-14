@@ -14,6 +14,10 @@ class FakeContentVideos implements ContentVideos {
   Object? persistedError;
   String? picked;
 
+  /// 位置 → 系統回報的類型；沒設就當影片。
+  final mimes = <String, String?>{};
+  Object? mimeError;
+
   /// 不是 null 時，下一次放權限要等它放行（測「卡住」）。
   Completer<void>? releaseGate;
 
@@ -25,6 +29,12 @@ class FakeContentVideos implements ContentVideos {
 
   @override
   Future<String?> pick() async => picked;
+
+  @override
+  Future<String?> mimeType(String uri) async {
+    if (mimeError case final e?) throw e;
+    return mimes.containsKey(uri) ? mimes[uri] : 'video/mp4';
+  }
 
   @override
   Future<void> take(String uri) async {

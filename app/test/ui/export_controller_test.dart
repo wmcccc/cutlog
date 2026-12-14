@@ -6,10 +6,9 @@ import 'package:app/media/exporter.dart';
 import 'package:app/media/video_info.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
-import 'package:app/ui/preview_controller.dart';
+import 'package:app/ui/timeline_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/thumbs_controller.dart';
-import 'package:app/ui/trim_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -52,7 +51,6 @@ class Env {
             onProbe: (args) => okResult(args, probeJson()),
           ),
         ),
-        previewPlayerFactoryProvider.overrideWithValue(players.call),
         thumbStoreProvider.overrideWithValue(FakeThumbStore()),
         thumbStarterProvider.overrideWithValue(thumbs.call),
         appDirectoryProvider.overrideWithValue(() async {
@@ -73,10 +71,8 @@ class Env {
       ],
     );
     container.listen(exportControllerProvider, (_, _) {});
-    container.listen(previewControllerProvider, (_, _) {});
     container.listen(sequenceControllerProvider, (_, _) {});
     container.listen(thumbsControllerProvider, (_, _) {});
-    container.listen(trimControllerProvider, (_, _) {});
   }
 
   late final Directory root;
@@ -224,8 +220,8 @@ void main() {
       await env.container.read(importControllerProvider.notifier).pick();
       await pumpEventQueue();
       await env.container
-          .read(trimControllerProvider.notifier)
-          .setStart(const Duration(seconds: 2));
+          .read(timelineControllerProvider.notifier)
+          .replaceAt(0, const Clip(file: pathA, start: 120, end: 864));
       env.container.read(importControllerProvider.notifier).reset();
       await pumpEventQueue();
 
@@ -399,14 +395,16 @@ void main() {
       expect(env.exporter.calls, isEmpty);
     });
 
-    test('打開某一段時 → 不能匯出（產品第 45 題）', () async {
+    test('選了某一段時 → 照樣匯出整條', () async {
       final env = Env();
       await env.controller.startupCheck();
       await env.container.read(importControllerProvider.notifier).pick();
       await pumpEventQueue();
-      expect(env.container.read(exportableClipsProvider), isNull);
-      await env.controller.export();
-      expect(env.exporter.calls, isEmpty);
+      expect(env.container.read(exportableClipsProvider), isNotNull);
+      final done = await env.start();
+      env.exporter.succeed();
+      await done.done;
+      expect(env.exporter.calls, isNotEmpty);
     });
 
     test('正在選新影片 → 不能匯出；按取消回來又可以', () async {
