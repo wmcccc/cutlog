@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
+import 'package:app/logic/text_item.dart';
 import 'package:app/media/exporter.dart';
 import 'package:app/media/media_runner.dart';
+import 'package:app/media/text_png.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_media_runner.dart';
@@ -17,6 +19,7 @@ class Harness {
     String Function(bool software)? outputJson,
     this.onOutputProbe,
     String? source,
+    TextPngWriter? textWriter,
   }) : _customFfmpeg = ffmpeg {
     root = Directory.systemTemp.createTempSync('cutlog_test_');
     Directory('${root.path}/src').createSync();
@@ -27,7 +30,7 @@ class Harness {
     this.sourceJson = sourceJson ?? probeJson();
     this.outputJson = outputJson ?? ((_) => outJson());
     runner = FakeMediaRunner(onFfmpeg: _ffmpeg, onProbe: _probe);
-    exporter = Exporter(runner);
+    exporter = Exporter(runner, writeText: textWriter ?? _fakeTextWriter);
     clip = Clip(file: src, start: 60, end: 300);
     harnesses.add(this);
   }
@@ -61,12 +64,27 @@ class Harness {
     return path;
   }
 
+  /// 假的畫圖：記下收到什麼，在指定路徑寫一個小檔。
+  final List<({String text, double scale, String path})> written = [];
+
+  Future<void> _fakeTextWriter(
+    String text,
+    TextLook look, {
+    required double scale,
+    required String path,
+  }) async {
+    written.add((text: text, scale: scale, path: path));
+    File(path).writeAsBytesSync([1, 2, 3]);
+  }
+
   Future<ExportResult> export({
     Clip? clip,
     List<Clip>? clips,
+    List<TextItem> texts = const [],
     String fileName = 'out.mp4',
   }) => exporter.export(
     clips ?? [clip ?? this.clip],
+    texts: texts,
     baseDirectory: base,
     fileName: fileName,
   );

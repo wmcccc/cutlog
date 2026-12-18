@@ -1,11 +1,16 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Size;
 
 import '../logic/clip.dart';
 import '../logic/export_command.dart';
+import '../logic/export_text.dart';
+import '../logic/text_item.dart';
 import '../logic/video_source.dart';
 import 'media_runner.dart';
 import 'photo_size.dart';
+import 'text_png.dart';
+import 'text_render.dart';
 import 'video_info.dart';
 
 class ExportResult {
@@ -13,6 +18,7 @@ class ExportResult {
     required this.outputPath,
     required this.encoderUsed,
     this.hardwareFailure,
+    this.textCleanupFailure,
   });
 
   final String outputPath;
@@ -20,6 +26,9 @@ class ExportResult {
 
   /// 改用 x264 時才有：硬體失敗的完整錯誤。
   final String? hardwareFailure;
+
+  /// 影片做好了，但文字暫存圖片刪不掉時：完整原因（下次開 app 會再清）。
+  final String? textCleanupFailure;
 }
 
 class ExportException implements Exception {
@@ -77,9 +86,15 @@ const tempSuffix = '.cutlog-tmp.mp4';
 ///
 /// 硬體編碼失敗（不是使用者取消）就改用 x264 重跑。
 class Exporter {
-  Exporter(this.runner);
+  Exporter(this.runner, {this.writeText = writeTextPng});
 
   final MediaRunner runner;
+
+  /// 把一句文字畫成 PNG 檔；測試時換成假的。
+  final TextPngWriter writeText;
+
+  /// 文字暫存圖片放的資料夾（只放這個 app 自己畫的圖，匯出結束就整個刪掉）。
+  static String textDirectoryFor(String base) => '$base/text-tmp';
 
   bool _busy = false;
   bool _cancelRequested = false;
@@ -92,6 +107,7 @@ class Exporter {
   /// [ExportException]（訊息有第幾段和完整錯誤）。
   Future<ExportResult> export(
     List<Clip> clips, {
+    List<TextItem> texts = const [],
     required String baseDirectory,
     required String fileName,
   }) async {
@@ -105,7 +121,12 @@ class Exporter {
     _cancelRequested = false;
     try {
       // 複製一份：匯出途中時間軸改了也不影響這次
-      return await _run(List.of(clips), base: base, fileName: fileName);
+      return await _run(
+        List.of(clips),
+        List.of(texts),
+        base: base,
+        fileName: fileName,
+      );
     } finally {
       _busy = false;
       _job = null;
@@ -156,10 +177,35 @@ class Exporter {
     return CleanupReport(deleted: deleted, failures: failures);
   }
 
+  /// 開 app 時清文字暫存圖片：整個 [textDirectoryFor] 資料夾刪掉，別的東西不動。
+  /// 刪不掉的不丟例外，記在 [CleanupReport.failures]。
+  static Future<CleanupReport> deleteLeftoverTextImages(String base) async {
+    final dir = textDirectoryFor(base);
+    final existed = Directory(dir).existsSync();
+    final failure = await _removeDirectory(dir);
+    return CleanupReport(
+      deleted: existed && failure == null ? [dir] : const [],
+      failures: [?failure],
+    );
+  }
+
+  /// 刪掉資料夾。本來就沒有回傳 null，刪不掉回傳完整原因。
+  static Future<String?> _removeDirectory(String path) async {
+    final dir = Directory(path);
+    if (!dir.existsSync()) return null;
+    try {
+      await dir.delete(recursive: true);
+      return null;
+    } on FileSystemException catch (e) {
+      return '刪不掉文字暫存資料夾 $path：${_describe(e)}';
+    }
+  }
+
   // ---------------------------------------------------------------------------
 
   Future<ExportResult> _run(
-    List<Clip> clips, {
+    List<Clip> clips,
+    List<TextItem> texts, {
     required String base,
     required String fileName,
   }) async {
@@ -195,6 +241,146 @@ class Exporter {
     final staleError = await _deleteIfExists(tmpPath);
     if (staleError != null) throw ExportException(staleError);
 
+    final textDir = textDirectoryFor(base);
+    final staleText = await _removeDirectory(textDir);
+    if (staleText != null) throw ExportException(staleText);
+
+    final ExportResult result;
+    try {
+      final images = await _prepareTextImages(
+        clips,
+        texts,
+        plan.canvas,
+        textDir,
+      );
+      result = await _encode(
+        sources,
+        plan,
+        bitrate,
+        tmpPath,
+        finalPath,
+        images,
+      );
+    } catch (e) {
+      // 成功、失敗、取消，文字暫存圖片都要刪；刪不掉的原因接在原本的錯誤後面
+      final cleanup = await _removeDirectory(textDir);
+      if (cleanup == null) rethrow;
+      if (e is ExportCancelledException) {
+        throw ExportException('匯出已取消，但$cleanup');
+      }
+      throw ExportException(
+        '${e is ExportException ? e.message : e}\n\n另外，$cleanup',
+      );
+    }
+    final cleanup = await _removeDirectory(textDir);
+    if (cleanup == null) return result;
+    return ExportResult(
+      outputPath: result.outputPath,
+      encoderUsed: result.encoderUsed,
+      hardwareFailure: result.hardwareFailure,
+      textCleanupFailure: cleanup,
+    );
+  }
+
+  /// 每句文字畫成一張透明 PNG（存在 [textDir]），回傳要疊的清單（照疊放順序）。
+  /// 整張在畫面外的不畫。任何一句出錯都停下來，附上第幾句和完整錯誤。
+  Future<List<ExportTextImage>> _prepareTextImages(
+    List<Clip> clips,
+    List<TextItem> texts,
+    ExportCanvas canvas,
+    String textDir,
+  ) async {
+    final List<ExportTextCue> cues;
+    try {
+      cues = exportTextCues(clips, texts);
+    } on TextException catch (e) {
+      throw ExportException(e.message);
+    }
+    if (cues.length > maxExportTexts) {
+      throw ExportException(
+        '匯出的文字有 ${cues.length} 句，一次最多 $maxExportTexts 句'
+        '（再多手機會當掉）。請刪掉一些文字再匯出。',
+      );
+    }
+    final frame = Size(canvas.width.toDouble(), canvas.height.toDouble());
+    final planned =
+        <
+          ({
+            int number,
+            TextItem text,
+            ExportTextCue cue,
+            ({int x, int y, int width, int height}) rect,
+          })
+        >[];
+    for (final cue in cues) {
+      final text = texts[cue.index];
+      final number = cue.index + 1;
+      try {
+        final rect = textImageRect(
+          layoutText(text.text, text.look),
+          text.look,
+          frame,
+        );
+        final visible = ExportTextImage(
+          path: '',
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          start: cue.start,
+          end: cue.end,
+        ).visibleIn(canvas.width, canvas.height);
+        if (visible) {
+          planned.add((number: number, text: text, cue: cue, rect: rect));
+        }
+      } on TextException catch (e) {
+        throw ExportException('第 $number 句文字「${text.text}」：${e.message}');
+      }
+    }
+    if (planned.isEmpty) return const [];
+
+    final scale = canvas.width / textReferenceWidth;
+    try {
+      await Directory(textDir).create();
+    } on FileSystemException catch (e) {
+      throw ExportException('建不了文字暫存資料夾 $textDir：${_describe(e)}');
+    }
+    final images = <ExportTextImage>[];
+    for (var k = 0; k < planned.length; k++) {
+      if (_cancelRequested) throw const ExportCancelledException();
+      final p = planned[k];
+      final path = '$textDir/t$k.png';
+      try {
+        await writeText(p.text.text, p.text.look, scale: scale, path: path);
+      } catch (e, stack) {
+        throw ExportException(
+          '第 ${p.number} 句文字「${p.text.text}」畫成圖片失敗：$e\n$stack',
+        );
+      }
+      images.add(
+        ExportTextImage(
+          path: path,
+          x: p.rect.x,
+          y: p.rect.y,
+          width: p.rect.width,
+          height: p.rect.height,
+          start: p.cue.start,
+          end: p.cue.end,
+        ),
+      );
+    }
+    return images;
+  }
+
+  /// 依序試硬體編碼、x264，成功就發佈成品。
+  Future<ExportResult> _encode(
+    List<ExportSource> sources,
+    _Plan plan,
+    int bitrate,
+    String tmpPath,
+    String finalPath,
+    List<ExportTextImage> images,
+  ) async {
     String? hardwareFailure;
     try {
       for (final encoder in Encoder.values) {
@@ -206,6 +392,7 @@ class Exporter {
           bitrate: bitrate,
           outputPath: tmpPath,
           encoder: encoder,
+          textImages: images,
         );
         final failure = await _attempt(plan, args, tmpPath, encoder);
         if (failure == null) {

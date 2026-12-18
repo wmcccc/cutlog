@@ -116,10 +116,23 @@ class ExportController extends Notifier<ExportState> {
     }
 
     String? directory;
+    String? base;
     try {
-      directory = _exportDirectory(await appDirectory());
+      base = await appDirectory();
+      directory = _exportDirectory(base);
     } catch (e, stack) {
       note('找不到匯出資料夾\n$e\n$stack');
+    }
+
+    if (base != null) {
+      try {
+        final report = await Exporter.deleteLeftoverTextImages(base);
+        if (report.failures.isNotEmpty) {
+          note('清不掉上次的文字暫存圖片\n${report.failures.join('\n')}');
+        }
+      } catch (e, stack) {
+        note('清上次的文字暫存圖片失敗\n$e\n$stack');
+      }
     }
 
     if (directory != null) {
@@ -212,6 +225,7 @@ class ExportController extends Notifier<ExportState> {
       );
       result = await exporter.export(
         clips,
+        texts: ref.read(timelineControllerProvider).texts,
         baseDirectory: base,
         fileName: fileName,
       );
@@ -237,6 +251,9 @@ class ExportController extends Notifier<ExportState> {
 
     if (result.hardwareFailure case final failure?) {
       _addProblem('硬體編碼失敗，已改用 x264 匯出。硬體失敗原因：\n$failure');
+    }
+    if (result.textCleanupFailure case final failure?) {
+      _addProblem('影片做好了，但文字暫存圖片沒刪乾淨（下次開 app 會再清）：\n$failure');
     }
     if (_cancelRequested) {
       await _discard(result.outputPath);

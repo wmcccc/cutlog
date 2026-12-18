@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
+import 'package:app/logic/text_item.dart';
+import 'package:app/media/text_png.dart';
 import 'package:app/media/exporter.dart';
 import 'package:app/media/gallery_saver.dart';
 import 'package:app/media/media_runner.dart';
@@ -20,17 +22,27 @@ class FakeExporter implements Exporter {
   Completer<ExportResult>? pending;
   String? _output;
 
+  /// 每次匯出收到的文字（最後一次）。
+  final texts = <TextItem>[];
+
   @override
   MediaRunner get runner => throw UnimplementedError();
 
   @override
+  TextPngWriter get writeText => throw UnimplementedError();
+
+  @override
   Future<ExportResult> export(
     List<Clip> timeline, {
+    List<TextItem> texts = const [],
     required String baseDirectory,
     required String fileName,
   }) {
     calls.add('$baseDirectory $fileName');
     clips.addAll(timeline);
+    this.texts
+      ..clear()
+      ..addAll(texts);
     _output = '$baseDirectory/cutlog/$fileName';
     return (pending = Completer<ExportResult>()).future;
   }
@@ -42,7 +54,7 @@ class FakeExporter implements Exporter {
   }
 
   /// 寫出成品並回報成功。
-  void succeed({String? hardwareFailure}) {
+  void succeed({String? hardwareFailure, String? textCleanupFailure}) {
     File(_output!)
       ..createSync(recursive: true)
       ..writeAsStringSync('video data');
@@ -53,6 +65,7 @@ class FakeExporter implements Exporter {
             ? Encoder.hardware
             : Encoder.software,
         hardwareFailure: hardwareFailure,
+        textCleanupFailure: textCleanupFailure,
       ),
     );
   }

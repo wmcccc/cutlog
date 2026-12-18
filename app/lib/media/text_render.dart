@@ -88,6 +88,25 @@ Rect textBoxRect(TextLayout layout, TextLook look, Size frame) {
   );
 }
 
+/// 匯出：文字圖片（[renderTextImage] 畫出來的那張）放在 [frame] 大小的匯出畫面的
+/// 哪裡，單位是像素。位置和預覽同一個文字框（[textBoxRect]），只是往外多留陰影的
+/// 邊；大小和 [renderTextImage] 用 `scale = frame.width / 600` 畫出來的一樣。
+/// 可以是負數（一部分在畫面外）。
+({int x, int y, int width, int height}) textImageRect(
+  TextLayout layout,
+  TextLook look,
+  Size frame,
+) {
+  final scale = frame.width / textReferenceWidth;
+  final box = textBoxRect(layout, look, frame);
+  return (
+    x: (box.left - textPad * scale).round(),
+    y: (box.top - textPad * scale).round(),
+    width: ((layout.width + 2 * textPad) * scale).ceil(),
+    height: ((layout.height + 2 * textPad) * scale).ceil(),
+  );
+}
+
 /// 畫一句文字：左上角在 [canvas] 的原點（含陰影留邊 [textPad]），放大 [scale] 倍。
 /// 預覽和匯出的圖都用這個。[family] 是 null 時用預設字型（測試用）。
 void paintText(
@@ -149,6 +168,7 @@ Future<ui.Image> renderTextImage(
   final layout = _layout(text, look, family);
   final width = ((layout.width + 2 * textPad) * scale).ceil();
   final height = ((layout.height + 2 * textPad) * scale).ceil();
+  // 大小的算法要跟 textImageRect 一樣（匯出用它算要疊在哪裡）
   final recorder = ui.PictureRecorder();
   paintText(ui.Canvas(recorder), text, look, scale: scale, family: family);
   return recorder.endRecording().toImage(width, height);

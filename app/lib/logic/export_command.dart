@@ -30,6 +30,34 @@ class ExportSource {
   final bool hasAudio;
 }
 
+/// 一句文字畫好的透明圖片，和它要疊在匯出影片的哪裡、哪幾格。
+///
+/// [x]、[y] 是圖片左上角在匯出畫面的像素（可以是負數，超出畫面的部分被切掉）；
+/// [start]～[end) 是輸出格（[exportFps]），結束那格不顯示。
+class ExportTextImage {
+  const ExportTextImage({
+    required this.path,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.start,
+    required this.end,
+  });
+
+  final String path;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+  final int start;
+  final int end;
+
+  /// 圖片有沒有任何一部分在 [canvasWidth]×[canvasHeight] 的畫面內。
+  bool visibleIn(int canvasWidth, int canvasHeight) =>
+      x < canvasWidth && x + width > 0 && y < canvasHeight && y + height > 0;
+}
+
 /// 匯出影片的寬高（轉正後看到的）。
 class ExportCanvas {
   const ExportCanvas(this.width, this.height);
@@ -104,6 +132,7 @@ List<String> buildExportArguments(
   required int bitrate,
   required String outputPath,
   Encoder encoder = Encoder.hardware,
+  List<ExportTextImage> textImages = const [],
 }) {
   if (sources.isEmpty) throw ArgumentError('時間軸沒有片段，不能匯出');
   for (var i = 0; i < sources.length; i++) {
@@ -131,11 +160,22 @@ List<String> buildExportArguments(
   if (bitrate <= 0) {
     throw ArgumentError('位元率必須大於 0：$bitrate');
   }
+  for (var i = 0; i < textImages.length; i++) {
+    _checkTextImage(textImages[i], index: i);
+  }
+  // 整張都在畫面外的看不到，不放進指令
+  final texts = [
+    for (final t in textImages)
+      if (t.visibleIn(canvas.width, canvas.height)) t,
+  ];
 
   return [
     '-n', // 輸出檔已存在時由 ffmpeg 拒絕，不覆蓋
     for (final source in sources) ..._inputOptions(source, sources),
-    '-filter_complex', _filterGraph(sources, canvas),
+    // 排在片段輸入後面。-threads 1：每張圖只用一條解碼執行緒，句數多時
+    // 不讓執行緒數爆量（手機實測 340 句會閃退，見 docs/verified.md）
+    for (final text in texts) ...['-threads', '1', '-i', text.path],
+    '-filter_complex', _filterGraph(sources, canvas, texts),
     '-map', '[v]',
     '-map', '[a]',
     ..._videoOptions(encoder, bitrate),
@@ -200,7 +240,11 @@ List<int> exportFrameCounts(List<Clip> clips) {
 
 /// 每段：影像換幀率、切長度、縮放加黑邊；聲音統一格式、補滿或切到同樣長度。
 /// 最後全部接起來成為 [v]、[a]。
-String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
+String _filterGraph(
+  List<ExportSource> sources,
+  ExportCanvas canvas,
+  List<ExportTextImage> texts,
+) {
   final w = canvas.width;
   final h = canvas.height;
   const audioFormat = 'aformat=sample_fmts=fltp:channel_layouts=stereo';
@@ -275,7 +319,22 @@ String _filterGraph(List<ExportSource> sources, ExportCanvas canvas) {
     );
     pairs.write('[v$i][a$i]');
   }
-  parts.add('${pairs}concat=n=${sources.length}:v=1:a=1[v][a]');
+  if (texts.isEmpty) {
+    parts.add('${pairs}concat=n=${sources.length}:v=1:a=1[v][a]');
+    return parts.join(';');
+  }
+  // 接起來後，文字一句一句疊上去（先疊的在下面）。疊完再明確轉一次 tv、yuv420p
+  parts.add('${pairs}concat=n=${sources.length}:v=1:a=1[cv][a]');
+  var previous = 'cv';
+  for (var k = 0; k < texts.length; k++) {
+    final text = texts[k];
+    parts.add(
+      '[$previous][${nextInput + k}:v]overlay=${text.x}:${text.y}:'
+      "enable='between(n,${text.start},${text.end - 1})'[o$k]",
+    );
+    previous = 'o$k';
+  }
+  parts.add('[$previous]$_toTv[v]');
   return parts.join(';');
 }
 
@@ -379,6 +438,19 @@ void _checkInputPath(String path, {required int index}) {
   }
   if (path.contains('\u0000')) {
     throw ArgumentError('第 ${index + 1} 段的路徑含有空字元，不能使用');
+  }
+}
+
+void _checkTextImage(ExportTextImage text, {required int index}) {
+  final name = '第 ${index + 1} 張文字圖片';
+  if (!text.path.startsWith('/') || text.path.contains('\u0000')) {
+    throw ArgumentError('$name 的路徑不正確：${text.path}');
+  }
+  if (text.width <= 0 || text.height <= 0) {
+    throw ArgumentError('$name 的大小不正確：${text.width}×${text.height}');
+  }
+  if (text.start < 0 || text.end <= text.start) {
+    throw ArgumentError('$name 的時間不正確：${text.start}～${text.end} 格');
   }
 }
 

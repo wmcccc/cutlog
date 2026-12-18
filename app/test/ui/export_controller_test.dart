@@ -131,6 +131,19 @@ void main() {
       expect(env.exporter.calls, isEmpty);
     });
 
+    test('清上次殘留的文字暫存圖片，別的檔案不動', () async {
+      final env = Env();
+      final old = env.write('${env.root.path}/text-tmp/t0.png');
+      final keep = env.write('${env.outDir}/keep.mp4');
+
+      await env.controller.startupCheck();
+
+      expect(old.existsSync(), isFalse);
+      expect(Directory('${env.root.path}/text-tmp').existsSync(), isFalse);
+      expect(keep.existsSync(), isTrue);
+      expect(env.notes, isEmpty);
+    });
+
     test('建匯出資料夾、清暫存檔、清相簿半成品、列出還沒存的', () async {
       final env = Env();
       final temp = env.write('${env.outDir}/a.cutlog-tmp.mp4');
@@ -257,6 +270,43 @@ void main() {
       await done.done;
 
       expect(env.exporter.clips.map((c) => c.file), [pathA, '/data/b.mp4']);
+    });
+
+    test('時間軸上的文字一起交給匯出器（漏接的話影片會沒有字、也不報錯）', () async {
+      final env = Env();
+      await env.ready();
+      await env.container
+          .read(timelineControllerProvider.notifier)
+          .addText(0, text: '哈囉');
+      await env.container
+          .read(timelineControllerProvider.notifier)
+          .addText(30, text: '再見');
+
+      final done = await env.start();
+      env.exporter.succeed();
+      await done.done;
+
+      expect(env.exporter.texts.map((t) => t.text), ['哈囉', '再見']);
+    });
+
+    test('沒有文字：交給匯出器的文字是空的', () async {
+      final env = Env();
+      await env.ready();
+      final done = await env.start();
+      env.exporter.succeed();
+      await done.done;
+      expect(env.exporter.texts, isEmpty);
+    });
+
+    test('影片做好了但文字暫存圖片刪不掉：顯示完整原因，匯出仍算成功', () async {
+      final env = Env();
+      await env.ready();
+      final done = await env.start();
+      env.exporter.succeed(textCleanupFailure: '刪不掉文字暫存資料夾 /x/text-tmp：boom');
+      await done.done;
+      expect(env.problems, contains('/x/text-tmp'));
+      expect(env.problems, contains('boom'));
+      expect(env.state.message, contains('content://media/1'));
     });
 
     test('按下去：整條預覽暫停、縮圖暫停；做完縮圖繼續、不自動接著播', () async {
