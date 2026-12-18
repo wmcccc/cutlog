@@ -152,8 +152,8 @@ class JsonFields {
   String _font(String fallback) {
     if (!has('font')) return fallback;
     final value = data['font'];
-    if (value is! String || !textFonts.contains(value)) {
-      error('$who的 font 不認識：$value（只能是 ${textFonts.join('、')}）');
+    if (value is! String || !isFontId(value)) {
+      error('$who的 font 不認識：$value（只能是 $defaultTextFont 或 u_ 加小寫 16 進位的匯入字型）');
     }
     return value;
   }

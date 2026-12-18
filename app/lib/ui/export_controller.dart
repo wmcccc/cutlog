@@ -11,6 +11,7 @@ import '../media/exporter.dart';
 import '../media/gallery_saver.dart';
 import '../media/video_info.dart';
 import 'capture_times.dart';
+import 'font_controller.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'thumbs_controller.dart';
@@ -53,7 +54,12 @@ class ExportState {
 }
 
 final exporterProvider = Provider<Exporter>(
-  (ref) => Exporter(ref.watch(mediaRunnerProvider)),
+  (ref) => Exporter(
+    ref.watch(mediaRunnerProvider),
+    // 匯出遇到不能畫的字型一定停下來（不會默默換成思源黑體）
+    fontProblem: (font) =>
+        ref.read(fontControllerProvider.notifier).problemFor(font),
+  ),
 );
 
 final galleryWriterProvider = Provider<GalleryWriter>(
@@ -244,6 +250,9 @@ class ExportController extends Notifier<ExportState> {
               '第 ${cue.clip + 1} 段（${clips[cue.clip].file}）：${cue.error}',
         ];
       }
+      // 匯入的字型要先讀完，不然會把還在載入的字型當成不見而擋下
+      await ref.read(fontControllerProvider.notifier).ensureLoaded();
+      if (!ref.mounted) return;
       result = await exporter.export(
         clips,
         texts: timeline.texts,

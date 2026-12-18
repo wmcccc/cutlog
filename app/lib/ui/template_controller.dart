@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/text_font.dart';
 import '../logic/text_item.dart';
 import '../logic/text_template.dart';
 import '../logic/timeline_json.dart';
@@ -93,6 +94,18 @@ class TemplateController extends Notifier<TemplateState> {
       _change('更新模板失敗', (d) => d.update(name, look));
 
   Future<bool> delete(String name) => _change('刪除模板失敗', (d) => d.delete(name));
+
+  /// 刪掉匯入的字型時：模板裡用它的換成思源黑體。
+  /// 模板存檔讀不懂時略過（它本來就一個都讀不出來，只能先清空）；
+  /// 其他讀寫失敗丟錯，由呼叫的人顯示。
+  Future<void> replaceFont(String id) async {
+    await ensureLoaded();
+    if (state.broken) return;
+    final data = await ref
+        .read(templateStoreProvider)
+        .change((d) => replaceFontInTemplates(d, id));
+    if (ref.mounted) state = state.copyWith(data: data, error: null);
+  }
 
   /// 設定目前模板（null＝預設樣式）。
   Future<bool> use(String? name) =>

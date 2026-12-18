@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/clip.dart';
 import '../logic/edit_history.dart';
 import '../logic/recover_recordings.dart';
+import '../logic/text_font.dart';
 import '../logic/text_item.dart';
 import '../logic/timeline.dart' show sameClips;
 import '../logic/timeline_data.dart';
@@ -271,10 +272,22 @@ class TimelineController extends Notifier<TimelineState> {
       if (ref.mounted) notes.add('讀不到保留中的相簿權限：$e\n$stack');
       return;
     }
+    // 匯入的字型檔也靠這種權限讀：清單讀不到就不知道哪些是字型，寧可一個都不放
+    final Set<String> fontUris;
+    try {
+      fontUris = {
+        for (final f in await ref.read(fontStoreProvider).load()) f.uri,
+      };
+    } catch (e, stack) {
+      if (ref.mounted) {
+        notes.add('讀不到匯入字型的清單，為了不放掉字型檔的讀取權限，這次一個權限都不放：$e\n$stack');
+      }
+      return;
+    }
     for (final uri in held) {
       // 超時後整理已經結束，使用者可能正在匯入，不能再放
       if (!ref.mounted || !state.organizing) return;
-      if (used.contains(uri)) continue;
+      if (used.contains(uri) || fontUris.contains(uri)) continue;
       try {
         await content.release(uri);
       } catch (e, stack) {
@@ -402,6 +415,23 @@ class TimelineController extends Notifier<TimelineState> {
   /// 改時間戳的開關或樣式（算一個復原步驟；設定沒變不留紀錄）。
   Future<TimelineData> setTimestamp(TimestampSettings settings) =>
       _edit((d) => d.withTimestamp(settings));
+
+  /// 刪掉匯入的字型時：時間軸裡用它的文字和時間戳換成思源黑體，
+  /// 復原紀錄的每一步也換掉（所以按復原拿不回已刪的字型）。
+  /// 這不算一個復原步驟。寫入失敗時丟錯，什麼都沒換。
+  Future<void> replaceFont(String id) {
+    final store = ref.read(timelineStoreProvider);
+    return _run(() async {
+      final data = await store.changeData((d) => replaceFontInTimeline(d, id));
+      _history.mapAll((d) => replaceFontInTimeline(d, id));
+      _set(
+        clips: data.clips,
+        texts: data.texts,
+        timestamp: data.timestamp,
+        error: null,
+      );
+    });
+  }
 
   /// 回到上一步／重做；沒得做時什麼都不做。寫入失敗時丟錯，紀錄不變。
   Future<void> undo() =>

@@ -86,10 +86,21 @@ const tempSuffix = '.cutlog-tmp.mp4';
 /// 匯出：先寫暫存檔，驗證通過才改成正式檔名。
 ///
 /// 硬體編碼失敗（不是使用者取消）就改用 x264 重跑。
+String? _noFontProblem(String font) => null;
+
 class Exporter {
-  Exporter(this.runner, {this.writeText = writeTextPng});
+  Exporter(
+    this.runner, {
+    this.writeText = writeTextPng,
+    this.fontProblem = _noFontProblem,
+  });
 
   final MediaRunner runner;
+
+  /// 問一個字型能不能畫：能畫回傳 null，不能畫回傳完整原因（原檔不見、還沒載入…）。
+  /// 匯出遇到不能畫的字型一定停下來，不會默默改用思源黑體。
+  /// 預設什麼都不擋（單元測試用）；app 裡由 `exporterProvider` 接上真的字型狀態。
+  final String? Function(String font) fontProblem;
 
   /// 把一句文字畫成 PNG 檔；測試時換成假的。
   final TextPngWriter writeText;
@@ -310,6 +321,7 @@ class Exporter {
     } on TextException catch (e) {
       throw ExportException(e.message);
     }
+    _checkFonts(cues, texts, stampCues, stampLook);
     if (cues.length > maxExportTexts) {
       throw ExportException(
         '匯出的文字有 ${cues.length} 句，一次最多 $maxExportTexts 句'
@@ -400,6 +412,34 @@ class Exporter {
       );
     }
     return images;
+  }
+
+  /// 每一句文字（包括整張在畫面外、不會畫的）和時間戳用的字型都要能畫，
+  /// 不能的一次列完（哪幾句、完整原因）再停下來。
+  void _checkFonts(
+    List<ExportTextCue> cues,
+    List<TextItem> texts,
+    List<ExportStampCue> stampCues,
+    TextLook stampLook,
+  ) {
+    final lines = <String>[];
+    for (final cue in cues) {
+      final text = texts[cue.index];
+      final problem = fontProblem(text.look.font);
+      if (problem != null) {
+        lines.add(
+          '第 ${cue.index + 1} 句文字「${text.text}」用的字型 ${text.look.font}：$problem',
+        );
+      }
+    }
+    if (stampCues.isNotEmpty) {
+      final problem = fontProblem(stampLook.font);
+      if (problem != null) {
+        lines.add('時間戳用的字型 ${stampLook.font}：$problem');
+      }
+    }
+    if (lines.isEmpty) return;
+    throw ExportException('有字型讀不到，不能匯出（不會偷偷換成思源黑體）：\n${lines.join('\n')}');
   }
 
   /// 依序試硬體編碼、x264，成功就發佈成品。

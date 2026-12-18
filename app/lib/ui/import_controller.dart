@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/app_database.dart';
+import '../data/font_store.dart';
 import '../data/template_store.dart';
 import '../data/timeline_store.dart';
 import '../logic/clip.dart';
@@ -109,6 +110,11 @@ final timelineStoreProvider = Provider<TimelineStore>(
 /// 文字模板的存檔（跟時間軸同一個資料庫、不同列）。
 final templateStoreProvider = Provider<TemplateStore>(
   (ref) => TemplateStore(ref.watch(appDatabaseProvider)),
+);
+
+/// 匯入字型的清單存檔（同一個資料庫的第 7 列）。
+final fontStoreProvider = Provider<FontStore>(
+  (ref) => FontStore(ref.watch(appDatabaseProvider)),
 );
 
 /// 開 app 時發現、要讓使用者知道的事。

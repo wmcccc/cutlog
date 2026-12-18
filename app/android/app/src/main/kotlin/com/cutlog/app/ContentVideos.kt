@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.media.ExifInterface
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.system.Os
 import android.util.Log
 import io.flutter.plugin.common.MethodCall
@@ -26,6 +27,10 @@ class ContentVideos(
         const val CHANNEL = "cutlog/content_videos"
         private const val TAG = "ContentVideos"
         private const val PICK_REQUEST = 7301
+        private const val FONT_REQUEST = 7302
+
+        // 字型檔一次整個讀進記憶體，太大的不收（思源黑體一種字重約 5.6 MB）
+        private const val MAX_FONT_BYTES = 100L * 1024 * 1024
 
         // 打開檔案可能很久（例如影片在雲端），不能卡住畫面
         private val worker = Executors.newCachedThreadPool()
@@ -35,9 +40,15 @@ class ContentVideos(
     /** 正在開著相簿、還沒回覆的那一次。 */
     private var picking: MethodChannel.Result? = null
 
+    /** 正在開著檔案挑選畫面（選字型）、還沒回覆的那一次。 */
+    private var pickingFont: MethodChannel.Result? = null
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "pick" -> pick(result)
+            "pickFont" -> pickFont(result)
+            "displayName" -> run(result) { displayName(uriOf(call)) }
+            "readBytes" -> run(result) { readBytes(uriOf(call)) }
             "take" -> run(result) {
                 activity.contentResolver.takePersistableUriPermission(
                     uriOf(call),
@@ -123,6 +134,58 @@ class ContentVideos(
         }
     }
 
+    /** 檔案的顯示名稱（含副檔名）；系統沒給就是 null。 */
+    private fun displayName(uri: Uri): String? =
+        activity.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** 把整個檔案讀進來（字型用）；超過 [MAX_FONT_BYTES] 或打不開就丟錯。 */
+    private fun readBytes(uri: Uri): ByteArray {
+        val input = activity.contentResolver.openInputStream(uri)
+            ?: throw FileNotFoundException("系統打不開：$uri")
+        input.use {
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = it.read(buffer)
+                if (n < 0) break
+                if (out.size() + n > MAX_FONT_BYTES) {
+                    throw java.io.IOException("檔案超過 ${MAX_FONT_BYTES / 1024 / 1024} MB，不是一般的字型檔：$uri")
+                }
+                out.write(buffer, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
+    /** 開檔案挑選畫面選一個字型檔，回傳位置；按取消是 null。 */
+    private fun pickFont(result: MethodChannel.Result) {
+        if (pickingFont != null) {
+            result.error("BUSY", "檔案挑選畫面已經開著了", null)
+            return
+        }
+        // 字型檔的類型各家寫法不一（font/ttf、application/octet-stream…），所以不限類型
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
+        pickingFont = result
+        try {
+            activity.startActivityForResult(intent, FONT_REQUEST)
+        } catch (e: Exception) {
+            pickingFont = null
+            fail(result, e)
+        }
+    }
+
     private fun uriOf(call: MethodCall): Uri =
         Uri.parse(requireNotNull(call.argument<String>("uri")) { "沒有給 uri" })
 
@@ -157,6 +220,21 @@ class ContentVideos(
 
     /** 是選片的結果就處理掉並回傳 true。 */
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == FONT_REQUEST) {
+            val fontResult = pickingFont ?: run {
+                Log.w(TAG, "收到選字型的結果，但沒有人在等（結果碼 $resultCode）：$data")
+                return true
+            }
+            pickingFont = null
+            val fontUri = data?.data
+            when {
+                resultCode == Activity.RESULT_CANCELED -> fontResult.success(null)
+                resultCode == Activity.RESULT_OK && fontUri != null ->
+                    fontResult.success(fontUri.toString())
+                else -> fontResult.error("PICK", "選字型沒有拿到檔案（結果碼 $resultCode，$data）", null)
+            }
+            return true
+        }
         if (requestCode != PICK_REQUEST) return false
         val result = picking ?: run {
             // 選片途中畫面被系統收掉過：等結果的那一份已經不在了。

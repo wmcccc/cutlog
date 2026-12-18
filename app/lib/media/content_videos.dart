@@ -36,6 +36,23 @@ class ContentVideos {
   /// 開相簿選一支影片；按取消回傳 null。
   Future<String?> pick() => _channel.invokeMethod<String>('pick');
 
+  /// 開檔案挑選畫面選一個字型檔，回傳位置；按取消回傳 null。
+  /// 已經開著時丟 [PlatformException]（代碼 BUSY）。
+  Future<String?> pickFont() => _channel.invokeMethod<String>('pickFont');
+
+  /// 檔案的顯示名稱（含副檔名）；系統沒給回傳 null。
+  Future<String?> displayName(String uri) =>
+      _channel.invokeMethod<String>('displayName', {'uri': uri});
+
+  /// 把整個檔案讀進來（字型用）；打不開或太大丟 [PlatformException]。
+  Future<Uint8List> readBytes(String uri) async {
+    final bytes = await _channel.invokeMethod<Uint8List>('readBytes', {
+      'uri': uri,
+    });
+    if (bytes == null) throw StateError('讀檔案：原生沒有回傳內容\n$uri');
+    return bytes;
+  }
+
   /// 系統說這個位置是什麼類型（例：`image/jpeg`、`video/mp4`）；系統不知道就是 null。
   Future<String?> mimeType(String uri) =>
       _channel.invokeMethod<String>('mimeType', {'uri': uri});

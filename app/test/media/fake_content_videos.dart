@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:app/media/content_videos.dart';
 
@@ -34,6 +35,45 @@ class FakeContentVideos implements ContentVideos {
 
   @override
   Future<String?> pick() async => picked;
+
+  /// 選字型：下一次選到的位置（null＝按取消）和錯誤。
+  String? pickedFont;
+  Object? pickFontError;
+  int pickFontCalls = 0;
+
+  /// 不是 null 時，選字型要等它放行（測「匯入中」）。
+  Completer<void>? pickFontGate;
+
+  /// 位置 → 檔案內容和顯示名稱；沒設的當作打不開。
+  final fileBytes = <String, Uint8List>{};
+  final names = <String, String?>{};
+  Object? readError;
+  Object? nameError;
+  final readCalls = <String>[];
+
+  @override
+  Future<String?> pickFont() async {
+    pickFontCalls++;
+    final gate = pickFontGate;
+    if (gate != null) await gate.future;
+    if (pickFontError case final e?) throw e;
+    return pickedFont;
+  }
+
+  @override
+  Future<String?> displayName(String uri) async {
+    if (nameError case final e?) throw e;
+    return names[uri];
+  }
+
+  @override
+  Future<Uint8List> readBytes(String uri) async {
+    readCalls.add(uri);
+    if (readError case final e?) throw e;
+    final bytes = fileBytes[uri];
+    if (bytes == null) throw StateError('打不開 $uri');
+    return bytes;
+  }
 
   @override
   Future<String?> mimeType(String uri) async {

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timestamp.dart';
+import 'package:app/media/text_fonts.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
 import 'package:app/ui/sequence_controller.dart';
@@ -30,6 +31,8 @@ const clipB = Clip(file: '/data/b.mp4', start: 60, end: 600);
 
 late FakeTimelineStore store;
 late FakeTemplateStore templateStore;
+late FakeFontStore fontStore;
+late FakeContentVideos fontContent;
 
 Future<void> openEditor(
   WidgetTester tester, {
@@ -37,10 +40,18 @@ Future<void> openEditor(
   List<TextItem> texts = const [],
   Size screen = const Size(800, 1600),
   FakeTemplateStore? templates,
+  FakeFontStore? fonts,
+  FakeContentVideos? content,
   FakeCaptureReader? captureTimes,
   TimestampSettings stamp = const TimestampSettings(),
 }) async {
   templateStore = templates ?? FakeTemplateStore();
+  fontStore = fonts ?? FakeFontStore();
+  fontContent = content ?? FakeContentVideos();
+  // 畫面測試在假時鐘裡，真的載入字型會卡住；載入改成立刻成功
+  final realLoad = loadedFonts.loadFunction;
+  loadedFonts.loadFunction = (family, bytes) async {};
+  addTearDown(() => loadedFonts.loadFunction = realLoad);
   store = FakeTimelineStore()
     ..stored = clips
     ..storedTexts = texts
@@ -65,8 +76,9 @@ Future<void> openEditor(
         ...trimOverrides(
           store: store,
           templates: templateStore,
+          fonts: fontStore,
           captureTimes: captureTimes,
-          content: FakeContentVideos(),
+          content: fontContent,
           sequencePlayers: players,
         ),
         fakeExport(),

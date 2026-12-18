@@ -8,52 +8,7 @@ import 'package:app/media/text_render.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 圖的像素（RGBA，一格 4 個位元組）。
-class Pixels {
-  Pixels(this.width, this.height, this.bytes);
-
-  final int width;
-  final int height;
-  final Uint8List bytes;
-
-  int alpha(int x, int y) => bytes[(y * width + x) * 4 + 3];
-
-  /// 有不透明像素的最左、最右一欄；沒有就 null。
-  (int, int)? opaqueColumns() {
-    int? left;
-    int? right;
-    for (var x = 0; x < width; x++) {
-      for (var y = 0; y < height; y++) {
-        if (alpha(x, y) > 0) {
-          left ??= x;
-          right = x;
-          break;
-        }
-      }
-    }
-    return left == null ? null : (left, right!);
-  }
-
-  bool get hasOpaque {
-    for (var i = 3; i < bytes.length; i += 4) {
-      if (bytes[i] == 255) return true;
-    }
-    return false;
-  }
-}
-
-Future<Pixels> pixelsOf(ui.Image image) async {
-  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  return Pixels(image.width, image.height, data!.buffer.asUint8List());
-}
-
-Future<Pixels> draw(
-  String text,
-  TextLook look, {
-  double scale = 1,
-  String? family = 'notoSansTC',
-}) async =>
-    pixelsOf(await renderTextImage(text, look, scale: scale, family: family));
+import 'text_render_draw.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -298,13 +253,6 @@ void main() {
       expect(layout.height, greaterThan(0));
       final image = await renderTextImage('😀', long, scale: 1);
       expect(image.width, greaterThan(0));
-    });
-
-    test('字型檔真的有被用到：同一句用思源黑體和預設字型畫出來不一樣', () async {
-      const look = TextLook(shadow: false);
-      final noto = await draw('中文字', look, family: 'notoSansTC');
-      final fallback = await draw('中文字', look, family: null);
-      expect(noto.bytes, isNot(fallback.bytes));
     });
 
     test('字型名稱不是思源黑體：丟錯，不默默換字型', () {

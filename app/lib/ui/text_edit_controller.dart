@@ -488,6 +488,21 @@ class TextEditController extends Notifier<TextEditState> {
 
   // ───────── 樣式（草稿，放開才存）─────────
 
+  /// 刪掉匯入的字型時：[changeTimeline] 把時間軸裡用 [id] 的換成思源黑體。
+  /// 時間軸一變，[_follow] 會丟掉編輯中還沒按 ✓ 的草稿；這裡先記下，換完放回去，
+  /// 草稿用到 [id] 的也換成思源黑體（不然按 ✓ 會存回已刪的字型，改的東西也不會白白不見）。
+  Future<void> keepDraftWhileReplacingFont(
+    String id,
+    Future<void> Function() changeTimeline,
+  ) async {
+    final draft = state.draft;
+    await changeTimeline();
+    if (draft == null || (state.selected == null && !state.stamp)) return;
+    state = state.copyWith(
+      draft: draft.font == id ? draft.copyWith(font: defaultTextFont) : draft,
+    );
+  }
+
   /// 拖動中：預覽照 [look] 畫。超出範圍的值停在邊界。沒選取時丟 [StateError]。
   void previewLook(TextLook look) {
     if (state.selected == null && !state.stamp) {

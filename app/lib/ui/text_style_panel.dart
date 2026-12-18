@@ -10,8 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/text_color.dart';
+import '../logic/text_font.dart';
 import '../logic/text_item.dart';
 import '../logic/timestamp.dart';
+import '../media/text_fonts.dart';
+import 'font_controller.dart';
+import 'font_problem_mark.dart';
 import 'template_controller.dart';
 import 'text_edit_controller.dart';
 import 'timeline_controller.dart';
@@ -26,7 +30,7 @@ const List<int> _swatches = [
   0xE1BEE7, 0xBA68C8, 0x8E24AA, 0x5E35B1, 0x311B92, // 紫
 ];
 
-enum _Tab { color, layout, template }
+enum _Tab { color, layout, font, template }
 
 enum _Sub { text, shadow }
 
@@ -53,9 +57,10 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
   void initState() {
     super.initState();
     // 讀模板存檔（讀過就不再讀）；放到畫面建好之後，免得在建構中改 provider
-    Future.microtask(
-      () => ref.read(templateControllerProvider.notifier).ensureLoaded(),
-    );
+    Future.microtask(() {
+      ref.read(templateControllerProvider.notifier).ensureLoaded();
+      ref.read(fontControllerProvider.notifier).ensureLoaded();
+    });
   }
 
   // 拖調色盤時另外記著：灰色、黑色換算回來會丟掉色相，用這份保住
@@ -87,6 +92,7 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
         : switch (_tab) {
             _Tab.color => _colorPage(look, preview),
             _Tab.layout => _layoutPage(look, preview),
+            _Tab.font => _fontPage(look, preview),
             _Tab.template => _templatePage(look),
           };
 
@@ -171,6 +177,13 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
             tooltip: '排版',
           ),
           icon(
+            'style-tab-font',
+            Icons.text_fields,
+            () => setState(() => _tab = _Tab.font),
+            selected: _tab == _Tab.font,
+            tooltip: '字型',
+          ),
+          icon(
             'style-tab-template',
             Icons.bookmarks,
             () => setState(() => _tab = _Tab.template),
@@ -187,6 +200,153 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
         ],
       ),
     );
+  }
+
+  // ───────── 字型頁 ─────────
+
+  Widget _fontPage(
+    TextLook look,
+    void Function(TextLook Function(TextLook)) preview,
+  ) {
+    final fonts = ref.watch(fontControllerProvider);
+    final controller = ref.read(fontControllerProvider.notifier);
+    final error = Theme.of(context).colorScheme.error;
+    final names = displayNames(fonts.fonts);
+
+    Widget row({
+      required String id,
+      required String name,
+      Widget? trailing,
+      String? problem,
+    }) {
+      final selected = look.font == id;
+      return GestureDetector(
+        key: ValueKey('font-$id'),
+        behavior: HitTestBehavior.opaque,
+        // 不能用的字型不能選（點紅色 ! 看原因）；但還是要接住這一下，
+        // 不然點擊會穿到下面的預覽，被當成「點空白處」把面板收掉
+        onTap: problem == null
+            ? () => preview((l) => l.copyWith(font: id))
+            : () {},
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF8A8A8A),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? Colors.white : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Row(
+            children: [
+              if (selected) const Icon(Icons.check, color: Colors.white),
+              if (selected) const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: problem == null ? Colors.white : Colors.white70,
+                    fontSize: 20,
+                    // 名字用自己的字型畫；沒載入的就用思源黑體
+                    fontFamily: loadedFonts.familyFor(id),
+                    fontFamilyFallback: const [defaultTextFont],
+                  ),
+                ),
+              ),
+              if (problem != null)
+                FontProblemMark(
+                  key: ValueKey('font-problem-row-$id'),
+                  what: '字型「$name」',
+                  problem: problem,
+                ),
+              ?trailing,
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (fonts.error case final e?) ...[
+            SelectableText(
+              e,
+              key: const ValueKey('font-error'),
+              style: TextStyle(color: error),
+            ),
+            if (fonts.broken)
+              TextButton(
+                key: const ValueKey('font-clear'),
+                onPressed: () async {
+                  if (await _confirm(
+                    '要清空匯入字型的清單重新開始嗎？壞掉的存檔會被刪掉。'
+                    '手機裡的字型檔不會被刪。',
+                  )) {
+                    await controller.clear();
+                  }
+                },
+                child: const Text('清空字型清單'),
+              ),
+          ],
+          if (fonts.notice case final n?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                n,
+                key: const ValueKey('font-notice'),
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          row(id: defaultTextFont, name: '思源黑體'),
+          for (var i = 0; i < fonts.fonts.length; i++)
+            row(
+              id: fonts.fonts[i].id,
+              name: names[i],
+              problem: controller.markFor(fonts.fonts[i].id),
+              trailing: IconButton(
+                key: ValueKey('font-delete-${fonts.fonts[i].id}'),
+                tooltip: '刪除這個字型',
+                color: Colors.white,
+                icon: const Icon(Icons.delete_outline),
+                onPressed: fonts.busy
+                    ? null
+                    : () => _deleteFont(fonts.fonts[i], names[i]),
+              ),
+            ),
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            key: const ValueKey('font-import'),
+            onPressed: fonts.busy ? null : controller.importFont,
+            icon: const Icon(Icons.add),
+            label: const Text('匯入字型'),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '可匯入 .ttf、.otf、.ttc、.woff。.ttc 只用裡面第一個字型。'
+            '字型檔留在手機原處、不會複製；原檔被刪掉或搬走，'
+            '用到它的文字會標紅色 !，匯出時會被擋下來。',
+            style: TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteFont(ImportedFont font, String name) async {
+    final controller = ref.read(fontControllerProvider.notifier);
+    final u = controller.usageOf(font.id);
+    final using = u.isUnused
+        ? '目前沒有文字、模板、時間戳用到它。'
+        : '用到它的 ${[if (u.texts > 0) '${u.texts} 句文字', if (u.templates > 0) '${u.templates} 個模板', if (u.timestamp) '時間戳'].join('、')}會改成思源黑體，按復原也拿不回來。';
+    if (!await _confirm('要刪掉字型「$name」嗎？\n$using\n手機裡的字型檔不會被刪。')) return;
+    await controller.delete(font.id);
   }
 
   // ───────── 顏色頁 ─────────

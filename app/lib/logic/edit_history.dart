@@ -36,6 +36,15 @@ class EditHistory {
     _undo.add(current);
   }
 
+  /// 紀錄裡的每一步都用 [change] 換過（刪字型時把用到它的文字換成思源黑體）。
+  void mapAll(TimelineData Function(TimelineData) change) {
+    for (final list in [_undo, _redo]) {
+      for (var i = 0; i < list.length; i++) {
+        list[i] = change(list[i]);
+      }
+    }
+  }
+
   void clear() {
     _undo.clear();
     _redo.clear();

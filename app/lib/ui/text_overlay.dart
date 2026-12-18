@@ -16,6 +16,8 @@ import '../logic/text_visibility.dart';
 import '../logic/timeline_data.dart';
 import '../media/text_render.dart';
 import 'capture_times.dart';
+import 'font_controller.dart';
+import 'font_problem_mark.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'text_edit_controller.dart';
@@ -45,7 +47,10 @@ class TextOverlayItem {
 
 /// 照畫的順序畫（後面的蓋在前面）。排版和畫法跟匯出同一套（`text_render.dart`）。
 class TextOverlayPainter extends CustomPainter {
-  const TextOverlayPainter(this.items, this.frame);
+  const TextOverlayPainter(this.items, this.frame, [this.fontsRevision = 0]);
+
+  /// 匯入的字型載好（或讀不到）時會變，畫面要重畫（字型不是 [items] 的一部分）。
+  final int fontsRevision;
 
   final List<TextOverlayItem> items;
 
@@ -62,6 +67,7 @@ class TextOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(TextOverlayPainter old) =>
       old.frame != frame ||
+      old.fontsRevision != fontsRevision ||
       old.items.length != items.length ||
       [for (var i = 0; i < items.length; i++) items[i] != old.items[i]]
           .any((changed) => changed);
@@ -90,6 +96,15 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
   Timer? _tapTimer;
 
   @override
+  void initState() {
+    super.initState();
+    // 匯入的字型要讀好才畫得對；開 app 時 main.dart 已經叫過，這裡是保險（叫幾次都只讀一次）
+    Future.microtask(
+      () => ref.read(fontControllerProvider.notifier).ensureLoaded(),
+    );
+  }
+
+  @override
   void dispose() {
     _tapTimer?.cancel();
     super.dispose();
@@ -105,6 +120,13 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
     );
     final times = ref.watch(captureTimesProvider);
     final edit = ref.watch(textEditControllerProvider);
+    final fontState = ref.watch(fontControllerProvider);
+    final fontsRevision = Object.hash(
+      fontState.loaded,
+      fontState.fonts.length,
+      Object.hashAll(fontState.problems.keys),
+    );
+    final fontController = ref.read(fontControllerProvider.notifier);
     final data = TimelineData(clips: clips, texts: texts);
     final shown = textsShownAt(data, frame);
     final selected = edit.selected;
@@ -162,7 +184,7 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                 child: CustomPaint(
                   key: const ValueKey('text-overlay'),
                   size: size,
-                  painter: TextOverlayPainter(items, size),
+                  painter: TextOverlayPainter(items, size, fontsRevision),
                 ),
               ),
               // 每句一個點得到的框，後畫的在上面，點下去選到看得到的那句
@@ -174,6 +196,20 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                   size,
                   selected: isSelected(item),
                 ),
+              // 字型不能用的那句：旁邊標紅「!」（預覽暫時用思源黑體畫）
+              for (final item in items)
+                if (fontController.markFor(item.look.font) case final problem?)
+                  Positioned(
+                    left: boxOf(item).left,
+                    top: boxOf(item).top,
+                    child: FontProblemMark(
+                      key: ValueKey('font-problem-${item.index}'),
+                      what: item.index == stampIndex
+                          ? '時間戳'
+                          : '第 ${item.index + 1} 句文字',
+                      problem: problem,
+                    ),
+                  ),
               for (final item in items)
                 if (isSelected(item)) ...[
                   ..._handles(controller, item, boxOf(item), size),

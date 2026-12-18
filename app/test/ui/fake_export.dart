@@ -14,6 +14,10 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 
 /// 假匯出：什麼時候做完、結果是什麼，都由測試控制。
 class FakeExporter implements Exporter {
+  @override
+  String? Function(String font) get fontProblem =>
+      (_) => null;
+
   final calls = <String>[];
   final clips = <Clip>[];
   int cancelCalls = 0;

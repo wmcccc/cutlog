@@ -31,6 +31,38 @@ void main() {
     expect(calls.single.method, 'pick');
   });
 
+  test('選字型：回傳位置、按取消是 null、錯誤原樣往上丟', () async {
+    reply = (_) async => 'content://docs/f1';
+    expect(await videos.pickFont(), 'content://docs/f1');
+    expect(calls.single.method, 'pickFont');
+    reply = (_) async => null;
+    expect(await videos.pickFont(), isNull);
+    reply = (_) async => throw PlatformException(code: 'BUSY', message: '忙');
+    await expectLater(videos.pickFont(), throwsA(isA<PlatformException>()));
+  });
+
+  test('字型檔的顯示名稱和內容：帶著位置問原生', () async {
+    reply = (c) async =>
+        c.method == 'displayName' ? '手寫.ttf' : Uint8List.fromList([1, 2, 3]);
+    expect(await videos.displayName('content://docs/f1'), '手寫.ttf');
+    expect(await videos.readBytes('content://docs/f1'), [1, 2, 3]);
+    expect(calls.map((c) => c.method), ['displayName', 'readBytes']);
+    expect(calls.last.arguments, {'uri': 'content://docs/f1'});
+  });
+
+  test('讀字型檔：原生沒回傳內容丟 StateError，原生失敗丟 PlatformException', () async {
+    await expectLater(
+      videos.readBytes('content://x'),
+      throwsA(isA<StateError>()),
+    );
+    reply = (_) async =>
+        throw PlatformException(code: 'IOException', message: '太大');
+    await expectLater(
+      videos.readBytes('content://x'),
+      throwsA(isA<PlatformException>()),
+    );
+  });
+
   test('選片按取消：null', () async {
     expect(await videos.pick(), isNull);
   });

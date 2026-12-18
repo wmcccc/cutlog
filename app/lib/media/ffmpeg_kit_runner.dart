@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit_config.dart';
@@ -7,6 +8,7 @@ import 'package:ffmpeg_kit_flutter_new_min_gpl/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/session.dart';
 
+import 'app_directory.dart';
 import 'content_videos.dart';
 import 'media_runner.dart';
 
@@ -50,12 +52,42 @@ class FfmpegKitRunner implements MediaRunner {
     );
   }
 
+  /// ffprobe 的結果寫進檔案再讀（`-o`），不從執行紀錄撈。
+  ///
+  /// 紀錄的詳細程度是整個 app 共用的：每次有別的 FFmpeg 指令開始跑，就把它
+  /// 重設回「一般資訊」，這時跑到一半的 ffprobe 會多印 `Input #0, …` 說明，
+  /// 跟 JSON 混在一起讀不出來（2026-12-18 手機重開機後，時間戳每次都出現）。
+  /// 寫到檔案就不受影響。
   @override
   Future<MediaResult> runFfprobe(List<String> arguments) async {
-    final args = List<String>.of(arguments);
-    final session = await FFprobeKit.executeWithArguments(args);
-    return _toResult(args, session);
+    final dir = Directory('${await appSupportDirectory()}/probe');
+    await dir.create(recursive: true);
+    final outFile = File('${dir.path}/${_probeCounter++}.out');
+    final args = ['-o', outFile.path, ...arguments];
+    try {
+      final session = await FFprobeKit.executeWithArguments(args);
+      final result = await _toResult(arguments, session);
+      if (!result.success) return result;
+      if (!await outFile.exists()) {
+        return MediaResult(
+          arguments: arguments,
+          returnCode: result.returnCode,
+          success: false,
+          output: 'ffprobe 回報成功，但沒有寫出結果檔：${outFile.path}\n${result.output}',
+        );
+      }
+      return MediaResult(
+        arguments: arguments,
+        returnCode: result.returnCode,
+        success: true,
+        output: await outFile.readAsString(),
+      );
+    } finally {
+      if (await outFile.exists()) await outFile.delete();
+    }
   }
+
+  static int _probeCounter = 0;
 
   static Future<MediaResult> _toResult(
     List<String> args,

@@ -34,7 +34,10 @@ void main() {
       db = AppDatabase(NativeDatabase.memory());
       store = TimelineStore(db);
       container = ProviderContainer.test(
-        overrides: [timelineStoreProvider.overrideWithValue(store)],
+        overrides: [
+          timelineStoreProvider.overrideWithValue(store),
+          fontStoreProvider.overrideWithValue(FakeFontStore()),
+        ],
       );
     });
 
@@ -180,7 +183,10 @@ void main() {
     setUp(() {
       store = FakeTimelineStore();
       container = ProviderContainer.test(
-        overrides: [timelineStoreProvider.overrideWithValue(store)],
+        overrides: [
+          timelineStoreProvider.overrideWithValue(store),
+          fontStoreProvider.overrideWithValue(FakeFontStore()),
+        ],
       );
     });
 

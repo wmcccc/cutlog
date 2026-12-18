@@ -22,6 +22,7 @@ class Harness {
     this.onOutputProbe,
     String? source,
     TextPngWriter? textWriter,
+    String? Function(String font)? fontProblem,
   }) : _customFfmpeg = ffmpeg {
     root = Directory.systemTemp.createTempSync('cutlog_test_');
     Directory('${root.path}/src').createSync();
@@ -32,7 +33,11 @@ class Harness {
     this.sourceJson = sourceJson ?? probeJson();
     this.outputJson = outputJson ?? ((_) => outJson());
     runner = FakeMediaRunner(onFfmpeg: _ffmpeg, onProbe: _probe);
-    exporter = Exporter(runner, writeText: textWriter ?? _fakeTextWriter);
+    exporter = Exporter(
+      runner,
+      writeText: textWriter ?? _fakeTextWriter,
+      fontProblem: fontProblem ?? (_) => null,
+    );
     clip = Clip(file: src, start: 60, end: 300);
     harnesses.add(this);
   }

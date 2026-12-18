@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:app/data/font_store.dart';
 import 'package:app/data/template_store.dart';
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/capture_time.dart';
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/text_font.dart';
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/text_template.dart';
 import 'package:app/logic/timeline.dart';
@@ -56,6 +58,37 @@ class FakeTemplateStore implements TemplateStore {
   @override
   Future<void> clear() async {
     stored = const TemplateData();
+    loadError = null;
+  }
+}
+
+/// 假的字型清單儲存：記在記憶體裡；可以讓讀、存失敗。
+class FakeFontStore implements FontStore {
+  List<ImportedFont> stored = const [];
+  Object? loadError;
+  Object? saveError;
+  int saves = 0;
+
+  @override
+  Future<List<ImportedFont>> load() async {
+    if (loadError case final e?) throw e;
+    return stored;
+  }
+
+  @override
+  Future<List<ImportedFont>> change(
+    List<ImportedFont> Function(List<ImportedFont>) edit,
+  ) async {
+    final changed = edit(await load());
+    if (saveError case final e?) throw e;
+    stored = changed;
+    saves++;
+    return changed;
+  }
+
+  @override
+  Future<void> clear() async {
+    stored = const [];
     loadError = null;
   }
 }
@@ -328,6 +361,7 @@ List<Override> trimOverrides({
   FakeAudioFocus? focus,
 
   FakeTemplateStore? templates,
+  FakeFontStore? fonts,
 
   /// 每支檔案讀到的拍攝時間；不給就都是「沒記時間」。
   FakeCaptureReader? captureTimes,
@@ -352,6 +386,7 @@ List<Override> trimOverrides({
     timelineControllerProvider.overrideWith(ReadyTimelineController.new),
   timelineStoreProvider.overrideWithValue(store ?? FakeTimelineStore()),
   templateStoreProvider.overrideWithValue(templates ?? FakeTemplateStore()),
+  fontStoreProvider.overrideWithValue(fonts ?? FakeFontStore()),
   captureTimeReaderProvider.overrideWithValue(
     captureTimes ?? FakeCaptureReader(),
   ),

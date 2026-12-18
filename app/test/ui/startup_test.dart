@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/text_font.dart';
 import 'package:app/logic/timeline_json.dart';
 import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
@@ -25,6 +26,7 @@ late FakeTimelineStore store;
 late FakeVideoKeeper keeper;
 late FakeContentVideos content;
 late FakeGifPreviewMaker gifs;
+late FakeFontStore fontStore;
 final probed = <String>[];
 
 /// 路徑 → ffprobe 回的 JSON（沒列的當作打不開）。
@@ -49,6 +51,7 @@ ProviderContainer make({Duration timeout = const Duration(seconds: 60)}) {
       videoKeeperProvider.overrideWithValue(keeper),
       contentVideosProvider.overrideWithValue(content),
       gifPreviewMakerProvider.overrideWithValue(gifs),
+      fontStoreProvider.overrideWithValue(fontStore),
       mediaRunnerProvider.overrideWithValue(runner),
       recoveryTimeoutProvider.overrideWithValue(timeout),
     ],
@@ -68,6 +71,7 @@ String secs(double s) => probeJson(duration: s.toStringAsFixed(6));
 void main() {
   setUp(() {
     store = FakeTimelineStore();
+    fontStore = FakeFontStore();
     keeper = FakeVideoKeeper();
     content = FakeContentVideos();
     gifs = FakeGifPreviewMaker();
@@ -435,6 +439,38 @@ void main() {
 
       expect(content.released, isEmpty);
       expect(content.held, {a});
+    });
+
+    test('匯入的字型檔的權限不放：開 app、清空都一樣', () async {
+      const font = 'content://docs/font';
+      store.stored = [of(a)];
+      fontStore.stored = [
+        ImportedFont(id: 'u_1', name: '手寫', uri: font, size: 1),
+      ];
+      content.held.addAll([a, lost, font]);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(content.released, [lost]);
+      expect(content.held, {a, font});
+
+      await controller(c).clear();
+
+      expect(content.held, {font}, reason: '清空時間軸只放影片的權限');
+    });
+
+    test('字型清單讀不到：一個權限都不放（不知道哪些是字型），寫進提示', () async {
+      fontStore.loadError = StateError('字型清單壞 QQ');
+      content.held.addAll([a, lost]);
+      final c = make();
+
+      await controller(c).startup();
+
+      expect(content.released, isEmpty);
+      expect(content.held, {a, lost});
+      expect(notes(c).join('\n'), contains('字型清單壞 QQ'));
+      expect(state(c).ready, isTrue);
     });
 
     test('照片、定格的來源算有在用：權限留著；黑白的空檔名不影響', () async {

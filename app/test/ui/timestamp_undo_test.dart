@@ -34,6 +34,7 @@ void main() {
     container = ProviderContainer.test(
       overrides: [
         timelineStoreProvider.overrideWithValue(store),
+        fontStoreProvider.overrideWithValue(FakeFontStore()),
         videoKeeperProvider.overrideWithValue(FakeVideoKeeper()),
         contentVideosProvider.overrideWithValue(FakeContentVideos()),
         mediaRunnerProvider.overrideWithValue(
