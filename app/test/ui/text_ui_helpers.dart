@@ -28,13 +28,16 @@ const clipA = Clip(file: '/data/a.mp4', start: 0, end: 300);
 const clipB = Clip(file: '/data/b.mp4', start: 60, end: 600);
 
 late FakeTimelineStore store;
+late FakeTemplateStore templateStore;
 
 Future<void> openEditor(
   WidgetTester tester, {
   List<Clip> clips = const [clipA, clipB],
   List<TextItem> texts = const [],
   Size screen = const Size(800, 1600),
+  FakeTemplateStore? templates,
 }) async {
+  templateStore = templates ?? FakeTemplateStore();
   store = FakeTimelineStore()
     ..stored = clips
     ..storedTexts = texts;
@@ -57,6 +60,7 @@ Future<void> openEditor(
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(
           store: store,
+          templates: templateStore,
           content: FakeContentVideos(),
           sequencePlayers: players,
         ),

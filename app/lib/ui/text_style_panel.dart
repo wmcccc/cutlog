@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/text_color.dart';
 import '../logic/text_item.dart';
+import 'template_controller.dart';
 import 'text_edit_controller.dart';
 import 'timeline_controller.dart';
 
@@ -24,7 +25,7 @@ const List<int> _swatches = [
   0xE1BEE7, 0xBA68C8, 0x8E24AA, 0x5E35B1, 0x311B92, // 紫
 ];
 
-enum _Tab { color, layout }
+enum _Tab { color, layout, template }
 
 enum _Sub { text, shadow }
 
@@ -46,6 +47,15 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
   /// 調色盤頁開著；進去那一刻的顏色（按調色盤的 ✕ 回到它）。
   bool _palette = false;
   int _paletteStart = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 讀模板存檔（讀過就不再讀）；放到畫面建好之後，免得在建構中改 provider
+    Future.microtask(
+      () => ref.read(templateControllerProvider.notifier).ensureLoaded(),
+    );
+  }
 
   // 拖調色盤時另外記著：灰色、黑色換算回來會丟掉色相，用這份保住
   ({double h, double s, double v})? _hsv;
@@ -72,6 +82,7 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
         : switch (_tab) {
             _Tab.color => _colorPage(look, preview),
             _Tab.layout => _layoutPage(look, preview),
+            _Tab.template => _templatePage(look),
           };
 
     return Material(
@@ -152,6 +163,13 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
             () => setState(() => _tab = _Tab.layout),
             selected: _tab == _Tab.layout,
             tooltip: '排版',
+          ),
+          icon(
+            'style-tab-template',
+            Icons.bookmarks,
+            () => setState(() => _tab = _Tab.template),
+            selected: _tab == _Tab.template,
+            tooltip: '模板',
           ),
           const Spacer(),
           icon(
@@ -442,6 +460,190 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
           ),
         ),
       ],
+    );
+  }
+
+  // ───────── 模板頁 ─────────
+
+  Future<bool> _confirm(String message) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        content: Text(message),
+        actions: [
+          TextButton(
+            key: const ValueKey('confirm-cancel'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            key: const ValueKey('confirm-ok'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('確定'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<void> _templateMenu(String name, TextLook look) async {
+    final controller = ref.read(templateControllerProvider.notifier);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const ValueKey('template-menu-update'),
+              leading: const Icon(Icons.sync),
+              title: const Text('用這句的樣式更新'),
+              onTap: () => Navigator.pop(context, 'update'),
+            ),
+            ListTile(
+              key: const ValueKey('template-menu-delete'),
+              leading: const Icon(Icons.delete),
+              title: const Text('刪除'),
+              onTap: () => Navigator.pop(context, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'update') {
+      // 用的是預覽上現在的樣子（含還沒按 ✓ 的改動）
+      final now = ref.read(textEditControllerProvider);
+      final texts = ref.read(timelineControllerProvider).texts;
+      final i = now.selected;
+      if (i == null || i >= texts.length) return;
+      final current = now.draft ?? texts[i].look;
+      if (await _confirm('要用這句現在的樣式更新「$name」嗎？已經用了這個模板的文字不會變。')) {
+        await controller.update(name, current);
+      }
+    } else {
+      if (await _confirm('要刪除「$name」嗎？已經用了這個模板的文字不會變。')) {
+        await controller.delete(name);
+      }
+    }
+  }
+
+  Widget _templatePage(TextLook look) {
+    final tpl = ref.watch(templateControllerProvider);
+    final edit = ref.watch(textEditControllerProvider);
+    final controller = ref.read(templateControllerProvider.notifier);
+    final edits = ref.read(textEditControllerProvider.notifier);
+    // 打勾的是「按 ✓ 後會變成目前模板」的那一格
+    final chosen = edit.draftTemplate != null
+        ? edit.draftTemplate!.name
+        : tpl.data.current;
+
+    Widget chip(
+      String key,
+      Widget child, {
+      required bool selected,
+      required VoidCallback onTap,
+      VoidCallback? onLongPress,
+      Color color = const Color(0xFF8A8A8A),
+    }) => GestureDetector(
+      key: ValueKey(key),
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? Colors.white : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        child: child,
+      ),
+    );
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (tpl.error case final e?) ...[
+            SelectableText(
+              e,
+              key: const ValueKey('template-error'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            if (tpl.broken)
+              TextButton(
+                key: const ValueKey('template-clear'),
+                onPressed: () async {
+                  if (await _confirm('要清空所有模板重新開始嗎？壞掉的存檔會被刪掉。')) {
+                    await controller.clear();
+                  }
+                },
+                child: const Text('清空模板，重新開始'),
+              ),
+            const SizedBox(height: 8),
+          ],
+          if (tpl.loaded && tpl.data.templates.isEmpty && !tpl.broken)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text(
+                '還沒有模板。把樣式調好，按「＋ 存成模板」。',
+                key: ValueKey('template-empty'),
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              chip(
+                'template-default',
+                const Text('預設樣式', style: TextStyle(color: Colors.white)),
+                selected: chosen == null,
+                onTap: () => edits.previewTemplate(null, const TextLook()),
+              ),
+              for (final t in tpl.data.templates)
+                chip(
+                  'template-${t.name}',
+                  Text(
+                    t.name,
+                    style: TextStyle(
+                      color: Color(0xFF000000 | t.look.color),
+                      fontWeight: FontWeight.bold,
+                      shadows: t.look.shadow
+                          ? [
+                              Shadow(
+                                color: Colors.black.withValues(
+                                  alpha: t.look.shadowOpacity / 100,
+                                ),
+                                offset: Offset(
+                                  t.look.shadowX.toDouble().clamp(-3, 3),
+                                  t.look.shadowY.toDouble().clamp(-3, 3),
+                                ),
+                              ),
+                            ]
+                          : null,
+                    ),
+                  ),
+                  selected: chosen == t.name,
+                  onTap: () => edits.previewTemplate(t.name, t.look),
+                  onLongPress: () => _templateMenu(t.name, t.look),
+                ),
+              chip(
+                'template-save',
+                const Text('＋ 存成模板', style: TextStyle(color: Colors.white)),
+                selected: false,
+                color: const Color(0xFF3A3A3A),
+                onTap: () => controller.save(look),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

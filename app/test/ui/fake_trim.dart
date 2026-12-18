@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:app/data/template_store.dart';
 import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/text_template.dart';
 import 'package:app/logic/timeline.dart';
 import 'package:app/logic/timeline_data.dart';
 import 'package:app/media/cover_maker.dart';
@@ -23,6 +25,35 @@ import '../media/fake_gif_preview_maker.dart';
 import '../media/fake_phone_orientation.dart';
 import 'fake_audio_focus.dart';
 import 'fake_preview_player.dart';
+
+/// 假的模板儲存：記在記憶體裡；可以讓讀、存失敗。
+class FakeTemplateStore implements TemplateStore {
+  TemplateData stored = const TemplateData();
+  Object? loadError;
+  Object? saveError;
+  int saves = 0;
+
+  @override
+  Future<TemplateData> load() async {
+    if (loadError case final e?) throw e;
+    return stored;
+  }
+
+  @override
+  Future<TemplateData> change(TemplateData Function(TemplateData) edit) async {
+    final changed = edit(await load());
+    if (saveError case final e?) throw e;
+    stored = changed;
+    saves++;
+    return changed;
+  }
+
+  @override
+  Future<void> clear() async {
+    stored = const TemplateData();
+    loadError = null;
+  }
+}
 
 /// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
 class FakeTimelineStore implements TimelineStore {
@@ -237,6 +268,8 @@ List<Override> trimOverrides({
   FakePlayerFactory? sequencePlayers,
   FakeAudioFocus? focus,
 
+  FakeTemplateStore? templates,
+
   /// 這些影片當作原檔讀不到。
   Set<String> missing = const {},
 }) => [
@@ -256,5 +289,6 @@ List<Override> trimOverrides({
   if (readyTimeline)
     timelineControllerProvider.overrideWith(ReadyTimelineController.new),
   timelineStoreProvider.overrideWithValue(store ?? FakeTimelineStore()),
+  templateStoreProvider.overrideWithValue(templates ?? FakeTemplateStore()),
   videoKeeperProvider.overrideWithValue(keeper ?? FakeVideoKeeper()),
 ];

@@ -16,6 +16,7 @@ import '../logic/sequence.dart';
 import '../logic/text_item.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
+import 'template_controller.dart';
 import 'timeline_controller.dart';
 
 /// 正在打字。
@@ -48,6 +49,7 @@ class TextEditState {
     this.editing,
     this.draft,
     this.draftText,
+    this.draftTemplate,
     this.error,
   });
 
@@ -67,6 +69,10 @@ class TextEditState {
   /// 樣式面板開著時用 ⌨ 改的字，按 ✓ 才存。
   final String? draftText;
 
+  /// 樣式面板開著時點了哪個模板（`(name: null)` 是「預設樣式」）；沒點是 null。
+  /// 按 ✓ 才變成「目前模板」，按 ✕ 丟掉。
+  final ({String? name})? draftTemplate;
+
   /// 上一個動作失敗的完整錯誤。
   final String? error;
 
@@ -77,6 +83,7 @@ class TextEditState {
     Object? editing = _keep,
     Object? draft = _keep,
     Object? draftText = _keep,
+    Object? draftTemplate = _keep,
     Object? error = _keep,
   }) => TextEditState(
     selected: identical(selected, _keep) ? this.selected : selected as int?,
@@ -89,6 +96,9 @@ class TextEditState {
     draftText: identical(draftText, _keep)
         ? this.draftText
         : draftText as String?,
+    draftTemplate: identical(draftTemplate, _keep)
+        ? this.draftTemplate
+        : draftTemplate as ({String? name})?,
     error: identical(error, _keep) ? this.error : error as String?,
   );
 }
@@ -173,7 +183,14 @@ class TextEditController extends Notifier<TextEditState> {
     if (editing.isNew) {
       if (blank) return;
       await _run('加文字失敗', () async {
-        final data = await _timeline.addText(editing.frame, text: text);
+        final look = await ref
+            .read(templateControllerProvider.notifier)
+            .newTextLook();
+        final data = await _timeline.addText(
+          editing.frame,
+          text: text,
+          look: look,
+        );
         _select(data.texts.length - 1, data.texts);
       });
       return;
@@ -221,6 +238,7 @@ class TextEditController extends Notifier<TextEditState> {
     panel: false,
     draft: null,
     draftText: null,
+    draftTemplate: null,
   );
 
   void _select(int index, List<TextItem> texts) {
@@ -264,6 +282,7 @@ class TextEditController extends Notifier<TextEditState> {
     panel: false,
     draft: null,
     draftText: null,
+    draftTemplate: null,
     error: null,
   );
 
@@ -282,7 +301,8 @@ class TextEditController extends Notifier<TextEditState> {
     final lookChanged = look != null && look != item.look;
     final textChanged = text != null && text != item.text;
     if (!lookChanged && !textChanged) {
-      cancelPanel();
+      await _rememberTemplate();
+      if (ref.mounted) cancelPanel();
       return;
     }
     _own = true;
@@ -299,7 +319,13 @@ class TextEditController extends Notifier<TextEditState> {
         );
         if (!ref.mounted) return;
         _select(index, data.texts);
-        state = state.copyWith(panel: false, draftText: null);
+        await _rememberTemplate();
+        if (!ref.mounted) return;
+        state = state.copyWith(
+          panel: false,
+          draftText: null,
+          draftTemplate: null,
+        );
       }
       state = state.copyWith(error: null);
     } catch (e, stack) {
@@ -312,6 +338,21 @@ class TextEditController extends Notifier<TextEditState> {
     } finally {
       _own = false;
     }
+  }
+
+  /// ✓ 時把點過的模板記成「目前模板」。記不下來（存檔失敗）不擋文字的 ✓，
+  /// 錯誤顯示在模板分頁。
+  Future<void> _rememberTemplate() async {
+    final chosen = state.draftTemplate;
+    if (chosen == null) return;
+    await ref.read(templateControllerProvider.notifier).use(chosen.name);
+  }
+
+  /// 點模板（[name] 是 null＝「預設樣式」）：預覽換成那組樣式，按 ✓ 才存。
+  /// 位置也一起套用；文字內容、時間、軌道不變。
+  void previewTemplate(String? name, TextLook look) {
+    previewLook(look);
+    state = state.copyWith(draftTemplate: (name: name));
   }
 
   /// 點空白處：樣式面板開著先照 ✓ 存起來，再取消選取；存不了就什麼都不收。
