@@ -111,6 +111,8 @@ String probeJson({
   bool coverFirst = false,
   String? formatDuration = '15.000000',
   String codec = 'h264',
+  String? creationTime,
+  String? streamCreationTime,
 }) {
   final streams = <Map<String, Object?>>[];
   if (coverFirst) {
@@ -137,7 +139,8 @@ String probeJson({
       'duration': ?duration,
       'bit_rate': ?bitRate,
       'disposition': {'attached_pic': 0},
-      if (rotateTag != null) 'tags': {'rotate': rotateTag},
+      if (rotateTag != null || streamCreationTime != null)
+        'tags': {'rotate': ?rotateTag, 'creation_time': ?streamCreationTime},
       if (displayMatrixRotation != null)
         'side_data_list': [
           {'side_data_type': 'Mastering display metadata'},
@@ -163,6 +166,7 @@ String probeJson({
       'filename': 'x.mp4',
       'duration': ?formatDuration,
       'bit_rate': '16500000',
+      if (creationTime != null) 'tags': {'creation_time': creationTime},
     },
   });
 }

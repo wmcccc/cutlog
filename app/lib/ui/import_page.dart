@@ -10,6 +10,7 @@ import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
 import 'sequence_view.dart';
+import 'stamp_track.dart';
 import 'text_actions.dart';
 import 'text_edit_controller.dart';
 import 'text_style_panel.dart';
@@ -105,7 +106,7 @@ class ImportPage extends ConsumerWidget {
                 // 樣式面板開著時蓋住時間軸（預覽還看得到）
                 if (stylePanel)
                   const TextStylePanel()
-                else ...const [ClipStrip(), TextTrack()],
+                else ...const [ClipStrip(), StampTrack(), TextTrack()],
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: SizedBox(

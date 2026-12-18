@@ -6,9 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
 import '../logic/export_name.dart';
+import '../logic/timestamp.dart';
 import '../media/exporter.dart';
 import '../media/gallery_saver.dart';
 import '../media/video_info.dart';
+import 'capture_times.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'thumbs_controller.dart';
@@ -209,6 +211,7 @@ class ExportController extends Notifier<ExportState> {
     final now = ref.read(exportClockProvider);
     final String base;
     final ExportResult result;
+    var failedStamps = const <String>[];
     try {
       base = await ref.read(appDirectoryProvider)();
       if (!ref.mounted) return;
@@ -223,9 +226,29 @@ class ExportController extends Notifier<ExportState> {
             FileSystemEntity.typeSync('${_exportDirectory(base)}/$name') !=
             FileSystemEntityType.notFound,
       );
+      // 時間戳：開著才要讀；等每支檔案的拍攝時間都讀完，不然會漏掉時間戳
+      final timeline = ref.read(timelineControllerProvider);
+      var stamps = const <TimestampCue>[];
+      if (timeline.timestamp.enabled) {
+        await ref.read(captureTimesProvider.notifier).settled();
+        if (!ref.mounted) return;
+        if (_cancelRequested) {
+          _set(message: '已取消匯出');
+          return;
+        }
+        final all = timestampCues(clips, ref.read(captureTimesProvider));
+        stamps = mergeCues(all);
+        failedStamps = [
+          for (final cue in all)
+            if (cue.status == StampStatus.error)
+              '第 ${cue.clip + 1} 段（${clips[cue.clip].file}）：${cue.error}',
+        ];
+      }
       result = await exporter.export(
         clips,
-        texts: ref.read(timelineControllerProvider).texts,
+        texts: timeline.texts,
+        stamps: stamps,
+        stampLook: timeline.timestamp.look,
         baseDirectory: base,
         fileName: fileName,
       );
@@ -251,6 +274,12 @@ class ExportController extends Notifier<ExportState> {
 
     if (result.hardwareFailure case final failure?) {
       _addProblem('硬體編碼失敗，已改用 x264 匯出。硬體失敗原因：\n$failure');
+    }
+    if (failedStamps.isNotEmpty) {
+      _addProblem(
+        '影片做好了，但有 ${failedStamps.length} 段讀不到拍攝時間，那幾段沒有時間戳'
+        '（時間軸上時間戳軌的「!」也看得到）：\n${failedStamps.join('\n')}',
+      );
     }
     if (result.textCleanupFailure case final failure?) {
       _addProblem('影片做好了，但文字暫存圖片沒刪乾淨（下次開 app 會再清）：\n$failure');

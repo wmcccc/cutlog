@@ -21,9 +21,10 @@ const lookFields = {
 
 final _colorPattern = RegExp(r'^#[0-9A-Fa-f]{6}$');
 
-/// 樣式轉成 JSON 欄位；跟預設一樣的不寫。
-Map<String, Object> encodeLook(TextLook l) {
-  const d = TextLook();
+/// 樣式轉成 JSON 欄位；跟 [base]（預設樣式）一樣的不寫。
+/// 時間戳的預設樣式跟文字不同，讀的時候要用同一個 [base]。
+Map<String, Object> encodeLook(TextLook l, {TextLook base = const TextLook()}) {
+  final d = base;
   return {
     if (l.x != d.x) 'x': l.x,
     if (l.y != d.y) 'y': l.y,
@@ -90,14 +91,14 @@ class JsonFields {
     return value;
   }
 
-  /// 樣式欄位（[lookFields]）；沒寫的用預設值。
-  TextLook look() {
-    const d = TextLook();
+  /// 樣式欄位（[lookFields]）；沒寫的用 [base] 的值。
+  TextLook look({TextLook base = const TextLook()}) {
+    final d = base;
     return TextLook(
       x: number('x', minTextPosition, maxTextPosition, fallback: d.x),
       y: number('y', minTextPosition, maxTextPosition, fallback: d.y),
-      align: _align(),
-      color: _color(),
+      align: _align(d.align),
+      color: _color(d.color),
       shadow: flag('shadow', d.shadow),
       shadowX: integer(
         'shadowX',
@@ -123,13 +124,13 @@ class JsonFields {
         high: maxTextSize,
         fallback: d.size,
       ),
-      font: _font(),
+      font: _font(d.font),
       width: number('width', minTextWidth, maxTextWidth, fallback: d.width),
     );
   }
 
-  TextAlignment _align() {
-    if (!has('align')) return const TextLook().align;
+  TextAlignment _align(TextAlignment fallback) {
+    if (!has('align')) return fallback;
     final value = data['align'];
     for (final a in TextAlignment.values) {
       if (a.name == value) return a;
@@ -139,8 +140,8 @@ class JsonFields {
     );
   }
 
-  int _color() {
-    if (!has('color')) return const TextLook().color;
+  int _color(int fallback) {
+    if (!has('color')) return fallback;
     final value = data['color'];
     if (value is! String || !_colorPattern.hasMatch(value)) {
       error('$who的 color 應該是 #RRGGBB（例：#FFFFFF），讀到的是：$value');
@@ -148,8 +149,8 @@ class JsonFields {
     return int.parse(value.substring(1), radix: 16);
   }
 
-  String _font() {
-    if (!has('font')) return defaultTextFont;
+  String _font(String fallback) {
+    if (!has('font')) return fallback;
     final value = data['font'];
     if (value is! String || !textFonts.contains(value)) {
       error('$who的 font 不認識：$value（只能是 ${textFonts.join('、')}）');

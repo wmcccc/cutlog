@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/timestamp.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
 import 'package:app/ui/sequence_controller.dart';
@@ -36,11 +37,14 @@ Future<void> openEditor(
   List<TextItem> texts = const [],
   Size screen = const Size(800, 1600),
   FakeTemplateStore? templates,
+  FakeCaptureReader? captureTimes,
+  TimestampSettings stamp = const TimestampSettings(),
 }) async {
   templateStore = templates ?? FakeTemplateStore();
   store = FakeTimelineStore()
     ..stored = clips
-    ..storedTexts = texts;
+    ..storedTexts = texts
+    ..storedTimestamp = stamp;
   final players = FakePlayerFactory(
     (s) => FakePreviewPlayer(s, duration: const Duration(milliseconds: 14400)),
   );
@@ -61,6 +65,7 @@ Future<void> openEditor(
         ...trimOverrides(
           store: store,
           templates: templateStore,
+          captureTimes: captureTimes,
           content: FakeContentVideos(),
           sequencePlayers: players,
         ),

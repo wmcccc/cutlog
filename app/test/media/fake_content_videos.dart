@@ -21,6 +21,11 @@ class FakeContentVideos implements ContentVideos {
   /// 不是 null 時，下一次放權限要等它放行（測「卡住」）。
   Completer<void>? releaseGate;
 
+  /// 位置 → 照片 EXIF 時間；沒設的當作讀不到而丟錯。
+  final exifs = <String, ExifTime>{};
+  Object? exifError;
+  final exifCalls = <String>[];
+
   /// 現在在聽「選片結果沒人收」的人。
   void Function()? pickLost;
 
@@ -64,5 +69,14 @@ class FakeContentVideos implements ContentVideos {
     final stat = stats[uri];
     if (stat == null) throw StateError('打不開 $uri');
     return stat;
+  }
+
+  @override
+  Future<ExifTime> exifTime(String uri) async {
+    exifCalls.add(uri);
+    if (exifError case final e?) throw e;
+    final exif = exifs[uri];
+    if (exif == null) throw StateError('打不開 $uri');
+    return exif;
   }
 }

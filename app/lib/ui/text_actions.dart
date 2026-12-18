@@ -12,11 +12,11 @@ class TextActions extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final selected = ref.watch(
-      textEditControllerProvider.select((s) => s.selected),
+    final (selected, stamp) = ref.watch(
+      textEditControllerProvider.select((s) => (s.selected, s.stamp)),
     );
     // 樣式編輯中由工具列取代這排按鈕
-    if (selected == null || ref.watch(textStyleOpenProvider)) {
+    if ((selected == null && !stamp) || ref.watch(textStyleOpenProvider)) {
       return const SizedBox.shrink();
     }
     final controller = ref.read(textEditControllerProvider.notifier);
@@ -27,6 +27,16 @@ class TextActions extends ConsumerWidget {
         child: Text(label),
       ),
     );
+    if (stamp) {
+      // 時間戳：不能改字；紅色 ✕ 和「關閉」都是關掉它
+      return Row(
+        children: [
+          button('stamp-style', '樣式', controller.openPanel),
+          button('stamp-reset', '回到預設位置', controller.centerSelected),
+          button('stamp-off', '關閉時間戳', controller.deleteSelected),
+        ],
+      );
+    }
     return Row(
       children: [
         button('text-edit', '編輯', controller.startEdit),

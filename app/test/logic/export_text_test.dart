@@ -4,9 +4,11 @@ import 'dart:math';
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
 import 'package:app/logic/export_text.dart';
+import 'package:app/logic/sequence.dart';
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/text_visibility.dart';
 import 'package:app/logic/timeline_data.dart';
+import 'package:app/logic/timestamp.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Clip clip(int start, int end, {int speed = 100}) =>
@@ -200,5 +202,163 @@ void main() {
         );
       }
     }
+  });
+
+  group('時間戳換成輸出格（跟文字同一套規則）', () {
+    TimestampCue cue(int clipIndex, int start, int end, {String label = 'L'}) =>
+        TimestampCue(
+          clip: clipIndex,
+          start: start,
+          end: end,
+          status: StampStatus.shown,
+          label: label,
+        );
+
+    List<(int, int)> stampsOf(List<Clip> clips, List<TimestampCue> cues) => [
+      for (final c in exportStampCues(clips, cues)) (c.start, c.end),
+    ];
+
+    test('偶數格、奇數格跟文字一樣換算', () {
+      final clips = [clip(0, 600)];
+      expect(stampsOf(clips, [cue(0, 60, 240)]), [(30, 120)]);
+      expect(stampsOf(clips, [cue(0, 61, 241)]), [(31, 121)]);
+    });
+
+    test('整段的時間戳：從 0 到輸出總格數', () {
+      final clips = [clip(0, 600), clip(0, 301)];
+      final cues = [cue(0, 0, 600), cue(1, 600, 901)];
+      final counts = exportFrameCounts(clips);
+      expect(stampsOf(clips, cues), [
+        (0, counts[0]),
+        (counts[0], counts[0] + counts[1]),
+      ]);
+    });
+
+    test('對齊接縫：新的一段第一格就換成新的時間（兩段各 301 格）', () {
+      final clips = [clip(0, 301), clip(0, 301)];
+      final firstCount = exportFrameCounts(clips).first;
+      final out = exportStampCues(clips, [cue(0, 0, 301), cue(1, 301, 602)]);
+      expect(out[0].end, firstCount);
+      expect(out[1].start, firstCount);
+    });
+
+    test('很短的段被補成 1 格、整條往後挪：後面的時間戳仍跟那段第一格同一格', () {
+      final clips = [clip(0, 1), clip(0, 1), clip(0, 600)];
+      expect(exportFrameCounts(clips), [1, 1, 299]);
+      final out = exportStampCues(clips, [cue(2, 2, 602)]);
+      expect(out.single.start, 2);
+      expect(out.single.end, 301);
+    });
+
+    test('最後一段一直顯示到片尾', () {
+      final clips = [clip(0, 600), clip(0, 123)];
+      final total = exportFrameCounts(clips).fold(0, (a, b) => a + b);
+      final out = exportStampCues(clips, [cue(1, 600, 723)]);
+      expect(out.single.end, total);
+    });
+
+    test('合併過的（跨好幾段）：從第一段開始到最後一段結束', () {
+      final clips = [clip(0, 300), clip(300, 600), clip(0, 120)];
+      final merged = mergeCues([
+        cue(0, 0, 300),
+        cue(1, 300, 600),
+        cue(2, 600, 720),
+      ]);
+      expect(merged.length, 1);
+      expect(stampsOf(clips, merged), [(0, 360)]);
+    });
+
+    test('出錯的、整個在片尾之後的、換成輸出格不到 1 格的：不放進去', () {
+      final clips = [clip(0, 600)];
+      final bad = TimestampCue(
+        clip: 0,
+        start: 0,
+        end: 600,
+        status: StampStatus.error,
+        label: '!',
+        error: '壞',
+      );
+      expect(exportStampCues(clips, [bad]), isEmpty);
+      expect(exportStampCues(clips, [cue(0, 600, 700)]), isEmpty);
+      expect(exportStampCues(clips, [cue(0, 599, 600)]), isEmpty);
+    });
+
+    test('指到不存在的段：丟錯（存檔被改壞），不略過', () {
+      final clips = [clip(0, 600)];
+      expect(
+        () => exportStampCues(clips, [cue(3, 0, 100)]),
+        throwsA(isA<TextException>()),
+      );
+    });
+
+    test('隨機時間軸：每段的時間戳換出來的輸出格，跟「剛好蓋住那段的文字」一模一樣', () {
+      final random = Random(7);
+      for (var round = 0; round < 200; round++) {
+        final count = 1 + random.nextInt(6);
+        final clips = [
+          for (var i = 0; i < count; i++)
+            clip(
+              random.nextInt(100),
+              100 + random.nextInt(800),
+              speed: 50 + random.nextInt(151),
+            ),
+        ];
+        final seq = Sequence(clips);
+        final cues = [
+          for (var i = 0; i < clips.length; i++)
+            cue(i, seq.startOf(i), seq.startOf(i) + clipFrames(clips[i])),
+        ];
+        final texts = [
+          for (var i = 0; i < clips.length; i++)
+            TextItem(
+              text: 't$i',
+              clip: i,
+              from: clips[i].start * 100,
+              to: clips[i].end * 100,
+              track: i,
+            ),
+        ];
+        final fromText = {
+          for (final c in exportTextCues(clips, texts))
+            texts[c.index].clip: (c.start, c.end),
+        };
+        final fromStamp = {
+          for (final c in exportStampCues(clips, cues))
+            c.clip: (c.start, c.end),
+        };
+        expect(fromStamp, fromText, reason: '第 $round 輪 $clips');
+      }
+    });
+
+    test('跟預覽逐格比：預覽顯示哪段的時間戳，匯出同一格就是同一段', () {
+      final random = Random(11);
+      for (var round = 0; round < 50; round++) {
+        final clips = [
+          for (var i = 0; i < 4; i++)
+            clip(0, 100 + random.nextInt(500), speed: 50 + random.nextInt(151)),
+        ];
+        final seq = Sequence(clips);
+        final cues = [
+          for (var i = 0; i < clips.length; i++)
+            cue(i, seq.startOf(i), seq.startOf(i) + clipFrames(clips[i])),
+        ];
+        final out = exportStampCues(clips, cues);
+        final counts = exportFrameCounts(clips);
+        final total = counts.fold(0, (a, b) => a + b);
+        for (var n = 0; n < total; n++) {
+          // 輸出第 n 格對應的預覽格：第 2n 格（30fps → 60fps）
+          final preview = (2 * n).clamp(0, seq.totalFrames - 1);
+          final previewClip = seq.locate(preview).index;
+          final exported = out.where((c) => n >= c.start && n < c.end);
+          // 整條時間軸每一格都該有一個時間戳，而且是同一段（短段被補格的接縫除外，差 1 格內）
+          expect(exported.length, 1, reason: '輸出第 $n 格');
+          final got = exported.single.clip;
+          if ((got - previewClip).abs() > 0) {
+            // 只允許在接縫上差一段
+            expect((got - previewClip).abs(), 1, reason: '輸出第 $n 格');
+          }
+        }
+      }
+    });
   });
 }

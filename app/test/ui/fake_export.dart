@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/timestamp.dart';
 import 'package:app/media/text_png.dart';
 import 'package:app/media/exporter.dart';
 import 'package:app/media/gallery_saver.dart';
@@ -25,6 +26,10 @@ class FakeExporter implements Exporter {
   /// 每次匯出收到的文字（最後一次）。
   final texts = <TextItem>[];
 
+  /// 每次匯出收到的時間戳和樣式（最後一次）。
+  final stamps = <TimestampCue>[];
+  TextLook? stampLook;
+
   @override
   MediaRunner get runner => throw UnimplementedError();
 
@@ -35,6 +40,8 @@ class FakeExporter implements Exporter {
   Future<ExportResult> export(
     List<Clip> timeline, {
     List<TextItem> texts = const [],
+    List<TimestampCue> stamps = const [],
+    TextLook stampLook = defaultTimestampLook,
     required String baseDirectory,
     required String fileName,
   }) {
@@ -43,6 +50,10 @@ class FakeExporter implements Exporter {
     this.texts
       ..clear()
       ..addAll(texts);
+    this.stamps
+      ..clear()
+      ..addAll(stamps);
+    this.stampLook = stampLook;
     _output = '$baseDirectory/cutlog/$fileName';
     return (pending = Completer<ExportResult>()).future;
   }

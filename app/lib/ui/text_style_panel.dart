@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/text_color.dart';
 import '../logic/text_item.dart';
+import '../logic/timestamp.dart';
 import 'template_controller.dart';
 import 'text_edit_controller.dart';
 import 'timeline_controller.dart';
@@ -64,17 +65,21 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
   Widget build(BuildContext context) {
     final edit = ref.watch(textEditControllerProvider);
     final texts = ref.watch(timelineControllerProvider.select((s) => s.texts));
+    final stampLook = ref.watch(
+      timelineControllerProvider.select((s) => s.timestamp.look),
+    );
     final index = edit.selected;
-    if (index == null || index >= texts.length) return const SizedBox.shrink();
-    final look = edit.draft ?? texts[index].look;
+    // 選的是時間戳：用時間戳的樣式，沒有「改字」
+    if (!edit.stamp && (index == null || index >= texts.length)) {
+      return const SizedBox.shrink();
+    }
+    final look = edit.draft ?? (edit.stamp ? stampLook : texts[index!].look);
     final controller = ref.read(textEditControllerProvider.notifier);
     // 每次從「最新的草稿」算：同一個畫面格內連著拉兩條滑桿，第二條不能拿舊的覆蓋第一條
     void preview(TextLook Function(TextLook) change) {
-      final now = ref.read(textEditControllerProvider);
-      final latest = ref.read(timelineControllerProvider).texts;
-      final i = now.selected;
-      if (i == null || i >= latest.length) return;
-      controller.previewLook(change(now.draft ?? latest[i].look));
+      final base = controller.workingLook;
+      if (base == null) return;
+      controller.previewLook(change(base));
     }
 
     final Widget page = _palette
@@ -93,7 +98,7 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!_palette) _toolbar(controller),
+            if (!_palette) _toolbar(controller, stamp: edit.stamp),
             if (edit.error case final e?)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 64),
@@ -115,7 +120,7 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
 
   // ───────── 工具列 ─────────
 
-  Widget _toolbar(TextEditController controller) {
+  Widget _toolbar(TextEditController controller, {required bool stamp}) {
     Widget icon(
       String key,
       IconData data,
@@ -144,12 +149,13 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
             tooltip: '取消（全部還原）',
           ),
           const Spacer(),
-          icon(
-            'style-keyboard',
-            Icons.keyboard,
-            controller.startEdit,
-            tooltip: '改字',
-          ),
+          if (!stamp)
+            icon(
+              'style-keyboard',
+              Icons.keyboard,
+              controller.startEdit,
+              tooltip: '改字',
+            ),
           icon(
             'style-tab-color',
             Icons.palette,
@@ -514,11 +520,8 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
     if (!mounted || choice == null) return;
     if (choice == 'update') {
       // 用的是預覽上現在的樣子（含還沒按 ✓ 的改動）
-      final now = ref.read(textEditControllerProvider);
-      final texts = ref.read(timelineControllerProvider).texts;
-      final i = now.selected;
-      if (i == null || i >= texts.length) return;
-      final current = now.draft ?? texts[i].look;
+      final current = ref.read(textEditControllerProvider.notifier).workingLook;
+      if (current == null) return;
       if (await _confirm('要用這句現在的樣式更新「$name」嗎？已經用了這個模板的文字不會變。')) {
         await controller.update(name, current);
       }
@@ -534,10 +537,15 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
     final edit = ref.watch(textEditControllerProvider);
     final controller = ref.read(templateControllerProvider.notifier);
     final edits = ref.read(textEditControllerProvider.notifier);
-    // 打勾的是「按 ✓ 後會變成目前模板」的那一格
+    // 打勾的是「按 ✓ 後會變成目前模板」的那一格；
+    // 時間戳不會變成目前模板，只有這次點過的那一格打勾
+    final stamp = edit.stamp;
     final chosen = edit.draftTemplate != null
         ? edit.draftTemplate!.name
-        : tpl.data.current;
+        : (stamp ? null : tpl.data.current);
+    final defaultChosen = stamp
+        ? edit.draftTemplate != null && edit.draftTemplate!.name == null
+        : chosen == null;
 
     Widget chip(
       String key,
@@ -603,8 +611,12 @@ class _TextStylePanelState extends ConsumerState<TextStylePanel> {
               chip(
                 'template-default',
                 const Text('預設樣式', style: TextStyle(color: Colors.white)),
-                selected: chosen == null,
-                onTap: () => edits.previewTemplate(null, const TextLook()),
+                selected: defaultChosen,
+                // 時間戳的「預設樣式」是時間戳自己的預設（右下角、小一點）
+                onTap: () => edits.previewTemplate(
+                  null,
+                  stamp ? defaultTimestampLook : const TextLook(),
+                ),
               ),
               for (final t in tpl.data.templates)
                 chip(

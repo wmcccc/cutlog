@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/clip.dart';
 import '../logic/sequence.dart';
 import '../logic/text_item.dart';
+import '../logic/timestamp.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'template_controller.dart';
@@ -45,6 +46,7 @@ class TextEditState {
   const TextEditState({
     this.selected,
     this.selectedItem,
+    this.stamp = false,
     this.panel = false,
     this.editing,
     this.draft,
@@ -58,6 +60,9 @@ class TextEditState {
 
   /// 選取的那句現在的樣子（時間軸變了時用它找回同一句）。
   final TextItem? selectedItem;
+
+  /// 選取的是時間戳（整條軌共用一組樣式；跟選取文字、選取片段三選一）。
+  final bool stamp;
 
   /// 樣式面板開著。
   final bool panel;
@@ -79,6 +84,7 @@ class TextEditState {
   TextEditState copyWith({
     Object? selected = _keep,
     Object? selectedItem = _keep,
+    bool? stamp,
     bool? panel,
     Object? editing = _keep,
     Object? draft = _keep,
@@ -90,6 +96,7 @@ class TextEditState {
     selectedItem: identical(selectedItem, _keep)
         ? this.selectedItem
         : selectedItem as TextItem?,
+    stamp: stamp ?? this.stamp,
     panel: panel ?? this.panel,
     editing: identical(editing, _keep) ? this.editing : editing as TextEditing?,
     draft: identical(draft, _keep) ? this.draft : draft as TextLook?,
@@ -109,7 +116,9 @@ final textEditControllerProvider =
 /// 正在樣式編輯（面板開著、有選取）：這時其他剪輯按鈕停用，要先按 ✓ 或 ✕。
 final textStyleOpenProvider = Provider<bool>(
   (ref) => ref.watch(
-    textEditControllerProvider.select((s) => s.panel && s.selected != null),
+    textEditControllerProvider.select(
+      (s) => s.panel && (s.selected != null || s.stamp),
+    ),
   ),
 );
 
@@ -120,11 +129,13 @@ class TextEditController extends Notifier<TextEditState> {
   @override
   TextEditState build() {
     ref.listen(timelineControllerProvider, (_, next) {
-      if (!_own) _follow(next.texts);
+      if (!_own) _follow(next);
     });
-    // 選了片段（或片段打不開）就取消選取文字
+    // 選了片段（或片段打不開）就取消選取文字和時間戳
     ref.listen(importControllerProvider, (_, next) {
-      if (next is! ImportIdle && state.selected != null) deselect();
+      if (next is! ImportIdle && (state.selected != null || state.stamp)) {
+        deselect();
+      }
     });
     return const TextEditState();
   }
@@ -225,9 +236,50 @@ class TextEditController extends Notifier<TextEditState> {
     state = state.copyWith(
       selected: index,
       selectedItem: texts[index],
+      stamp: false,
       draft: null,
       error: null,
     );
+  }
+
+  /// 選時間戳；同時取消選取文字和片段。時間戳關著、沒有片段時丟 [StateError]
+  /// （畫面上那時不會有可以點的時間戳）。
+  void selectStamp() {
+    final t = ref.read(timelineControllerProvider);
+    if (t.clips.isEmpty) throw StateError('沒有片段，沒有時間戳可以選');
+    if (!t.timestamp.enabled) throw StateError('時間戳是關著的，不能選');
+    ref.read(importControllerProvider.notifier).reset();
+    state = state.copyWith(
+      selected: null,
+      selectedItem: null,
+      stamp: true,
+      draft: null,
+      error: null,
+    );
+  }
+
+  /// 點時間戳。樣式面板開著而選的還不是時間戳：前一個先照 ✓ 存起來，
+  /// 再選時間戳（存不了就留在原處）。沒開面板時馬上選（同步）。
+  Future<void> selectStampItem() async {
+    if (!state.panel) {
+      selectStamp();
+      return;
+    }
+    if (state.stamp) return;
+    await confirmPanel();
+    if (!ref.mounted || state.panel) return;
+    selectStamp();
+  }
+
+  /// 從時間戳軌點一段（這段在時間軸上是 [start, end) 格）：選時間戳；
+  /// 紅線不在這段裡就跳到它的開頭（[line] 是目前紅線在哪一格）。
+  Future<void> selectStampFromTrack(int start, int end, int line) async {
+    selectStamp();
+    if (line >= start && line < end) return;
+    final sequence = ref.read(sequenceControllerProvider.notifier);
+    await sequence.startScrub();
+    sequence.scrubTo(start);
+    await sequence.endScrub();
   }
 
   void deselect() => _clearSelection();
@@ -235,6 +287,7 @@ class TextEditController extends Notifier<TextEditState> {
   void _clearSelection() => state = state.copyWith(
     selected: null,
     selectedItem: null,
+    stamp: false,
     panel: false,
     draft: null,
     draftText: null,
@@ -245,12 +298,23 @@ class TextEditController extends Notifier<TextEditState> {
     state = state.copyWith(
       selected: index,
       selectedItem: texts[index],
+      stamp: false,
       draft: null,
     );
   }
 
   /// 時間軸被別的動作改了（復原、刪片段、時間軸變短…）：找回同一句，找不到就取消選取。
-  void _follow(List<TextItem> texts) {
+  /// 選的是時間戳：它被關掉、或沒有片段了就取消選取。
+  void _follow(TimelineState timeline) {
+    if (state.stamp) {
+      if (!timeline.timestamp.enabled || timeline.clips.isEmpty) {
+        _clearSelection();
+      } else {
+        state = state.copyWith(draft: null);
+      }
+      return;
+    }
+    final texts = timeline.texts;
     final item = state.selectedItem;
     if (state.selected == null || item == null) return;
     var found = texts.indexOf(item);
@@ -273,7 +337,7 @@ class TextEditController extends Notifier<TextEditState> {
   }
 
   void openPanel() {
-    if (state.selected == null) return;
+    if (state.selected == null && !state.stamp) return;
     state = state.copyWith(panel: true);
   }
 
@@ -290,6 +354,7 @@ class TextEditController extends Notifier<TextEditState> {
   /// 什麼都沒變就不存、不留復原紀錄。存檔失敗：顯示完整錯誤，面板和草稿留著，可以再按。
   Future<void> confirmPanel() async {
     if (!state.panel) return;
+    if (state.stamp) return _confirmStamp();
     final index = state.selected;
     if (index == null || index >= _texts.length) {
       cancelPanel();
@@ -340,6 +405,47 @@ class TextEditController extends Notifier<TextEditState> {
     }
   }
 
+  /// 時間戳的 ✓：樣式存成一步（沒變就不存）。時間戳不會變成「目前模板」。
+  Future<void> _confirmStamp() async {
+    final settings = ref.read(timelineControllerProvider).timestamp;
+    final look = state.draft;
+    if (look == null || look == settings.look) {
+      cancelPanel();
+      return;
+    }
+    _own = true;
+    try {
+      await _timeline.setTimestamp(settings.copyWith(look: look));
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        panel: false,
+        draft: null,
+        draftText: null,
+        draftTemplate: null,
+        error: null,
+      );
+    } catch (e, stack) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        error: e is ClipException || e is TextException
+            ? '存樣式失敗：$e'
+            : '存樣式失敗：$e\n$stack',
+      );
+    } finally {
+      _own = false;
+    }
+  }
+
+  /// 現在預覽上用的樣式：還沒存的草稿，沒有草稿就是存起來的那組；沒選取是 null。
+  /// 選的是文字就是那句的，選的是時間戳就是時間戳的。
+  TextLook? get workingLook {
+    if (state.draft != null) return state.draft;
+    if (state.stamp) return ref.read(timelineControllerProvider).timestamp.look;
+    final i = state.selected;
+    final texts = _texts;
+    return i == null || i >= texts.length ? null : texts[i].look;
+  }
+
   /// ✓ 時把點過的模板記成「目前模板」。記不下來（存檔失敗）不擋文字的 ✓，
   /// 錯誤顯示在模板分頁。
   Future<void> _rememberTemplate() async {
@@ -384,7 +490,9 @@ class TextEditController extends Notifier<TextEditState> {
 
   /// 拖動中：預覽照 [look] 畫。超出範圍的值停在邊界。沒選取時丟 [StateError]。
   void previewLook(TextLook look) {
-    if (state.selected == null) throw StateError('沒有選取文字，不能改樣式');
+    if (state.selected == null && !state.stamp) {
+      throw StateError('沒有選取文字或時間戳，不能改樣式');
+    }
     state = state.copyWith(draft: clampLook(look));
   }
 
@@ -398,8 +506,17 @@ class TextEditController extends Notifier<TextEditState> {
   /// 樣式面板開著時不存，草稿留著等 ✓（[confirmPanel]）。
   Future<void> commitLook() async {
     if (state.panel) return;
-    final index = state.selected;
     final draft = state.draft;
+    if (state.stamp) {
+      state = state.copyWith(draft: null);
+      final settings = ref.read(timelineControllerProvider).timestamp;
+      if (draft == null || draft == settings.look) return;
+      await _run('改樣式失敗', () async {
+        await _timeline.setTimestamp(settings.copyWith(look: draft));
+      });
+      return;
+    }
+    final index = state.selected;
     state = state.copyWith(draft: null);
     if (index == null || draft == null || index >= _texts.length) return;
     if (draft == _texts[index].look) return;
@@ -409,8 +526,18 @@ class TextEditController extends Notifier<TextEditState> {
     });
   }
 
-  /// 按「回到畫面中間」：位置回到（0.5, 0.5）。
+  /// 按「回到畫面中間」：位置回到（0.5, 0.5）；時間戳是「回到預設位置」。
   Future<void> centerSelected() async {
+    if (state.stamp) {
+      final look = ref
+          .read(timelineControllerProvider)
+          .timestamp
+          .look
+          .copyWith(x: defaultTimestampLook.x, y: defaultTimestampLook.y);
+      state = state.copyWith(draft: look);
+      await commitLook();
+      return;
+    }
     final index = state.selected;
     if (index == null || index >= _texts.length) return;
     final look = _texts[index].look.copyWith(x: 0.5, y: 0.5);
@@ -418,7 +545,27 @@ class TextEditController extends Notifier<TextEditState> {
     await commitLook();
   }
 
+  /// 編輯列的「時間戳」鈕：開著就關、關著就開（一步復原）。關掉時取消選取。
+  Future<void> toggleTimestamp() async {
+    final settings = ref.read(timelineControllerProvider).timestamp;
+    await _run('改時間戳失敗', () async {
+      await _timeline.setTimestamp(
+        settings.copyWith(enabled: !settings.enabled),
+      );
+      if (settings.enabled) _clearSelection();
+    });
+  }
+
+  /// 刪掉選取的文字；選的是時間戳就是關掉它（樣式留著，再打開還是原樣）。
   Future<void> deleteSelected() async {
+    if (state.stamp) {
+      final settings = ref.read(timelineControllerProvider).timestamp;
+      await _run('關掉時間戳失敗', () async {
+        await _timeline.setTimestamp(settings.copyWith(enabled: false));
+        _clearSelection();
+      });
+      return;
+    }
     final index = state.selected;
     if (index == null || index >= _texts.length) return;
     await _run('刪除文字失敗', () async {

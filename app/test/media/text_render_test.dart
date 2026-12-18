@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/timestamp.dart';
 import 'package:app/media/text_render.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,6 +67,47 @@ void main() {
             .then((b) => ByteData.sublistView(b)),
       );
     await loader.load();
+  });
+
+  group('時間戳預設樣式（真的思源黑體）', () {
+    test('最寬的日期時間也排成一行，每個字寬都一樣', () {
+      for (final label in [
+        '2026.12.20 09:41',
+        '2088.08.08 08:08',
+        '2000.00.00 00:00',
+        '1999.11.11 11:11',
+        '2099.12.31 23:59',
+      ]) {
+        final layout = layoutText(label, defaultTimestampLook);
+        expect(layout.lines, 1, reason: label);
+      }
+    });
+
+    test('預設框在畫面裡（右下角，整個框不超出畫面）', () {
+      final layout = layoutText('2088.08.08 08:08', defaultTimestampLook);
+      final box = textBoxRect(
+        layout,
+        defaultTimestampLook,
+        const Size(600, 1067), // 直拍 9:16
+      );
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(600));
+      expect(box.bottom, lessThanOrEqualTo(1067));
+      final wide = textBoxRect(
+        layout,
+        defaultTimestampLook,
+        const Size(600, 338),
+      );
+      expect(wide.bottom, lessThanOrEqualTo(338), reason: '橫拍 16:9 也不超出');
+    });
+
+    test('畫出來的字貼著右邊（右對齊）', () async {
+      final pixels = await draw('2026.12.20 09:41', defaultTimestampLook);
+      final (left, right) = pixels.opaqueColumns()!;
+      final boxRight = defaultTimestampLook.width * 600 + textPad;
+      expect(boxRight - right, lessThan(12));
+      expect(left, greaterThan(textPad + 20), reason: '左邊有空位，不是撐滿');
+    });
   });
 
   const long = TextLook();

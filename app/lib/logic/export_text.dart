@@ -11,6 +11,7 @@ import 'export_command.dart';
 import 'sequence.dart';
 import 'text_item.dart';
 import 'timeline_data.dart';
+import 'timestamp.dart';
 
 /// 一次匯出最多幾句文字。每句是 FFmpeg 的一個輸入，手機實測（POCO F7 Pro）
 /// 加了 `-threads 1` 後 340 句還成功、400 句整個 app 閃退（執行緒約 9 條／句，
@@ -39,23 +40,7 @@ class ExportTextCue {
 List<ExportTextCue> exportTextCues(List<Clip> clips, List<TextItem> texts) {
   final data = TimelineData(clips: clips, texts: texts);
   final seq = Sequence(clips);
-  final counts = exportFrameCounts(clips);
-  final outStarts = <int>[];
-  var used = 0;
-  for (final count in counts) {
-    outStarts.add(used);
-    used += count;
-  }
-  final outTotal = used;
-
-  int toOutput(int frame) {
-    if (frame >= seq.totalFrames) return outTotal;
-    final i = seq.locate(frame).index;
-    final low = outStarts[i];
-    final high = low + counts[i];
-    final wanted = (frame + 1) ~/ 2;
-    return wanted < low ? low : (wanted > high ? high : wanted);
-  }
+  final toOutput = _outputFrames(clips);
 
   final cues = <ExportTextCue>[];
   for (var i = 0; i < texts.length; i++) {
@@ -78,4 +63,70 @@ List<ExportTextCue> exportTextCues(List<Clip> clips, List<TextItem> texts) {
     return byTrack != 0 ? byTrack : a.index.compareTo(b.index);
   });
   return cues;
+}
+
+/// 一個時間戳在匯出影片裡的 [start, end) 輸出格；[clip] 是它開頭那一段。
+class ExportStampCue {
+  const ExportStampCue({
+    required this.clip,
+    required this.label,
+    required this.start,
+    required this.end,
+  });
+
+  final int clip;
+
+  /// 要畫的字（`2026.12.20 09:41`）。
+  final String label;
+  final int start;
+  final int end;
+}
+
+/// 要疊進匯出影片的時間戳（[cues] 是時間軸上的格數，通常是 `mergeCues` 的結果），
+/// 換算規則跟文字完全一樣。讀時間出錯的、整個在片尾之後的、換成輸出格後不到 1 格的
+/// 不放進去。指到不存在的段丟 [TextException]（存檔被改壞）。
+List<ExportStampCue> exportStampCues(
+  List<Clip> clips,
+  List<TimestampCue> cues,
+) {
+  final seq = Sequence(clips);
+  final toOutput = _outputFrames(clips);
+  final result = <ExportStampCue>[];
+  for (final cue in cues) {
+    if (cue.clip < 0 || cue.clip >= clips.length) {
+      throw TextException(
+        '時間戳「${cue.label}」指到第 ${cue.clip + 1} 段，但時間軸只有 ${clips.length} 段',
+      );
+    }
+    if (cue.status != StampStatus.shown) continue;
+    if (cue.start >= seq.totalFrames) continue;
+    final start = toOutput(cue.start);
+    final end = toOutput(cue.end);
+    if (end <= start) continue;
+    result.add(
+      ExportStampCue(clip: cue.clip, label: cue.label, start: start, end: end),
+    );
+  }
+  return result;
+}
+
+/// 時間軸第 f 格 → 輸出第幾格的換算（文字和時間戳共用）。
+int Function(int) _outputFrames(List<Clip> clips) {
+  final seq = Sequence(clips);
+  final counts = exportFrameCounts(clips);
+  final outStarts = <int>[];
+  var used = 0;
+  for (final count in counts) {
+    outStarts.add(used);
+    used += count;
+  }
+  final outTotal = used;
+  return (frame) {
+    if (frame >= seq.totalFrames) return outTotal;
+    final i = seq.locate(frame).index;
+    final low = outStarts[i];
+    final high = low + counts[i];
+    final wanted = (frame + 1) ~/ 2;
+    return wanted < low ? low : (wanted > high ? high : wanted);
+  };
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:app/logic/export_text.dart' show maxExportTexts;
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/timestamp.dart';
 import 'package:app/media/exporter.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -254,6 +255,202 @@ void main() {
     final result = await h.export(texts: [item('字', 0, 60)]);
     expect(File(h.finalPath).existsSync(), isTrue);
     expect(result.textCleanupFailure, allOf(contains('text-tmp'), isNotEmpty));
+  });
+
+  group('時間戳（`specs/04-text.md` 小項 5）', () {
+    // Harness 的片段 240 格（4 秒）
+    TimestampCue stamp(
+      int start,
+      int end, [
+      String label = '2026.12.20 09:41',
+    ]) => TimestampCue(
+      clip: 0,
+      start: start,
+      end: end,
+      status: StampStatus.shown,
+      label: label,
+    );
+
+    test('每個時間戳一張圖：字是那段的時間、樣式是時間戳的；疊在所有文字後面（最上面）', () async {
+      final h = Harness();
+      const look = TextLook(color: 0xFF0000, size: 30);
+      await h.export(
+        texts: [item('字', 0, 60)],
+        stamps: [stamp(0, 120, 'A'), stamp(120, 240, 'B')],
+        stampLook: look,
+      );
+      expect([for (final w in h.written) w.text], ['字', 'A', 'B']);
+      final args = h.runner.ffmpegCalls.single;
+      final png = args.where((a) => a.endsWith('.png')).toList();
+      expect(png.length, 3);
+      expect(png[0], h.written[0].path, reason: '文字先、時間戳後 → 時間戳疊在最上面');
+      expect(png[2], h.written[2].path);
+    });
+
+    test('畫時間戳用的樣式和匯出畫面比例（跟文字同一個縮放）', () async {
+      TextLook? seen;
+      final h = Harness(
+        textWriter: (text, look, {required scale, required path}) async {
+          if (text == 'A') seen = look;
+          File(path).writeAsBytesSync([1]);
+        },
+      );
+      const look = TextLook(color: 0x00FF00, size: 30, x: 0.7);
+      await h.export(stamps: [stamp(0, 240, 'A')], stampLook: look);
+      expect(seen, look);
+    });
+
+    test('沒有時間戳：指令跟沒傳時間戳一個字都不差，不建暫存資料夾', () async {
+      final a = Harness();
+      await a.export();
+      final b = Harness();
+      await b.export(stamps: const []);
+      expect(
+        b.runner.ffmpegCalls.single.map((x) => x.replaceAll(b.root.path, '')),
+        a.runner.ffmpegCalls.single.map((x) => x.replaceAll(a.root.path, '')),
+      );
+      expect(Directory(textDir(b)).existsSync(), isFalse);
+    });
+
+    test('結束後暫存圖片都刪掉（成功）', () async {
+      final h = Harness();
+      await h.export(stamps: [stamp(0, 240)]);
+      expect(h.written.length, 1);
+      expect(Directory(textDir(h)).existsSync(), isFalse);
+    });
+
+    test('FFmpeg 兩次都失敗：暫存圖片仍然刪掉', () async {
+      final h = Harness(
+        ffmpeg: (args, control) async => failedResult(args, output: 'boom'),
+      );
+      await expectLater(
+        h.export(stamps: [stamp(0, 240)]),
+        throwsA(isA<ExportException>()),
+      );
+      expect(Directory(textDir(h)).existsSync(), isFalse);
+    });
+
+    test('硬體失敗改 x264：兩次用同一批圖，圖片到最後才刪', () async {
+      late Harness h;
+      var calls = 0;
+      final existed = <bool>[];
+      h = Harness(
+        ffmpeg: (args, control) async {
+          existed.addAll([
+            for (final w in h.written) File(w.path).existsSync(),
+          ]);
+          calls++;
+          if (calls == 1) return failedResult(args, output: 'hw');
+          return h.writeFileAndSucceed(args);
+        },
+      );
+      await h.export(stamps: [stamp(0, 240)]);
+      expect(calls, 2);
+      expect(h.written.length, 1, reason: '圖只畫一次');
+      expect(existed, [true, true]);
+      expect(Directory(textDir(h)).existsSync(), isFalse);
+    });
+
+    test('畫圖失敗：訊息寫「時間戳」和時間字，不是「第 N 句文字」，匯出停下來', () async {
+      final h = Harness(
+        textWriter: (text, look, {required scale, required path}) async =>
+            throw StateError('disk boom'),
+      );
+      await expectExportError(
+        h.export(stamps: [stamp(0, 240, '2026.12.20 09:41')]),
+        ['時間戳', '2026.12.20 09:41', 'disk boom'],
+      );
+      expect(h.runner.ffmpegCalls, isEmpty);
+      expect(Directory(textDir(h)).existsSync(), isFalse);
+    });
+
+    test('整張在畫面外的時間戳：不畫、不放進指令', () async {
+      final h = Harness();
+      await h.export(
+        stamps: [stamp(0, 240)],
+        stampLook: const TextLook(x: -1, y: 0.5),
+      );
+      expect(h.written, isEmpty);
+      expect(
+        h.runner.ffmpegCalls.single.where((a) => a.endsWith('.png')),
+        isEmpty,
+      );
+    });
+
+    test('時間戳換成輸出格：跟文字同一套（整段 240 格 → 輸出 0～120）', () async {
+      final h = Harness();
+      await h.export(stamps: [stamp(0, 240)]);
+      final filter = h.runner.ffmpegCalls.single.join(' ');
+      expect(filter, contains('between(n,0,119)'));
+    });
+
+    test('文字加時間戳合計超過上限：畫圖前就擋下，訊息分開寫兩個數字並建議關掉時間戳', () async {
+      final h = Harness();
+      final texts = [
+        for (var i = 0; i < maxExportTexts; i++)
+          item('字$i', (i ~/ 12) * 6, 6, track: i % 12),
+      ];
+      await expectExportError(
+        h.export(texts: texts, stamps: [stamp(0, 100), stamp(100, 240, 'B')]),
+        ['文字 $maxExportTexts 句', '時間戳 2 段', '關掉時間戳', '$maxExportTexts'],
+      );
+      expect(h.written, isEmpty);
+      expect(h.runner.ffmpegCalls, isEmpty);
+      expect(Directory(textDir(h)).existsSync(), isFalse);
+    });
+
+    test('剛好 300 張（299 句文字＋1 個時間戳）：照常匯出；301 張被拒絕', () async {
+      final ok = Harness();
+      final texts = [
+        for (var i = 0; i < maxExportTexts - 1; i++)
+          item('字$i', (i ~/ 12) * 6, 6, track: i % 12),
+      ];
+      await ok.export(texts: texts, stamps: [stamp(0, 240)]);
+      expect(ok.written.length, maxExportTexts);
+
+      final bad = Harness();
+      await expectExportError(
+        bad.export(
+          texts: [...texts, item('多', 120, 6)],
+          stamps: [stamp(0, 100), stamp(100, 240, 'B')],
+        ),
+        ['時間戳'],
+      );
+    });
+
+    test('只有文字超過上限：訊息還是原本那句（不提時間戳）', () async {
+      final h = Harness();
+      final tooMany = [
+        for (var i = 0; i <= maxExportTexts; i++)
+          item('字$i', (i ~/ 12) * 6, 6, track: i % 12),
+      ];
+      await expectLater(
+        h.export(texts: tooMany),
+        throwsA(
+          isA<ExportException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('${maxExportTexts + 1} 句'), isNot(contains('時間戳'))),
+          ),
+        ),
+      );
+    });
+
+    test('取消：畫圖到一半按取消，時間戳暫存圖片也刪掉', () async {
+      late Harness h;
+      h = Harness(
+        textWriter: (text, look, {required scale, required path}) async {
+          File(path).writeAsBytesSync([1]);
+          unawaited(h.exporter.cancel());
+        },
+      );
+      await expectLater(
+        h.export(stamps: [stamp(0, 100), stamp(100, 240, 'B')]),
+        throwsA(isA<ExportCancelledException>()),
+      );
+      expect(Directory(textDir(h)).existsSync(), isFalse);
+      expect(h.runner.ffmpegCalls, isEmpty);
+    });
   });
 
   group('開 app 清殘留', () {

@@ -83,6 +83,20 @@ class EditBar extends ConsumerWidget {
               ),
             ),
           ),
+        // 文字、時間戳操作的錯誤（樣式面板開著時面板自己會顯示）
+        if (!styling)
+          if (ref.watch(textEditControllerProvider.select((s) => s.error))
+              case final error?)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 80),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  error,
+                  key: const ValueKey('text-error'),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            ),
         if (tooClose) const Text('離剪點頭尾不到 0.1 秒，不能分割'),
         Row(
           children: [
@@ -140,6 +154,16 @@ class EditBar extends ConsumerWidget {
               free && timeline.clips.isNotEmpty
                   ? () =>
                         ref.read(textEditControllerProvider.notifier).add(line)
+                  : null,
+            ),
+            // 開著就關、關著就開；按鈕上寫現在的狀態
+            button(
+              'timestamp-toggle',
+              timeline.timestamp.enabled ? '時間戳：開' : '時間戳：關',
+              free && timeline.clips.isNotEmpty
+                  ? ref
+                        .read(textEditControllerProvider.notifier)
+                        .toggleTimestamp
                   : null,
             ),
           ],

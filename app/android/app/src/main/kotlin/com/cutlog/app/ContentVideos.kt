@@ -6,12 +6,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.media.ExifInterface
 import android.provider.MediaStore
 import android.system.Os
 import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.FileInputStream
 import java.io.FileNotFoundException
+import java.io.InputStream
 import java.util.concurrent.Executors
 
 /** 選相簿裡的影片、記住它的位置（content URI）和讀取權限。 */
@@ -66,7 +69,57 @@ class ContentVideos(
                     mapOf("size" to stat.st_size, "modified" to stat.st_mtime)
                 }
             }
+            "exifTime" -> run(result) { exifTime(call.argument<String>("uri")) }
             else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * 照片 EXIF 的拍攝時間原文和時區（沒記就是 null）。位置可以是相簿位置或檔案路徑。
+     * 先看 DateTimeOriginal（按快門的時間），沒有才用 DateTime（檔案修改時間）。
+     * 時區（OffsetTime*）要 Android 12 以上才讀得到，讀不到就是 null，Dart 端照原樣顯示。
+     */
+    private fun exifTime(path: String?): Map<String, String?> {
+        requireNotNull(path) { "沒有給 uri" }
+        val stream: InputStream =
+            if (path.startsWith("content://")) {
+                activity.contentResolver.openInputStream(Uri.parse(path))
+                    ?: throw FileNotFoundException("系統打不開：$path")
+            } else {
+                FileInputStream(path)
+            }
+        val fromExif = stream.use {
+            val exif = ExifInterface(it)
+            val original = exif.getAttribute("DateTimeOriginal")
+            if (original != null) {
+                mapOf(
+                    "dateTime" to original,
+                    "offset" to exif.getAttribute("OffsetTimeOriginal"),
+                )
+            } else {
+                mapOf(
+                    "dateTime" to exif.getAttribute("DateTime"),
+                    "offset" to exif.getAttribute("OffsetTime"),
+                )
+            }
+        }
+        if (fromExif["dateTime"] != null || !path.startsWith("content://")) return fromExif
+        // 系統選片器給的檔案已拿掉 EXIF（2026-12-18 手機實測 DateTimeOriginal、DateTime 都是 null），
+        // 拍攝時間改問選片器的 DATE_TAKEN（毫秒，UTC）。
+        val taken = dateTaken(Uri.parse(path)) ?: return fromExif
+        val fmt = java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US)
+        fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return mapOf("dateTime" to fmt.format(java.util.Date(taken)), "offset" to "+00:00")
+    }
+
+    /** 選片器位置的 DATE_TAKEN（"datetaken"，毫秒）；沒記或查不到欄位就是 null。 */
+    private fun dateTaken(uri: Uri): Long? {
+        val cursor = activity.contentResolver.query(uri, arrayOf("datetaken"), null, null, null)
+            ?: return null
+        cursor.use {
+            if (!it.moveToFirst() || it.isNull(0)) return null
+            val ms = it.getLong(0)
+            return if (ms > 0) ms else null
         }
     }
 

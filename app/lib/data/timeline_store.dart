@@ -8,6 +8,7 @@ import '../logic/text_json.dart';
 import '../logic/timeline.dart';
 import '../logic/timeline_data.dart';
 import '../logic/timeline_json.dart';
+import '../logic/timestamp.dart';
 import '../logic/video_source.dart';
 import 'app_database.dart';
 
@@ -24,6 +25,10 @@ class TimelineStore {
   /// 文字存在同一張表的第三列（片段那份的格式不變）。
   static const _textRowId = 3;
 
+  /// 時間戳設定（開關、樣式）存第六列（第 5 列是模板，見 `template_store.dart`）。
+  /// 跟預設一樣就不留這一列，舊存檔也沒有這一列。
+  static const _stampRowId = 6;
+
   /// 存時間軸（只有片段，文字清空），覆蓋舊的。「清空時間軸」走這條，
   /// 所以連壞掉的文字存檔也一起清掉。寫入失敗時丟出原本的錯誤，舊資料不會變。
   Future<void> save(List<Clip> clips) => saveData(TimelineData(clips: clips));
@@ -33,6 +38,7 @@ class TimelineStore {
     validateTexts(data.clips, data.texts);
     final clipsJson = encodeTimeline(data.clips);
     final textsJson = encodeTexts(data.texts);
+    final stampJson = encodeTimestamp(data.timestamp);
     await _db.transaction(() async {
       await _put(_rowId, clipsJson);
       // 沒有文字就不留那一列（跟舊存檔一樣）；清空時壞掉的文字存檔也跟著清掉
@@ -42,6 +48,13 @@ class TimelineStore {
         )..where((t) => t.id.equals(_textRowId))).go();
       } else {
         await _put(_textRowId, textsJson);
+      }
+      if (data.timestamp == const TimestampSettings()) {
+        await (_db.delete(
+          _db.timelines,
+        )..where((t) => t.id.equals(_stampRowId))).go();
+      } else {
+        await _put(_stampRowId, stampJson);
       }
     });
   }
@@ -70,7 +83,11 @@ class TimelineStore {
   /// 文字原樣帶著；改完的片段跟文字對不上時丟 [TimelineFormatException]，什麼都不存。
   Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async =>
       (await changeData(
-        (data) => TimelineData(clips: edit(data.clips), texts: data.texts),
+        (data) => TimelineData(
+          clips: edit(data.clips),
+          texts: data.texts,
+          timestamp: data.timestamp,
+        ),
       )).clips;
 
   /// 同 [change]，但片段和文字一起改。文字存檔讀不懂時丟錯，不覆蓋。
@@ -124,7 +141,7 @@ class TimelineStore {
   // 第 4 列曾經存「常用色」（2026-12-18 拿掉這功能）。已經存過的手機裡還留著，
   // 程式不再讀也不寫它；不要把這個 id 拿去別的用途。
 
-  /// 讀片段和文字。從來沒存過回傳 `null`；沒有文字那份（舊存檔）文字是空的；
+  /// 讀片段、文字和時間戳設定。從來沒存過回傳 `null`；沒有文字那份（舊存檔）文字是空的；
   /// 任何一份讀不懂、或文字跟片段對不上，丟出 [TimelineFormatException]。
   Future<TimelineData?> loadData() async {
     final clips = await load();
@@ -134,7 +151,16 @@ class TimelineStore {
     )..where((t) => t.id.equals(_textRowId))).getSingleOrNull();
     final texts = row == null ? const <TextItem>[] : decodeTexts(row.json);
     validateTexts(clips, texts);
-    return TimelineData(clips: clips, texts: texts);
+    final stamp = await (_db.select(
+      _db.timelines,
+    )..where((t) => t.id.equals(_stampRowId))).getSingleOrNull();
+    return TimelineData(
+      clips: clips,
+      texts: texts,
+      timestamp: stamp == null
+          ? const TimestampSettings()
+          : decodeTimestamp(stamp.json),
+    );
   }
 
   /// 只讀片段。從來沒存過回傳 `null`；存的內容讀不懂時丟出 [TimelineFormatException]。

@@ -6,6 +6,7 @@ import '../logic/clip.dart';
 import '../logic/export_command.dart';
 import '../logic/export_text.dart';
 import '../logic/text_item.dart';
+import '../logic/timestamp.dart';
 import '../logic/video_source.dart';
 import 'media_runner.dart';
 import 'photo_size.dart';
@@ -108,6 +109,8 @@ class Exporter {
   Future<ExportResult> export(
     List<Clip> clips, {
     List<TextItem> texts = const [],
+    List<TimestampCue> stamps = const [],
+    TextLook stampLook = defaultTimestampLook,
     required String baseDirectory,
     required String fileName,
   }) async {
@@ -124,6 +127,8 @@ class Exporter {
       return await _run(
         List.of(clips),
         List.of(texts),
+        List.of(stamps),
+        stampLook,
         base: base,
         fileName: fileName,
       );
@@ -205,7 +210,9 @@ class Exporter {
 
   Future<ExportResult> _run(
     List<Clip> clips,
-    List<TextItem> texts, {
+    List<TextItem> texts,
+    List<TimestampCue> stamps,
+    TextLook stampLook, {
     required String base,
     required String fileName,
   }) async {
@@ -250,6 +257,8 @@ class Exporter {
       final images = await _prepareTextImages(
         clips,
         texts,
+        stamps,
+        stampLook,
         plan.canvas,
         textDir,
       );
@@ -282,17 +291,22 @@ class Exporter {
     );
   }
 
-  /// 每句文字畫成一張透明 PNG（存在 [textDir]），回傳要疊的清單（照疊放順序）。
-  /// 整張在畫面外的不畫。任何一句出錯都停下來，附上第幾句和完整錯誤。
+  /// 每句文字、每個時間戳畫成一張透明 PNG（存在 [textDir]），回傳要疊的清單：
+  /// 先文字（照疊放順序），再時間戳（疊在最上面）。整張在畫面外的不畫。
+  /// 任何一張出錯都停下來，附上是哪一句（或哪個時間戳）和完整錯誤。
   Future<List<ExportTextImage>> _prepareTextImages(
     List<Clip> clips,
     List<TextItem> texts,
+    List<TimestampCue> stamps,
+    TextLook stampLook,
     ExportCanvas canvas,
     String textDir,
   ) async {
     final List<ExportTextCue> cues;
+    final List<ExportStampCue> stampCues;
     try {
       cues = exportTextCues(clips, texts);
+      stampCues = exportStampCues(clips, stamps);
     } on TextException catch (e) {
       throw ExportException(e.message);
     }
@@ -302,40 +316,58 @@ class Exporter {
         '（再多手機會當掉）。請刪掉一些文字再匯出。',
       );
     }
+    if (cues.length + stampCues.length > maxExportTexts) {
+      throw ExportException(
+        '匯出要疊的圖有 ${cues.length + stampCues.length} 張'
+        '（文字 ${cues.length} 句＋時間戳 ${stampCues.length} 段），'
+        '一次最多 $maxExportTexts 張（再多手機會當掉）。'
+        '請刪掉一些文字，或先關掉時間戳再匯出。',
+      );
+    }
     final frame = Size(canvas.width.toDouble(), canvas.height.toDouble());
-    final planned =
-        <
-          ({
-            int number,
-            TextItem text,
-            ExportTextCue cue,
-            ({int x, int y, int width, int height}) rect,
-          })
-        >[];
-    for (final cue in cues) {
-      final text = texts[cue.index];
-      final number = cue.index + 1;
+    final planned = <_PlannedImage>[];
+
+    void plan(String what, String text, TextLook look, int start, int end) {
       try {
-        final rect = textImageRect(
-          layoutText(text.text, text.look),
-          text.look,
-          frame,
-        );
+        final rect = textImageRect(layoutText(text, look), look, frame);
         final visible = ExportTextImage(
           path: '',
           x: rect.x,
           y: rect.y,
           width: rect.width,
           height: rect.height,
-          start: cue.start,
-          end: cue.end,
+          start: start,
+          end: end,
         ).visibleIn(canvas.width, canvas.height);
         if (visible) {
-          planned.add((number: number, text: text, cue: cue, rect: rect));
+          planned.add(
+            _PlannedImage(
+              what: what,
+              text: text,
+              look: look,
+              rect: rect,
+              start: start,
+              end: end,
+            ),
+          );
         }
       } on TextException catch (e) {
-        throw ExportException('第 $number 句文字「${text.text}」：${e.message}');
+        throw ExportException('$what：${e.message}');
       }
+    }
+
+    for (final cue in cues) {
+      final text = texts[cue.index];
+      plan(
+        '第 ${cue.index + 1} 句文字「${text.text}」',
+        text.text,
+        text.look,
+        cue.start,
+        cue.end,
+      );
+    }
+    for (final cue in stampCues) {
+      plan('時間戳「${cue.label}」', cue.label, stampLook, cue.start, cue.end);
     }
     if (planned.isEmpty) return const [];
 
@@ -351,11 +383,9 @@ class Exporter {
       final p = planned[k];
       final path = '$textDir/t$k.png';
       try {
-        await writeText(p.text.text, p.text.look, scale: scale, path: path);
+        await writeText(p.text, p.look, scale: scale, path: path);
       } catch (e, stack) {
-        throw ExportException(
-          '第 ${p.number} 句文字「${p.text.text}」畫成圖片失敗：$e\n$stack',
-        );
+        throw ExportException('${p.what}畫成圖片失敗：$e\n$stack');
       }
       images.add(
         ExportTextImage(
@@ -364,8 +394,8 @@ class Exporter {
           y: p.rect.y,
           width: p.rect.width,
           height: p.rect.height,
-          start: p.cue.start,
-          end: p.cue.end,
+          start: p.start,
+          end: p.end,
         ),
       );
     }
@@ -679,4 +709,24 @@ class Exporter {
 
   static String _describe(FileSystemException e) =>
       '${e.message}${e.osError == null ? '' : '（${e.osError}）'}';
+}
+
+/// 排好、要畫成圖片的一張（文字或時間戳）。
+class _PlannedImage {
+  const _PlannedImage({
+    required this.what,
+    required this.text,
+    required this.look,
+    required this.rect,
+    required this.start,
+    required this.end,
+  });
+
+  /// 出錯時用來說是哪一張（例：`第 2 句文字「你好」`、`時間戳「2026.12.20 09:41」`）。
+  final String what;
+  final String text;
+  final TextLook look;
+  final ({int x, int y, int width, int height}) rect;
+  final int start;
+  final int end;
 }

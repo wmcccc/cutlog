@@ -1,3 +1,5 @@
+import 'package:app/logic/timestamp.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -81,10 +83,14 @@ class Harness {
     Clip? clip,
     List<Clip>? clips,
     List<TextItem> texts = const [],
+    List<TimestampCue> stamps = const [],
+    TextLook stampLook = defaultTimestampLook,
     String fileName = 'out.mp4',
   }) => exporter.export(
     clips ?? [clip ?? this.clip],
     texts: texts,
+    stamps: stamps,
+    stampLook: stampLook,
     baseDirectory: base,
     fileName: fileName,
   );

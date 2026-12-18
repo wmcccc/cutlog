@@ -80,4 +80,61 @@ void main() {
       );
     }
   });
+
+  group('讀照片 EXIF 的拍攝時間', () {
+    test('把位置交給原生，回傳時間和時區', () async {
+      reply = (_) async => {
+        'dateTime': '2026:12:12 18:56:20',
+        'offset': '+08:00',
+      };
+      final exif = await videos.exifTime(uri);
+      expect(calls.single.method, 'exifTime');
+      expect((calls.single.arguments as Map)['uri'], uri);
+      expect(exif.dateTime, '2026:12:12 18:56:20');
+      expect(exif.offset, '+08:00');
+    });
+
+    test('照片沒記時間：兩個都是 null，不是錯誤', () async {
+      reply = (_) async => {'dateTime': null, 'offset': null};
+      final exif = await videos.exifTime(uri);
+      expect(exif.dateTime, isNull);
+      expect(exif.offset, isNull);
+    });
+
+    test('沒有時區只有時間', () async {
+      reply = (_) async => {'dateTime': '2026:12:12 18:56:20'};
+      final exif = await videos.exifTime(uri);
+      expect(exif.offset, isNull);
+    });
+
+    test('原生回傳的格式不對（不是 map、欄位型別錯）：丟完整錯誤', () async {
+      for (final bad in <Object?>[
+        null,
+        'x',
+        {'dateTime': 5},
+        {'dateTime': 'a', 'offset': 3},
+      ]) {
+        reply = (_) async => bad;
+        await expectLater(
+          videos.exifTime(uri),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains(uri), contains('EXIF')),
+            ),
+          ),
+          reason: '$bad',
+        );
+      }
+    });
+
+    test('原生失敗：PlatformException 原樣往上丟', () async {
+      reply = (_) async => throw PlatformException(code: 'X', message: '打不開');
+      await expectLater(
+        videos.exifTime(uri),
+        throwsA(isA<PlatformException>()),
+      );
+    });
+  });
 }

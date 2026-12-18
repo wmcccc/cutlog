@@ -11,15 +11,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/text_item.dart';
+import '../logic/timestamp.dart';
 import '../logic/text_visibility.dart';
 import '../logic/timeline_data.dart';
 import '../media/text_render.dart';
+import 'capture_times.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'text_edit_controller.dart';
 import 'timeline_controller.dart';
 
-/// 預覽上要畫的一句（[index] 是 `TimelineState.texts` 的第幾句）。
+/// 預覽上要畫的一句（[index] 是 `TimelineState.texts` 的第幾句；時間戳是 [stampIndex]）。
+/// 預覽上時間戳那一項的編號（文字從 0 起，所以用 -1）。
+const int stampIndex = -1;
+
 class TextOverlayItem {
   const TextOverlayItem(this.index, this.text, this.look);
 
@@ -95,13 +100,25 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
     final frame = ref.watch(
       sequenceControllerProvider.select((s) => s.shownFrame),
     );
-    final (clips, texts) = ref.watch(
-      timelineControllerProvider.select((s) => (s.clips, s.texts)),
+    final (clips, texts, stamp) = ref.watch(
+      timelineControllerProvider.select((s) => (s.clips, s.texts, s.timestamp)),
     );
+    final times = ref.watch(captureTimesProvider);
     final edit = ref.watch(textEditControllerProvider);
     final data = TimelineData(clips: clips, texts: texts);
     final shown = textsShownAt(data, frame);
     final selected = edit.selected;
+    // 時間戳畫在所有文字上面：這一格落在哪一段、那段有時間就畫
+    final cue = timestampCues(clips, times, enabled: stamp.enabled)
+        .where(
+          (c) =>
+              c.status == StampStatus.shown &&
+              frame >= c.start &&
+              frame < c.end,
+        )
+        .firstOrNull;
+    bool isSelected(TextOverlayItem item) =>
+        item.index == stampIndex ? edit.stamp : item.index == selected;
     final items = [
       for (final i in shown)
         TextOverlayItem(
@@ -111,6 +128,12 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
               ? edit.draftText!
               : texts[i].text,
           i == selected && edit.draft != null ? edit.draft! : texts[i].look,
+        ),
+      if (cue != null)
+        TextOverlayItem(
+          stampIndex,
+          cue.label,
+          edit.stamp && edit.draft != null ? edit.draft! : stamp.look,
         ),
     ];
     final controller = ref.read(textEditControllerProvider.notifier);
@@ -149,10 +172,10 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                   item,
                   boxOf(item),
                   size,
-                  selected: item.index == selected,
+                  selected: isSelected(item),
                 ),
               for (final item in items)
-                if (item.index == selected) ...[
+                if (isSelected(item)) ...[
                   ..._handles(controller, item, boxOf(item), size),
                   _deleteBadge(controller, boxOf(item), size),
                 ],
@@ -170,13 +193,19 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
     Size frame, {
     required bool selected,
   }) {
+    final isStamp = item.index == stampIndex;
     return Positioned.fromRect(
       rect: rect,
       child: GestureDetector(
-        key: ValueKey('text-hit-${item.index}'),
+        key: ValueKey(isStamp ? 'stamp-hit' : 'text-hit-${item.index}'),
         behavior: HitTestBehavior.opaque,
         // 單擊馬上選取（不等雙擊判斷的 300 毫秒）；300 毫秒內在同一句再點一下＝點兩下改字
+        // （時間戳不能改字，點兩下也只是選取）
         onTap: () {
+          if (isStamp) {
+            unawaited(controller.selectStampItem());
+            return;
+          }
           unawaited(controller.selectItem(item.index));
           if (_tappedOnce == item.index) {
             _tapTimer?.cancel();
@@ -194,16 +223,23 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
         // 從手指按下就開始算位移（預設會丟掉超過門檻之前那一小段，拖起來會卡一下）
         dragStartBehavior: DragStartBehavior.down,
         onPanStart: (_) {
-          final otherWhileStyling =
-              ref.read(textStyleOpenProvider) &&
-              item.index != ref.read(textEditControllerProvider).selected;
-          if (otherWhileStyling) {
+          final now = ref.read(textEditControllerProvider);
+          final current = isStamp ? now.stamp : item.index == now.selected;
+          if (ref.read(textStyleOpenProvider) && !current) {
             // 樣式編輯中碰到別句：先把前一句存起來換選這句，這次不拖
-            unawaited(controller.selectItem(item.index));
+            unawaited(
+              isStamp
+                  ? controller.selectStampItem()
+                  : controller.selectItem(item.index),
+            );
             _start = null;
             return;
           }
-          controller.select(item.index);
+          if (isStamp) {
+            controller.selectStamp();
+          } else {
+            controller.select(item.index);
+          }
           _start = item.look;
           _total = Offset.zero;
         },
@@ -228,7 +264,9 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
         },
         child: selected
             ? DecoratedBox(
-                key: const ValueKey('text-selection-box'),
+                key: ValueKey(
+                  isStamp ? 'stamp-selection-box' : 'text-selection-box',
+                ),
                 decoration: BoxDecoration(
                   border: Border.all(color: Colors.amber, width: 2),
                 ),
