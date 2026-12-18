@@ -3,7 +3,7 @@
 只放進度。
 
 ## 現在
-- 第 4 步文字（2026-12-13）：`feat/03-editing` 已合併進 `master`，開分支 `feat/04-text`。spec `specs/04-text.md` 寫好（含測試計畫），產品問題全部決定（寫進 `specs/product.md`「文字」）。小項 0（手機量測）已量完，結果在 `docs/verified.md`。小項 1（資料與文字軌）已 commit（15c267d）。小項 2（預覽畫文字與樣式編輯）程式和測試做完（2026-12-13）：全部測試通過，還沒 commit，**還沒在手機上看過**（要看：鍵盤彈出時打字視窗有沒有被擋、拖動順不順、字型有沒有出來、emoji）。字型檔 `app/assets/fonts/NotoSansTC-Regular.otf` 已放進 app，授權檔（SIL OFL）還沒附。下一步：你在手機上看小項 2，再做小項 3（匯出文字）。
+- 第 4 步文字（2026-12-13）：`feat/03-editing` 已合併進 `master`，開分支 `feat/04-text`。spec `specs/04-text.md` 寫好（含測試計畫），產品問題全部決定（寫進 `specs/product.md`「文字」）。小項 0（手機量測）已量完，結果在 `docs/verified.md`。小項 1（資料與文字軌）已 commit（15c267d）。小項 2（預覽畫文字與樣式編輯）第一版已 commit（649a7c4）；2026-12-18 使用者看過後要求「文字盡量效仿 InShot」，已改成 InShot 版面（✓ 才存、✕ 全部還原、調色盤頁、X／Y 陰影、框上紅色 ✕，拿掉常用色），全部 1950 個測試通過，**還沒 commit**，新版 APK（09:28）已裝到手機，AI 已在手機上用 adb 測過主要操作（結果在 `docs/verified.md`），使用者 2026-12-18 也測過說「目前都可以」，小項 2 收尾。字型檔 `app/assets/fonts/NotoSansTC-Regular.otf` 已放進 app，授權檔（SIL OFL）還沒附。下一步：使用者 commit 小項 2 後，做小項 3（匯出文字，開始前先列產品問題）、小項 4（模板）、小項 5（時間戳）。
 
 ## 卡住或等我的事
 - 使用者時間軸第 10 段（相簿匯入、原檔已不在）：匯出一定被拒，要不要刪掉由使用者決定。

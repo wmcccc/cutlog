@@ -1,7 +1,10 @@
-/// 文字的選取、編輯、樣式草稿、常用色（`specs/04-text.md` 小項 2）。
+/// 文字的選取、編輯、樣式草稿（`specs/04-text.md` 小項 2）。
 ///
-/// 拖動（拖文字、拖滑桿）的過程只改「草稿」，預覽照草稿畫；放開才
-/// [TextEditController.commitLook] 存一步，所以一次拖動只有一個復原步驟。
+/// 拖動（拖文字、拖滑桿）的過程只改「草稿」，預覽照草稿畫。
+/// - 沒開樣式面板：放開時 [TextEditController.commitLook] 存一步。
+/// - 開著樣式面板（照 InShot）：所有改動（含用 ⌨ 改的字）都留在草稿，
+///   按 ✓（[TextEditController.confirmPanel]）才合成一步存起來，
+///   按 ✕（[TextEditController.cancelPanel]）全部還原。
 library;
 
 import 'dart:async';
@@ -44,8 +47,7 @@ class TextEditState {
     this.panel = false,
     this.editing,
     this.draft,
-    this.favorites = const [],
-    this.favoriteError,
+    this.draftText,
     this.error,
   });
 
@@ -61,8 +63,9 @@ class TextEditState {
 
   /// 拖動中、還沒放開的樣式；預覽照它畫。
   final TextLook? draft;
-  final List<int> favorites;
-  final String? favoriteError;
+
+  /// 樣式面板開著時用 ⌨ 改的字，按 ✓ 才存。
+  final String? draftText;
 
   /// 上一個動作失敗的完整錯誤。
   final String? error;
@@ -73,8 +76,7 @@ class TextEditState {
     bool? panel,
     Object? editing = _keep,
     Object? draft = _keep,
-    List<int>? favorites,
-    Object? favoriteError = _keep,
+    Object? draftText = _keep,
     Object? error = _keep,
   }) => TextEditState(
     selected: identical(selected, _keep) ? this.selected : selected as int?,
@@ -84,16 +86,22 @@ class TextEditState {
     panel: panel ?? this.panel,
     editing: identical(editing, _keep) ? this.editing : editing as TextEditing?,
     draft: identical(draft, _keep) ? this.draft : draft as TextLook?,
-    favorites: favorites ?? this.favorites,
-    favoriteError: identical(favoriteError, _keep)
-        ? this.favoriteError
-        : favoriteError as String?,
+    draftText: identical(draftText, _keep)
+        ? this.draftText
+        : draftText as String?,
     error: identical(error, _keep) ? this.error : error as String?,
   );
 }
 
 final textEditControllerProvider =
     NotifierProvider<TextEditController, TextEditState>(TextEditController.new);
+
+/// 正在樣式編輯（面板開著、有選取）：這時其他剪輯按鈕停用，要先按 ✓ 或 ✕。
+final textStyleOpenProvider = Provider<bool>(
+  (ref) => ref.watch(
+    textEditControllerProvider.select((s) => s.panel && s.selected != null),
+  ),
+);
 
 class TextEditController extends Notifier<TextEditState> {
   /// 自己正在改時間軸：這時不用靠時間軸變化去找回選取的那句。
@@ -107,9 +115,6 @@ class TextEditController extends Notifier<TextEditState> {
     // 選了片段（或片段打不開）就取消選取文字
     ref.listen(importControllerProvider, (_, next) {
       if (next is! ImportIdle && state.selected != null) deselect();
-    });
-    scheduleMicrotask(() {
-      if (ref.mounted) unawaited(loadFavorites());
     });
     return const TextEditState();
   }
@@ -148,7 +153,10 @@ class TextEditController extends Notifier<TextEditState> {
         isNew: false,
         frame: 0,
         index: index,
-        initial: _texts[index].text,
+        // 樣式面板開著時改過的字還沒存，再打開要帶出改過的
+        initial: state.panel
+            ? state.draftText ?? _texts[index].text
+            : _texts[index].text,
       ),
     );
   }
@@ -172,6 +180,11 @@ class TextEditController extends Notifier<TextEditState> {
     }
     final index = editing.index!;
     if (index >= _texts.length) return;
+    if (state.panel) {
+      // 樣式面板開著：字先記成草稿，按 ✓ 才跟樣式一起存
+      state = state.copyWith(draftText: text);
+      return;
+    }
     if (blank) {
       await _run('刪除文字失敗', () async {
         await _timeline.removeText(index);
@@ -207,6 +220,7 @@ class TextEditController extends Notifier<TextEditState> {
     selectedItem: null,
     panel: false,
     draft: null,
+    draftText: null,
   );
 
   void _select(int index, List<TextItem> texts) {
@@ -245,7 +259,85 @@ class TextEditController extends Notifier<TextEditState> {
     state = state.copyWith(panel: true);
   }
 
-  void closePanel() => state = state.copyWith(panel: false);
+  /// ✕：這次打開樣式面板後的改動（樣式、改的字）全部丟掉，面板收起，還是選著。
+  void cancelPanel() => state = state.copyWith(
+    panel: false,
+    draft: null,
+    draftText: null,
+    error: null,
+  );
+
+  /// ✓：樣式和改的字合成一步存起來（改成空的＝刪掉這句），面板收起。
+  /// 什麼都沒變就不存、不留復原紀錄。存檔失敗：顯示完整錯誤，面板和草稿留著，可以再按。
+  Future<void> confirmPanel() async {
+    if (!state.panel) return;
+    final index = state.selected;
+    if (index == null || index >= _texts.length) {
+      cancelPanel();
+      return;
+    }
+    final item = _texts[index];
+    final look = state.draft;
+    final text = state.draftText;
+    final lookChanged = look != null && look != item.look;
+    final textChanged = text != null && text != item.text;
+    if (!lookChanged && !textChanged) {
+      cancelPanel();
+      return;
+    }
+    _own = true;
+    try {
+      if (text != null && text.trim().isEmpty) {
+        await _timeline.removeText(index);
+        if (!ref.mounted) return;
+        _clearSelection();
+      } else {
+        final data = await _timeline.updateText(
+          index,
+          text: textChanged ? text : null,
+          look: lookChanged ? look : null,
+        );
+        if (!ref.mounted) return;
+        _select(index, data.texts);
+        state = state.copyWith(panel: false, draftText: null);
+      }
+      state = state.copyWith(error: null);
+    } catch (e, stack) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        error: e is ClipException || e is TextException
+            ? '存樣式失敗：$e'
+            : '存樣式失敗：$e\n$stack',
+      );
+    } finally {
+      _own = false;
+    }
+  }
+
+  /// 點空白處：樣式面板開著先照 ✓ 存起來，再取消選取；存不了就什麼都不收。
+  Future<void> tapBlank() async {
+    if (state.panel) {
+      await confirmPanel();
+      if (!ref.mounted || state.panel) return;
+    }
+    if (ref.mounted) deselect();
+  }
+
+  /// 點第 [index] 句。樣式面板開著而點的是別句：前一句先照 ✓ 存起來，
+  /// 再選新的那句（存不了就留在原處）。沒開面板時馬上選（同步）。
+  Future<void> selectItem(int index) async {
+    if (!state.panel) {
+      select(index);
+      return;
+    }
+    if (index == state.selected) return;
+    RangeError.checkValidIndex(index, _texts);
+    final target = _texts[index];
+    await confirmPanel();
+    if (!ref.mounted || state.panel) return; // 存失敗：面板還開著
+    final found = _texts.indexOf(target);
+    if (found >= 0) select(found);
+  }
 
   // ───────── 樣式（草稿，放開才存）─────────
 
@@ -255,10 +347,16 @@ class TextEditController extends Notifier<TextEditState> {
     state = state.copyWith(draft: clampLook(look));
   }
 
-  void cancelLook() => state = state.copyWith(draft: null);
+  /// 取消這一次拖動。樣式面板開著時草稿是整段編輯的累積，不丟（✕ 才丟）。
+  void cancelLook() {
+    if (state.panel) return;
+    state = state.copyWith(draft: null);
+  }
 
   /// 放開：把草稿存成一步。跟原本一樣就什麼都不存。
+  /// 樣式面板開著時不存，草稿留著等 ✓（[confirmPanel]）。
   Future<void> commitLook() async {
+    if (state.panel) return;
     final index = state.selected;
     final draft = state.draft;
     state = state.copyWith(draft: null);
@@ -323,40 +421,6 @@ class TextEditController extends Notifier<TextEditState> {
     await sequence.startScrub();
     sequence.scrubTo(span.start);
     await sequence.endScrub();
-  }
-
-  // ───────── 常用色（不屬於時間軸）─────────
-
-  Future<void> loadFavorites() async {
-    try {
-      final list = await ref.read(timelineStoreProvider).loadFavorites();
-      if (!ref.mounted) return;
-      state = state.copyWith(favorites: list, favoriteError: null);
-    } catch (e, stack) {
-      if (!ref.mounted) return;
-      state = state.copyWith(favoriteError: '讀常用色失敗：$e\n$stack');
-    }
-  }
-
-  Future<void> addFavorite(int color) => _favorites(
-    '收藏常用色失敗',
-    () => ref.read(timelineStoreProvider).addFavorite(color),
-  );
-
-  Future<void> removeFavorite(int color) => _favorites(
-    '刪除常用色失敗',
-    () => ref.read(timelineStoreProvider).removeFavorite(color),
-  );
-
-  Future<void> _favorites(String what, Future<List<int>> Function() act) async {
-    try {
-      final list = await act();
-      if (!ref.mounted) return;
-      state = state.copyWith(favorites: list, favoriteError: null);
-    } catch (e, stack) {
-      if (!ref.mounted) return;
-      state = state.copyWith(favoriteError: '$what：$e\n$stack');
-    }
   }
 
   // ───────── 共用 ─────────

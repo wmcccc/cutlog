@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -33,82 +35,98 @@ class ImportPage extends ConsumerWidget {
       ),
     );
 
-    final stylePanel = ref.watch(
-      textEditControllerProvider.select((s) => s.panel && s.selected != null),
-    );
+    final stylePanel = ref.watch(textStyleOpenProvider);
 
     // 從拍攝頁打開時才有地方回去（單獨測剪輯頁時沒有）
     final canGoBack = ModalRoute.of(context)?.canPop ?? false;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('cutlog'),
-        automaticallyImplyLeading: false,
-        leading: canGoBack
-            ? IconButton(
-                key: const ValueKey('back-to-camera'),
-                tooltip: '回拍攝頁',
-                icon: const Icon(Icons.arrow_back),
-                // 匯出中不能回去（返回鍵也擋住，見 editor_route.dart）
-                onPressed: exporting
-                    ? null
-                    : () => Navigator.of(context).maybePop(),
-              )
-            : null,
-      ),
-      // 點空白處（沒被按鈕、片段接走的點擊）取消選取，播放照舊
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => ref.read(importControllerProvider.notifier).reset(),
-        child: SafeArea(
-          child: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final note in notes) SelectableText(note),
-                      for (final error in coverErrors)
-                        SelectableText(
-                          error,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+    // 樣式編輯中按返回鍵 = ✕（全部還原），留在剪輯頁
+    return PopScope(
+      canPop: !stylePanel,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && stylePanel) {
+          ref.read(textEditControllerProvider.notifier).cancelPanel();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('cutlog'),
+          automaticallyImplyLeading: false,
+          leading: canGoBack
+              ? IconButton(
+                  key: const ValueKey('back-to-camera'),
+                  tooltip: '回拍攝頁',
+                  icon: const Icon(Icons.arrow_back),
+                  // 匯出中不能回去（返回鍵也擋住，見 editor_route.dart）
+                  onPressed: exporting
+                      ? null
+                      : () => Navigator.of(context).maybePop(),
+                )
+              : null,
+        ),
+        // 點空白處（沒被按鈕、片段接走的點擊）取消選取，播放照舊
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: () {
+            ref.read(importControllerProvider.notifier).reset();
+            // 文字的選取也要一起取消（不然點頁面邊緣、按鈕之間回不去整頁）；
+            // 樣式編輯中先照 ✓ 存起來
+            unawaited(ref.read(textEditControllerProvider.notifier).tapBlank());
+          },
+          child: SafeArea(
+            child: Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final note in notes) SelectableText(note),
+                        for (final error in coverErrors)
+                          SelectableText(
+                            error,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
                           ),
-                        ),
-                      _TimelineStatus(timeline: timeline, locked: exporting),
-                      const SequenceView(),
-                      _OpenedView(timeline: timeline),
-                      const SizedBox(height: 16),
-                      const ExportView(),
-                    ],
+                        _TimelineStatus(timeline: timeline, locked: exporting),
+                        const SequenceView(),
+                        _OpenedView(timeline: timeline),
+                        const SizedBox(height: 16),
+                        const ExportView(),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const EditBar(),
-              const TextActions(),
-              const TextEditHost(),
-              // 樣式面板開著時蓋住時間軸（預覽還看得到）
-              if (stylePanel)
-                const TextStylePanel()
-              else ...const [ClipStrip(), TextTrack()],
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    // 匯入中、匯出中、整理中、存檔壞掉時停用
-                    onPressed: importing || exporting || !timeline.ready
-                        ? null
-                        : () => ref
-                              .read(importControllerProvider.notifier)
-                              .pick(),
-                    child: const Text('從相簿匯入'),
+                const EditBar(),
+                const TextActions(),
+                const TextEditHost(),
+                // 樣式面板開著時蓋住時間軸（預覽還看得到）
+                if (stylePanel)
+                  const TextStylePanel()
+                else ...const [ClipStrip(), TextTrack()],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      // 匯入中、匯出中、整理中、存檔壞掉、樣式編輯中時停用
+                      onPressed:
+                          importing ||
+                              exporting ||
+                              stylePanel ||
+                              !timeline.ready
+                          ? null
+                          : () => ref
+                                .read(importControllerProvider.notifier)
+                                .pick(),
+                      child: const Text('從相簿匯入'),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

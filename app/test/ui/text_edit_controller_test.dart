@@ -1,4 +1,6 @@
-// 文字的選取、編輯、樣式草稿、常用色（`specs/04-text.md` 小項 2）。
+// 文字的選取、編輯、樣式草稿與 ✓／✕（`specs/04-text.md` 小項 2）。
+import 'dart:async';
+
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/text_item.dart';
 import 'package:app/ui/import_controller.dart';
@@ -364,62 +366,316 @@ void main() {
     });
   });
 
-  group('面板', () {
-    test('打開、收起；取消選取時一起收起', () async {
+  group('樣式編輯：✓ 才存、✕ 全部還原', () {
+    Future<void> panelOn({int texts = 1}) async {
+      await open();
+      await addAll([('甲', 0), if (texts > 1) ('乙', 300)]);
+      edit().select(0);
+      edit().openPanel();
+    }
+
+    TextLook look0() => timeline().texts[0].look;
+
+    test('✓：顏色、陰影、大小一起改，只存一步；復原一次全部退回', () async {
+      await panelOn();
+      final saves = store.saved.length;
+      edit().previewLook(look0().copyWith(color: 0xFF0000));
+      edit().previewLook(
+        text().draft!.copyWith(shadowX: -10, shadowOpacity: 30, size: 120),
+      );
+      expect(store.saved.length, saves, reason: '編輯中不存');
+      await edit().confirmPanel();
+      expect(store.saved.length, saves + 1);
+      expect(look0().color, 0xFF0000);
+      expect(
+        [look0().shadowX, look0().shadowOpacity, look0().size],
+        [-10, 30, 120],
+      );
+      expect(text().panel, isFalse);
+      expect(text().draft, isNull);
+      expect(text().selected, 0, reason: '✓ 之後還選著');
+      await tl().undo();
+      expect(look0(), const TextLook());
+    });
+
+    test('✕：全部還原，沒存檔、沒有復原紀錄，面板收起', () async {
+      await panelOn();
+      final saves = store.saved.length;
+      final undoable = timeline().canUndo;
+      edit().previewLook(look0().copyWith(color: 0xFF0000, size: 200));
+      edit().cancelPanel();
+      expect(text().panel, isFalse);
+      expect(text().draft, isNull);
+      expect(look0().color, 0xFFFFFF);
+      expect(store.saved.length, saves);
+      expect(timeline().canUndo, undoable);
+      expect(text().selected, 0);
+    });
+
+    test('什麼都沒改就按 ✓，或改了又改回原樣：不存、不多一步復原', () async {
+      await panelOn();
+      final saves = store.saved.length;
+      await edit().confirmPanel();
+      expect(store.saved.length, saves);
+      edit().openPanel();
+      edit().previewLook(look0().copyWith(color: 0xFF0000));
+      edit().previewLook(look0());
+      await edit().confirmPanel();
+      expect(store.saved.length, saves);
+      expect(text().panel, isFalse);
+    });
+
+    test('編輯中放開把手（commitLook）不存，草稿留著；取消拖動也不丟草稿', () async {
+      await panelOn();
+      final saves = store.saved.length;
+      edit().previewLook(look0().copyWith(size: 100));
+      await edit().commitLook();
+      expect(store.saved.length, saves);
+      expect(text().draft!.size, 100);
+      edit().cancelLook();
+      expect(text().draft!.size, 100);
+    });
+
+    test('沒開面板時維持舊規則：放開就存一步', () async {
       await open();
       await addAll([('甲', 0)]);
       edit().select(0);
+      edit().previewLook(look0().copyWith(size: 100));
+      await edit().commitLook();
+      expect(look0().size, 100);
+    });
+
+    test('沒選取時打不開；取消選取時一起收起、草稿和改字也丟掉', () async {
+      await open();
       edit().openPanel();
-      expect(text().panel, isTrue);
-      edit().closePanel();
       expect(text().panel, isFalse);
+      await addAll([('甲', 0)]);
+      edit().select(0);
       edit().openPanel();
+      edit().previewLook(look0().copyWith(size: 100));
+      edit().startEdit();
+      await edit().finish('改過');
       edit().deselect();
       expect(text().panel, isFalse);
+      expect(text().draft, isNull);
+      expect(text().draftText, isNull);
+      expect(timeline().texts[0].text, '甲');
     });
 
-    test('沒選取時打不開', () async {
-      await open();
-      edit().openPanel();
+    group('改字（⌨）', () {
+      test('編輯中改字：先記成草稿，時間軸沒變；再開時帶出草稿的字', () async {
+        await panelOn();
+        final saves = store.saved.length;
+        edit().startEdit();
+        expect(text().editing!.initial, '甲');
+        await edit().finish('你好');
+        expect(text().draftText, '你好');
+        expect(timeline().texts[0].text, '甲');
+        expect(store.saved.length, saves);
+        expect(text().panel, isTrue, reason: '改完字回到樣式編輯');
+        edit().startEdit();
+        expect(text().editing!.initial, '你好');
+      });
+
+      test('✓：改字＋樣式合成一步；復原一次都回去', () async {
+        await panelOn();
+        final saves = store.saved.length;
+        edit().previewLook(look0().copyWith(color: 0xFF0000));
+        edit().startEdit();
+        await edit().finish('你好');
+        await edit().confirmPanel();
+        expect(store.saved.length, saves + 1);
+        expect(timeline().texts[0].text, '你好');
+        expect(look0().color, 0xFF0000);
+        expect(text().draftText, isNull);
+        await tl().undo();
+        expect(timeline().texts[0].text, '甲');
+        expect(look0().color, 0xFFFFFF);
+      });
+
+      test('只改字沒改樣式，✓ 也存；字改回原樣就不存', () async {
+        await panelOn();
+        final saves = store.saved.length;
+        edit().startEdit();
+        await edit().finish('乙乙');
+        await edit().confirmPanel();
+        expect(timeline().texts[0].text, '乙乙');
+        expect(store.saved.length, saves + 1);
+        edit().openPanel();
+        edit().startEdit();
+        await edit().finish('乙乙');
+        await edit().confirmPanel();
+        expect(store.saved.length, saves + 1);
+      });
+
+      test('✕：改的字也還原', () async {
+        await panelOn();
+        edit().startEdit();
+        await edit().finish('你好');
+        edit().cancelPanel();
+        expect(timeline().texts[0].text, '甲');
+        expect(text().draftText, isNull);
+      });
+
+      test('改成空的（只有空白或換行）再 ✓：刪掉這句，一步，復原回到原本的字和樣式', () async {
+        await panelOn();
+        edit().previewLook(look0().copyWith(color: 0xFF0000));
+        edit().startEdit();
+        await edit().finish(' \n ');
+        await edit().confirmPanel();
+        expect(timeline().texts, isEmpty);
+        expect(text().selected, isNull);
+        expect(text().panel, isFalse);
+        await tl().undo();
+        expect(timeline().texts[0].text, '甲');
+        expect(look0().color, 0xFFFFFF);
+      });
+
+      test('編輯中取消打字視窗：什麼都不變', () async {
+        await panelOn();
+        edit().startEdit();
+        edit().cancelEdit();
+        expect(text().editing, isNull);
+        expect(text().draftText, isNull);
+        expect(text().panel, isTrue);
+      });
+    });
+
+    group('編輯中點另一句', () {
+      test('前一句先照 ✓ 存起來，再選新的那句，面板收起', () async {
+        await panelOn(texts: 2);
+        edit().previewLook(look0().copyWith(color: 0xFF0000));
+        await edit().selectItem(1);
+        expect(look0().color, 0xFF0000);
+        expect(text().selected, 1);
+        expect(text().panel, isFalse);
+        expect(text().draft, isNull);
+      });
+
+      test('前一句被改成空的而刪掉：新選的還是原本點的那句（索引往前）', () async {
+        await panelOn(texts: 2);
+        edit().startEdit();
+        await edit().finish('');
+        await edit().selectItem(1);
+        expect(timeline().texts.map((t) => t.text), ['乙']);
+        expect(text().selected, 0);
+      });
+
+      test('點的就是正在編輯的那句：什麼都不變', () async {
+        await panelOn(texts: 2);
+        edit().previewLook(look0().copyWith(size: 100));
+        await edit().selectItem(0);
+        expect(text().panel, isTrue);
+        expect(text().draft!.size, 100);
+      });
+
+      test('沒開面板：馬上選（同步）', () async {
+        await open();
+        await addAll([('甲', 0), ('乙', 300)]);
+        edit().deselect();
+        unawaited(edit().selectItem(1));
+        expect(text().selected, 1);
+      });
+
+      test('前一句存不了：顯示錯誤，面板和草稿留著，不換選取', () async {
+        await panelOn(texts: 2);
+        edit().previewLook(look0().copyWith(size: 100));
+        store.saveError = StateError('磁碟滿了');
+        await edit().selectItem(1);
+        expect(text().error, contains('磁碟滿了'));
+        expect(text().selected, 0);
+        expect(text().panel, isTrue);
+        expect(text().draft!.size, 100);
+      });
+    });
+
+    test('✓ 存檔失敗：完整錯誤、時間軸沒變、面板和草稿留著，排除原因後可以再按', () async {
+      await panelOn();
+      edit().previewLook(look0().copyWith(color: 0xFF0000));
+      store.saveError = StateError('磁碟滿了');
+      await edit().confirmPanel();
+      expect(text().error, contains('磁碟滿了'));
+      expect(look0().color, 0xFFFFFF);
+      expect(store.storedTexts[0].look.color, 0xFFFFFF);
+      expect(text().panel, isTrue);
+      expect(text().draft!.color, 0xFF0000);
+      store.saveError = null;
+      await edit().confirmPanel();
+      expect(look0().color, 0xFF0000);
+      expect(text().error, isNull);
       expect(text().panel, isFalse);
     });
-  });
 
-  group('常用色', () {
-    test('一開始從存檔讀進來', () async {
-      await open();
-      store.storedFavorites = [0xFF0000];
-      await edit().loadFavorites();
-      expect(text().favorites, [0xFF0000]);
+    test('編輯中按紅色 ✕ 刪除：面板收起；復原回到原本的樣式（不是草稿）', () async {
+      await panelOn();
+      edit().previewLook(look0().copyWith(color: 0xFF0000));
+      await edit().deleteSelected();
+      expect(timeline().texts, isEmpty);
+      expect(text().panel, isFalse);
+      expect(text().draft, isNull);
+      await tl().undo();
+      expect(look0().color, 0xFFFFFF);
     });
 
-    test('收藏、刪除都存檔；滿 36 個擠掉最舊的', () async {
-      await open();
-      for (var i = 1; i <= 37; i++) {
-        await edit().addFavorite(i);
-      }
-      expect(text().favorites, hasLength(36));
-      expect(text().favorites.first, 2);
-      expect(store.storedFavorites, text().favorites);
-      await edit().removeFavorite(2);
-      expect(text().favorites, hasLength(35));
+    test('編輯中文字被別的動作弄不見：面板收起、草稿丟掉，不存錯、不當掉', () async {
+      await panelOn();
+      edit().previewLook(look0().copyWith(color: 0xFF0000));
+      edit().startEdit();
+      await edit().finish('你好');
+      await tl().undo(); // 把這句加文字的那一步復原掉
+      expect(timeline().texts, isEmpty);
+      expect(text().selected, isNull);
+      expect(text().panel, isFalse);
+      expect(text().draft, isNull);
+      expect(text().draftText, isNull);
+      await edit().confirmPanel(); // 沒事可做，不丟錯
+      expect(store.storedTexts, isEmpty);
     });
 
-    test('存檔壞掉：顯示完整錯誤，不當成沒有常用色', () async {
-      await open();
-      store.favoriteError = const FormatException('常用色壞了');
-      await edit().loadFavorites();
-      expect(text().favoriteError, contains('常用色壞了'));
-      await edit().addFavorite(1);
-      expect(text().favorites, isEmpty);
-      expect(text().favoriteError, isNotNull);
+    group('點空白處', () {
+      test('樣式編輯中：先照 ✓ 存起來，再取消選取', () async {
+        await panelOn();
+        edit().previewLook(look0().copyWith(color: 0xFF0000));
+        await edit().tapBlank();
+        expect(look0().color, 0xFF0000);
+        expect(text().selected, isNull);
+        expect(text().panel, isFalse);
+      });
+
+      test('沒開面板：就是取消選取', () async {
+        await open();
+        await addAll([('甲', 0)]);
+        await edit().tapBlank();
+        expect(text().selected, isNull);
+      });
+
+      test('存不了：面板、草稿、選取都留著，顯示錯誤', () async {
+        await panelOn();
+        edit().previewLook(look0().copyWith(color: 0xFF0000));
+        store.saveError = StateError('磁碟滿了');
+        await edit().tapBlank();
+        expect(text().error, contains('磁碟滿了'));
+        expect(text().selected, 0);
+        expect(text().panel, isTrue);
+        expect(text().draft!.color, 0xFF0000);
+      });
+
+      test('什麼都沒改：只是取消選取，不存', () async {
+        await panelOn();
+        final saves = store.saved.length;
+        await edit().tapBlank();
+        expect(text().selected, isNull);
+        expect(store.saved.length, saves);
+      });
     });
 
-    test('時間軸清空，常用色還在', () async {
-      await open();
-      await edit().addFavorite(0xABCDEF);
-      await tl().clear();
-      expect(text().favorites, [0xABCDEF]);
+    test('編輯中時間軸被改（同一句還在）：草稿丟掉但面板和選取留著', () async {
+      await panelOn();
+      edit().previewLook(look0().copyWith(color: 0xFF0000));
+      await tl().updateText(0, look: look0().copyWith(size: 90));
+      expect(text().selected, 0);
+      expect(text().draft, isNull);
+      expect(text().panel, isTrue);
     });
   });
 }

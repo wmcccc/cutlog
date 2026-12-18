@@ -45,6 +45,16 @@ void main() {
     ('三', 650),
   ]);
 
+  test('第 4 列曾存常用色（2026-12-18 拿掉）：留著舊資料或壞資料，時間軸照常讀寫', () async {
+    await store.saveData(withTexts);
+    await writeRaw(4, '["#FF0000","#00FF00"]');
+    expect((await store.loadData())!.texts, withTexts.texts);
+    await writeRaw(4, '這不是 JSON {{{');
+    expect((await store.loadData())!.texts, withTexts.texts);
+    await store.saveData(withTexts);
+    expect(await rawRow(4), '這不是 JSON {{{', reason: '不讀也不寫這一列');
+  });
+
   test('片段和文字存了再讀回一樣', () async {
     await store.saveData(withTexts);
     final back = await store.loadData();

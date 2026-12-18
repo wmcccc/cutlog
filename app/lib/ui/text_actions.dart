@@ -15,7 +15,10 @@ class TextActions extends ConsumerWidget {
     final selected = ref.watch(
       textEditControllerProvider.select((s) => s.selected),
     );
-    if (selected == null) return const SizedBox.shrink();
+    // 樣式編輯中由工具列取代這排按鈕
+    if (selected == null || ref.watch(textStyleOpenProvider)) {
+      return const SizedBox.shrink();
+    }
     final controller = ref.read(textEditControllerProvider.notifier);
     Widget button(String key, String label, VoidCallback onPressed) => Expanded(
       child: TextButton(

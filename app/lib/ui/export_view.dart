@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'export_controller.dart';
 import 'sequence_controller.dart';
+import 'text_edit_controller.dart';
 
 /// 匯出區：匯出／取消按鈕、結果、完整錯誤、還沒存進相簿的影片。
 class ExportView extends ConsumerWidget {
@@ -17,8 +18,9 @@ class ExportView extends ConsumerWidget {
     final scrubbing = ref.watch(
       sequenceControllerProvider.select((s) => s.scrub != null),
     );
+    final styling = ref.watch(textStyleOpenProvider);
     final canExport =
-        state.checked && !state.busy && clips != null && !scrubbing;
+        state.checked && !state.busy && clips != null && !scrubbing && !styling;
     final error = TextStyle(color: Theme.of(context).colorScheme.error);
 
     return Column(

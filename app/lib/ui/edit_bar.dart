@@ -23,9 +23,12 @@ class EditBar extends ConsumerWidget {
     final exporting = ref.watch(exportControllerProvider.select((s) => s.busy));
     final controller = ref.read(editControllerProvider.notifier);
 
+    // 樣式編輯中（文字的 ✓／✕ 還沒按）不能做別的剪輯
+    final styling = ref.watch(textStyleOpenProvider);
     final free =
         !edit.busy &&
         !exporting &&
+        !styling &&
         timeline.ready &&
         !(opened is ImportLoading && opened.index == null);
     final canDelete =

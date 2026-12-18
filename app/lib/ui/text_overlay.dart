@@ -63,6 +63,7 @@ class TextOverlayPainter extends CustomPainter {
 }
 
 const double _handleSize = 28;
+const double _badgeSize = 28;
 
 class TextOverlay extends ConsumerStatefulWidget {
   const TextOverlay({super.key});
@@ -105,7 +106,10 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
       for (final i in shown)
         TextOverlayItem(
           i,
-          texts[i].text,
+          // 樣式編輯中用 ⌨ 改的字還沒存，預覽先照草稿畫
+          i == selected && edit.draftText != null
+              ? edit.draftText!
+              : texts[i].text,
           i == selected && edit.draft != null ? edit.draft! : texts[i].look,
         ),
     ];
@@ -120,12 +124,13 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
           return Stack(
             fit: StackFit.expand,
             children: [
-              // 最底下：點空白處取消選取（跟整個剪輯頁的規則一樣）
+              // 最底下：點空白處取消選取（跟整個剪輯頁的規則一樣；
+              // 樣式編輯中先照 ✓ 存起來）
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    controller.deselect();
+                    unawaited(controller.tapBlank());
                     ref.read(importControllerProvider.notifier).reset();
                   },
                 ),
@@ -147,8 +152,10 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                   selected: item.index == selected,
                 ),
               for (final item in items)
-                if (item.index == selected)
+                if (item.index == selected) ...[
                   ..._handles(controller, item, boxOf(item), size),
+                  _deleteBadge(controller, boxOf(item), size),
+                ],
             ],
           );
         },
@@ -170,7 +177,7 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
         behavior: HitTestBehavior.opaque,
         // 單擊馬上選取（不等雙擊判斷的 300 毫秒）；300 毫秒內在同一句再點一下＝點兩下改字
         onTap: () {
-          controller.select(item.index);
+          unawaited(controller.selectItem(item.index));
           if (_tappedOnce == item.index) {
             _tapTimer?.cancel();
             _tappedOnce = null;
@@ -187,6 +194,15 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
         // 從手指按下就開始算位移（預設會丟掉超過門檻之前那一小段，拖起來會卡一下）
         dragStartBehavior: DragStartBehavior.down,
         onPanStart: (_) {
+          final otherWhileStyling =
+              ref.read(textStyleOpenProvider) &&
+              item.index != ref.read(textEditControllerProvider).selected;
+          if (otherWhileStyling) {
+            // 樣式編輯中碰到別句：先把前一句存起來換選這句，這次不拖
+            unawaited(controller.selectItem(item.index));
+            _start = null;
+            return;
+          }
           controller.select(item.index);
           _start = item.look;
           _total = Offset.zero;
@@ -218,6 +234,32 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                 ),
               )
             : const SizedBox.expand(),
+      ),
+    );
+  }
+
+  /// 框左上角的紅色 ✕：點一下刪掉這句（可復原）。文字貼著畫面邊緣時往裡移，
+  /// 不然會被裁掉點不到。
+  Widget _deleteBadge(TextEditController controller, Rect rect, Size frame) {
+    const r = _badgeSize / 2;
+    final x = rect.left.clamp(r, math.max(r, frame.width - r));
+    final y = rect.top.clamp(r, math.max(r, frame.height - r));
+    return Positioned(
+      left: x - r,
+      top: y - r,
+      width: _badgeSize,
+      height: _badgeSize,
+      child: GestureDetector(
+        key: const ValueKey('text-delete-badge'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => unawaited(controller.deleteSelected()),
+        child: const DecoratedBox(
+          decoration: BoxDecoration(
+            color: Color(0xFFE53935),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Icons.close, color: Colors.white, size: 20),
+        ),
       ),
     );
   }
