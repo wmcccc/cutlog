@@ -1,4 +1,4 @@
-// 匯出時文字的時間換算（`specs/04-text.md` 小項 3「時間對不對」）。
+// 匯出時文字的時間換算（`docs/archive/04-text.md` 小項 3「時間對不對」）。
 import 'dart:math';
 
 import 'package:app/logic/clip.dart';

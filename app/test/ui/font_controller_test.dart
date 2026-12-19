@@ -1,4 +1,4 @@
-// 匯入字型的流程：開 app 載入、匯入、刪除（`specs/04-text.md` 小項 6）。
+// 匯入字型的流程：開 app 載入、匯入、刪除（`docs/archive/04-text.md` 小項 6）。
 import 'dart:io';
 
 import 'package:app/logic/clip.dart';

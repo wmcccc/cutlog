@@ -1,4 +1,4 @@
-// 時間戳：設定的存檔格式、每段的時間戳軌（`specs/04-text.md` 小項 5）。
+// 時間戳：設定的存檔格式、每段的時間戳軌（`docs/archive/04-text.md` 小項 5）。
 import 'dart:convert';
 
 import 'package:app/logic/capture_time.dart';

@@ -26,7 +26,7 @@ bool isImportedFontId(String id) => _importedFontId.hasMatch(id);
 /// 只看寫法，不看清單裡有沒有（字型不見只標「!」，不能讓整份時間軸讀不進來）。
 bool isFontId(String id) => id == defaultTextFont || isImportedFontId(id);
 
-/// 大小以參考寬度 600 的畫面為準（匯出時整體放大，見 `specs/04-text.md` R3）。
+/// 大小以參考寬度 600 的畫面為準（匯出時整體放大，見 `docs/archive/04-text.md` R3）。
 const int minTextSize = 8;
 const int maxTextSize = 300;
 const int defaultTextSize = 56;

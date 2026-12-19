@@ -1,4 +1,4 @@
-// 文字模板的畫面（`specs/04-text.md` 小項 4）：存、套用、新增文字用目前模板、
+// 文字模板的畫面（`docs/archive/04-text.md` 小項 4）：存、套用、新增文字用目前模板、
 // 更新／刪除要確認、復原紀錄不受影響、存檔壞掉。
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/text_template.dart';

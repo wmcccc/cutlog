@@ -39,6 +39,7 @@ Future<void> openEditor(
   List<Clip> clips = const [clipA, clipB],
   List<TextItem> texts = const [],
   Size screen = const Size(800, 1600),
+  Size videoSize = const Size(1920, 1080),
   FakeTemplateStore? templates,
   FakeFontStore? fonts,
   FakeContentVideos? content,
@@ -57,7 +58,12 @@ Future<void> openEditor(
     ..storedTexts = texts
     ..storedTimestamp = stamp;
   final players = FakePlayerFactory(
-    (s) => FakePreviewPlayer(s, duration: const Duration(milliseconds: 14400)),
+    (s) => FakePreviewPlayer(
+      s,
+      duration: const Duration(milliseconds: 14400),
+      width: videoSize.width,
+      height: videoSize.height,
+    ),
   );
   tester.view.physicalSize = screen;
   tester.view.devicePixelRatio = 1;

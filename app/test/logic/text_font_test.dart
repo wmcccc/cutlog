@@ -1,4 +1,4 @@
-// 匯入字型：雜湊、清單存檔、font 欄位、刪除時替換（`specs/04-text.md` 小項 6）。
+// 匯入字型：雜湊、清單存檔、font 欄位、刪除時替換（`docs/archive/04-text.md` 小項 6）。
 import 'dart:convert';
 
 import 'package:app/logic/clip.dart';

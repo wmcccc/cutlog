@@ -1,4 +1,4 @@
-// 匯出用的文字圖片：位置、大小、PNG 檔（`specs/04-text.md` 小項 3，電腦用真字型跑）。
+// 匯出用的文字圖片：位置、大小、PNG 檔（`docs/archive/04-text.md` 小項 3，電腦用真字型跑）。
 import 'dart:io';
 import 'dart:ui' as ui;
 

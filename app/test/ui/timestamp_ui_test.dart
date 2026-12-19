@@ -1,4 +1,4 @@
-// 時間戳的畫面：預覽、時間戳軌、選取、拖動、樣式面板、開關（`specs/04-text.md` 小項 5）。
+// 時間戳的畫面：預覽、時間戳軌、選取、拖動、樣式面板、開關（`docs/archive/04-text.md` 小項 5）。
 import 'dart:async';
 
 import 'package:app/logic/capture_time.dart';

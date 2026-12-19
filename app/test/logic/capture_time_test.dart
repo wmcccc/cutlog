@@ -1,4 +1,4 @@
-// 拍攝時間：讀、換時區、算開始時間、格式（`specs/04-text.md` 小項 5）。
+// 拍攝時間：讀、換時區、算開始時間、格式（`docs/archive/04-text.md` 小項 5）。
 // 錯了會顯示錯的時間，很難發現，所以時區、跨日、夏令時間、減片長都逐項測。
 import 'package:app/logic/capture_time.dart';
 import 'package:flutter_test/flutter_test.dart';

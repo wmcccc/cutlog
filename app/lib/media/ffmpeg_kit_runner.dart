@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit_config.dart';
@@ -8,9 +7,9 @@ import 'package:ffmpeg_kit_flutter_new_min_gpl/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/session.dart';
 
-import 'app_directory.dart';
 import 'content_videos.dart';
 import 'media_runner.dart';
+import 'probe_output.dart';
 
 /// 把相簿位置換成 FFmpeg 看得懂的 `saf:` 代號（代號只用一次）。
 Future<String> safParameterForRead(String uri) async {
@@ -52,42 +51,39 @@ class FfmpegKitRunner implements MediaRunner {
     );
   }
 
-  /// ffprobe 的結果寫進檔案再讀（`-o`），不從執行紀錄撈。
+  /// ffprobe 的結果從執行紀錄挑出「結果那一級」（[ffprobeOutputLevel]）。
   ///
-  /// 紀錄的詳細程度是整個 app 共用的：每次有別的 FFmpeg 指令開始跑，就把它
-  /// 重設回「一般資訊」，這時跑到一半的 ffprobe 會多印 `Input #0, …` 說明，
-  /// 跟 JSON 混在一起讀不出來（2026-12-18 手機重開機後，時間戳每次都出現）。
-  /// 寫到檔案就不受影響。
+  /// 不用 `-o` 寫檔：套件的 ffprobe 每次執行前沒把 `-o` 的檔名歸零，檔名存在
+  /// 「每條執行緒各一份」的變數裡，套件用 10 條執行緒輪流跑，第 11 個工作起重用到
+  /// 跑過 `-o` 的執行緒就失敗（`was already specified`，2026-12-19 查出）。
+  /// 也不能整份紀錄直接當結果：紀錄的詳細程度是整個 app 共用的，別的 FFmpeg 指令
+  /// 一開始跑就把它重設回「一般資訊」，跑到一半的 ffprobe 會多印 `Input #0, …`
+  /// 說明混進 JSON（2026-12-18）。結果和說明是不同等級，挑等級兩個問題都避開。
   @override
   Future<MediaResult> runFfprobe(List<String> arguments) async {
-    final dir = Directory('${await appSupportDirectory()}/probe');
-    await dir.create(recursive: true);
-    final outFile = File('${dir.path}/${_probeCounter++}.out');
-    final args = ['-o', outFile.path, ...arguments];
-    try {
-      final session = await FFprobeKit.executeWithArguments(args);
-      final result = await _toResult(arguments, session);
-      if (!result.success) return result;
-      if (!await outFile.exists()) {
-        return MediaResult(
-          arguments: arguments,
-          returnCode: result.returnCode,
-          success: false,
-          output: 'ffprobe 回報成功，但沒有寫出結果檔：${outFile.path}\n${result.output}',
-        );
-      }
+    final session = await FFprobeKit.executeWithArguments(arguments);
+    final result = await _toResult(arguments, session);
+    if (!result.success) return result;
+    final logs = await session.getAllLogs(_logWaitMs);
+    final text = ffprobeOutputFromLogs([
+      for (final log in logs)
+        (level: log.getLevel(), message: log.getMessage()),
+    ]);
+    if (text.isEmpty) {
       return MediaResult(
         arguments: arguments,
         returnCode: result.returnCode,
-        success: true,
-        output: await outFile.readAsString(),
+        success: false,
+        output: 'ffprobe 回報成功，但紀錄裡沒有結果那一級的內容：\n${result.output}',
       );
-    } finally {
-      if (await outFile.exists()) await outFile.delete();
     }
+    return MediaResult(
+      arguments: arguments,
+      returnCode: result.returnCode,
+      success: true,
+      output: text,
+    );
   }
-
-  static int _probeCounter = 0;
 
   static Future<MediaResult> _toResult(
     List<String> args,

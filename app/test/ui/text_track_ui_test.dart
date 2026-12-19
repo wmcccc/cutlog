@@ -1,4 +1,4 @@
-// 時間軸上的文字軌：位置、點選、拖整條、拖兩邊（`specs/04-text.md` 小項 2）。
+// 時間軸上的文字軌：位置、點選、拖整條、拖兩邊（`docs/archive/04-text.md` 小項 2）。
 import 'package:app/logic/timeline_data.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

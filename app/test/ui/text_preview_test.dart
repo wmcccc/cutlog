@@ -1,4 +1,4 @@
-// 預覽上的文字：什麼時候顯示、怎麼疊、點選、拖動、把手、縮放（`specs/04-text.md` 小項 2）。
+// 預覽上的文字：什麼時候顯示、怎麼疊、點選、拖動、把手、縮放（`docs/archive/04-text.md` 小項 2）。
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timeline_data.dart';
 import 'package:app/media/text_render.dart';

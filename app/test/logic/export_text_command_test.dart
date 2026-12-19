@@ -1,4 +1,4 @@
-// 匯出指令裡的文字疊圖（`specs/04-text.md` 小項 3「指令組得對」）。
+// 匯出指令裡的文字疊圖（`docs/archive/04-text.md` 小項 3「指令組得對」）。
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
 import 'package:flutter_test/flutter_test.dart';

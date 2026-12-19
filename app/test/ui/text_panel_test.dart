@@ -1,5 +1,5 @@
 // 文字的按鈕列、打字視窗、樣式編輯（照 InShot：✓ 才存、✕ 全部還原）
-// （`specs/04-text.md` 小項 2）。
+// （`docs/archive/04-text.md` 小項 2）。
 import 'package:app/logic/text_color.dart';
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timeline_data.dart';

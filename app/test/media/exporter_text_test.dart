@@ -1,4 +1,4 @@
-// 匯出流程裡的文字（`specs/04-text.md` 小項 3「流程」）：假 FFmpeg、假畫圖。
+// 匯出流程裡的文字（`docs/archive/04-text.md` 小項 3「流程」）：假 FFmpeg、假畫圖。
 import 'dart:async';
 import 'dart:io';
 
@@ -257,7 +257,7 @@ void main() {
     expect(result.textCleanupFailure, allOf(contains('text-tmp'), isNotEmpty));
   });
 
-  group('時間戳（`specs/04-text.md` 小項 5）', () {
+  group('時間戳（`docs/archive/04-text.md` 小項 5）', () {
     // Harness 的片段 240 格（4 秒）
     TimestampCue stamp(
       int start,

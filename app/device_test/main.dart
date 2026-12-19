@@ -25,6 +25,7 @@ import 'package:app/logic/frame_time.dart';
 import 'package:app/main.dart' show MainApp;
 
 import 'preview_compare.dart';
+import 'probe_repeat.dart';
 
 import 'package:app/media/exporter.dart';
 import 'package:app/media/content_uri_runner.dart';
@@ -66,6 +67,9 @@ const previewCompare = bool.fromEnvironment('PREVIEW_COMPARE');
 
 /// 同一份比對程式裡的畫質（PSNR）測試：PSNR_ENCODER=hardware 或 x264。
 const psnrEncoder = String.fromEnvironment('PSNR_ENCODER');
+
+/// 連續跑 ffprobe 看會不會失敗（2026-12-19），見 probe_repeat.dart。
+const probeRepeat = bool.fromEnvironment('PROBE_REPEAT');
 const stressRamp = bool.fromEnvironment('STRESS_RAMP');
 const stressCount = int.fromEnvironment('STRESS_COUNT', defaultValue: 1000);
 
@@ -115,6 +119,34 @@ void main() {
         child: const MainApp(),
       ),
     );
+    return;
+  }
+  if (probeRepeat) {
+    runApp(
+      const MaterialApp(
+        home: Scaffold(body: Center(child: Text('probe repeat'))),
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      log('START probe-repeat');
+      try {
+        final base = await _environment();
+        if (base == null) return;
+        await runProbeRepeat(
+          base: base,
+          rounds: 30,
+          phase: const String.fromEnvironment('PROBE_PHASE'),
+          log: log,
+          pass: pass,
+          fail: fail,
+        );
+      } catch (e, stack) {
+        fail('測試程式本身出錯', '$e\n$stack');
+      } finally {
+        log('SUMMARY pass=$passed fail=$failed');
+        log('DONE');
+      }
+    });
     return;
   }
   if (previewCompare || psnrEncoder.isNotEmpty) {

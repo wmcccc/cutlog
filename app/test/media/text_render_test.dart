@@ -1,4 +1,4 @@
-// 文字的排版和畫圖：在電腦用真的思源黑體跑（`specs/04-text.md` 小項 2、3）。
+// 文字的排版和畫圖：在電腦用真的思源黑體跑（`docs/archive/04-text.md` 小項 2、3）。
 import 'dart:io';
 import 'dart:ui' as ui;
 

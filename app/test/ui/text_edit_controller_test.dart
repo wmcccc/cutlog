@@ -1,4 +1,4 @@
-// 文字的選取、編輯、樣式草稿與 ✓／✕（`specs/04-text.md` 小項 2）。
+// 文字的選取、編輯、樣式草稿與 ✓／✕（`docs/archive/04-text.md` 小項 2）。
 import 'dart:async';
 
 import 'package:app/logic/clip.dart';

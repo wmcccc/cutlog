@@ -20,12 +20,16 @@ import 'package:app/logic/timeline_data.dart';
 import 'package:app/logic/timestamp.dart';
 import 'package:app/media/text_render.dart';
 import 'package:app/media/exporter.dart';
+import 'package:app/media/app_directory.dart';
 import 'package:app/media/content_uri_runner.dart';
+import 'package:app/media/content_videos.dart';
+import 'package:app/media/gif_preview_maker.dart';
 import 'package:app/media/ffmpeg_kit_runner.dart';
 import 'package:app/media/media_runner.dart';
 import 'package:app/ui/capture_times.dart';
 import 'package:app/ui/editor_route.dart';
 import 'package:app/ui/font_controller.dart';
+import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/sequence_controller.dart';
 import 'package:app/ui/timeline_controller.dart';
@@ -376,7 +380,18 @@ Future<List<String>> runPreviewCompare({
     final built = buildTimeline(cases, first: first);
     final db = AppDatabase(NativeDatabase.memory());
     final container = ProviderContainer(
-      overrides: [appDatabaseProvider.overrideWithValue(db)],
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        // 防護：這支測試跑在正式 app 的套件名下，相簿權限和 GIF 小檔是真實的。
+        // 誰誤呼叫 startup() 之類的整理功能，這裡直接丟錯，不會放掉權限或刪檔
+        contentVideosProvider.overrideWithValue(const _GuardedContentVideos()),
+        gifPreviewMakerProvider.overrideWith(
+          (ref) => _GuardedGifPreviewMaker(
+            ref.read(mediaRunnerProvider),
+            appSupportDirectory,
+          ),
+        ),
+      ],
     );
     final key = GlobalKey();
     var closed = false;
@@ -873,3 +888,20 @@ Future<void> runPsnr({
 const _landscapeReal =
     '/storage/emulated/0/DCIM/Camera/VID_20261124_111521.mp4';
 const _portraitReal = '/storage/emulated/0/DCIM/Camera/VID_20261126_064721.mp4';
+
+/// 手機測試用：不准放掉真實的相簿讀取權限。
+class _GuardedContentVideos extends ContentVideos {
+  const _GuardedContentVideos();
+
+  @override
+  Future<void> release(String uri) => throw StateError('手機測試不准放掉相簿權限：$uri');
+}
+
+/// 手機測試用：不准刪真實的 GIF 預覽小檔。
+class _GuardedGifPreviewMaker extends GifPreviewMaker {
+  _GuardedGifPreviewMaker(super.runner, super.baseDirectory);
+
+  @override
+  Future<List<String>> removeUnused(Iterable<String> sources) =>
+      throw StateError('手機測試不准刪 GIF 預覽小檔');
+}

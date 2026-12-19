@@ -9,6 +9,7 @@ import 'edit_bar.dart';
 import 'export_controller.dart';
 import 'export_view.dart';
 import 'import_controller.dart';
+import 'preview_space.dart';
 import 'sequence_view.dart';
 import 'stamp_track.dart';
 import 'text_actions.dart';
@@ -37,6 +38,7 @@ class ImportPage extends ConsumerWidget {
     );
 
     final stylePanel = ref.watch(textStyleOpenProvider);
+    final keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     // 從拍攝頁打開時才有地方回去（單獨測剪輯頁時沒有）
     final canGoBack = ModalRoute.of(context)?.canPop ?? false;
@@ -75,58 +77,79 @@ class ImportPage extends ConsumerWidget {
             unawaited(ref.read(textEditControllerProvider.notifier).tapBlank());
           },
           child: SafeArea(
-            child: Column(
-              children: [
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final note in notes) SelectableText(note),
-                        for (final error in coverErrors)
-                          SelectableText(
-                            error,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
+            // 預覽最高多高，由整頁可用高度的固定比例決定（preview_space.dart）：
+            // 只跟鍵盤、轉向有關，選取文字、軌道出現這類變化不會讓預覽跳動
+            child: LayoutBuilder(
+              builder: (context, page) => PreviewSpace(
+                // 樣式面板開著時，面板就在預覽正下方、鍵盤只蓋住它的下半，
+                // 預覽已經縮小，不能再放大（手機實測會被輸入框蓋住一半）
+                maxHeight: keyboardUp && !stylePanel
+                    ? page.maxHeight - editSheetReserve - 32
+                    : page.maxHeight *
+                          (stylePanel ? previewSharePanel : previewShare),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final note in notes) SelectableText(note),
+                            for (final error in coverErrors)
+                              SelectableText(
+                                error,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            _TimelineStatus(
+                              timeline: timeline,
+                              locked: exporting,
                             ),
+                            const SequenceView(),
+                            _OpenedView(timeline: timeline),
+                            const SizedBox(height: 16),
+                            const ExportView(),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // 鍵盤升起（打字中）：收起用不到的按鈕和軌道，捲動區才分得到空間，
+                    // 邊打字邊看得到預覽。TextEditHost 要一直在（它負責開打字視窗）
+                    if (!keyboardUp) ...[const EditBar(), const TextActions()],
+                    const TextEditHost(),
+                    // 樣式面板開著時蓋住時間軸（預覽還看得到）
+                    if (stylePanel)
+                      const TextStylePanel()
+                    else if (!keyboardUp) ...const [
+                      ClipStrip(),
+                      StampTrack(),
+                      TextTrack(),
+                    ],
+                    if (!keyboardUp)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            // 匯入中、匯出中、整理中、存檔壞掉、樣式編輯中時停用
+                            onPressed:
+                                importing ||
+                                    exporting ||
+                                    stylePanel ||
+                                    !timeline.ready
+                                ? null
+                                : () => ref
+                                      .read(importControllerProvider.notifier)
+                                      .pick(),
+                            child: const Text('從相簿匯入'),
                           ),
-                        _TimelineStatus(timeline: timeline, locked: exporting),
-                        const SequenceView(),
-                        _OpenedView(timeline: timeline),
-                        const SizedBox(height: 16),
-                        const ExportView(),
-                      ],
-                    ),
-                  ),
+                        ),
+                      ),
+                  ],
                 ),
-                const EditBar(),
-                const TextActions(),
-                const TextEditHost(),
-                // 樣式面板開著時蓋住時間軸（預覽還看得到）
-                if (stylePanel)
-                  const TextStylePanel()
-                else ...const [ClipStrip(), StampTrack(), TextTrack()],
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      // 匯入中、匯出中、整理中、存檔壞掉、樣式編輯中時停用
-                      onPressed:
-                          importing ||
-                              exporting ||
-                              stylePanel ||
-                              !timeline.ready
-                          ? null
-                          : () => ref
-                                .read(importControllerProvider.notifier)
-                                .pick(),
-                      child: const Text('從相簿匯入'),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

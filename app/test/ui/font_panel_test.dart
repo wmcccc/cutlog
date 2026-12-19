@@ -1,4 +1,4 @@
-// 樣式面板的「字型」分頁（`specs/04-text.md` 小項 6）：列出、選用、匯入、刪除、字型不能用。
+// 樣式面板的「字型」分頁（`docs/archive/04-text.md` 小項 6）：列出、選用、匯入、刪除、字型不能用。
 import 'dart:async';
 import 'dart:io';
 

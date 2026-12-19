@@ -1,4 +1,4 @@
-/// 文字的選取、編輯、樣式草稿（`specs/04-text.md` 小項 2）。
+/// 文字的選取、編輯、樣式草稿（`docs/archive/04-text.md` 小項 2）。
 ///
 /// 拖動（拖文字、拖滑桿）的過程只改「草稿」，預覽照草稿畫。
 /// - 沒開樣式面板：放開時 [TextEditController.commitLook] 存一步。

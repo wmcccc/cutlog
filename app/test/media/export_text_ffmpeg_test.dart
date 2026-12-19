@@ -1,4 +1,4 @@
-// 組出來的匯出指令在電腦的 FFmpeg 上真的跑一次（`specs/04-text.md` 小項 3）。
+// 組出來的匯出指令在電腦的 FFmpeg 上真的跑一次（`docs/archive/04-text.md` 小項 3）。
 // 抓濾鏡字串的引號、逗號、輸入編號寫錯；電腦是 FFmpeg 6.1、手機是 8.1.3，
 // 最後仍以手機為準（`docs/verified.md`）。電腦沒有 ffmpeg 就跳過。
 import 'dart:convert';

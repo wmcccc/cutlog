@@ -9,7 +9,7 @@
    - 達成（全部打勾）→ 整理，再進下一步
    - 部分達成 → 再試一輪，或寫進 `specs/roadmap.md`「待處理」先往下走
    - 做不到 → 見 `CLAUDE.md`「開發流程」
-4. 結果寫進 `PLAN.md`，spec 搬到 `docs/archive/`
+4. 結果寫進 `PLAN.md`，spec 搬到 `docs/archive/`；程式和測試註解裡寫著舊位置 `specs/NN-*.md` 的，一併改成 `docs/archive/NN-*.md`（用 `grep -rn "specs/NN-" app` 查，第 4 步當時漏改，隔天才補）
 
 **整理**：AI 列出重複程式、沒用到的套件和檔案，使用者同意才刪。踩到的坑直接寫到該去的地方（見 `CLAUDE.md`「工作規則」）。
 

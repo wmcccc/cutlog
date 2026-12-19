@@ -1,4 +1,4 @@
-// 文字模板：存檔格式、操作（`specs/04-text.md` 小項 4）。
+// 文字模板：存檔格式、操作（`docs/archive/04-text.md` 小項 4）。
 import 'dart:convert';
 
 import 'package:app/logic/text_item.dart';
