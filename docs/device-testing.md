@@ -56,3 +56,8 @@ cd /mnt/c/Users/ninaw/platform-tools
 | 直拍短片 `VID_20261126_064721.mp4` | DCIM/Camera | 1920×1080、30fps、10.2 秒、旋轉 -90° |
 | 長片 `lv_0_20261108163133.mp4`（使用者說的「11/8 那支」） | DCIM/Camera | 1920×1080、145 秒、129MB、關鍵格約每 3 秒 1 個 |
 | `VID_20240304_154405.mp4`（AI 自己挑的，非使用者指定） | Pictures/Gallery/owner/我/ | 1920×1080、160 秒、94MB、關鍵格約每秒 1 個 |
+
+## 用真的 app 畫面做手機測試的坑（第 4 步小項 8，2026-12-19）
+- 手機測試版裡開真的剪輯頁（`device_test/preview_compare.dart`）時，**不能呼叫 `timelineControllerProvider.startup()`**：它的「整理」會放掉時間軸沒用到的相簿讀取權限、刪 GIF 預覽小檔、把 app 資料夾裡的錄影撿回時間軸。這些是手機上真的 app 共用的，不是記憶體資料庫的；測試時間軸是空的，等於叫它全部放掉。只讀用 `load()`。
+- 預覽截圖的測試中途螢幕睡著，Flutter 就不再畫新的一格，截到的是舊畫面（結果看起來像「換了格但畫面不變」）。跑之前手機要解鎖，並用 `adb shell svc power stayon true`（接 USB 時不熄屏）；測完 `svc power stayon false`。
+- 同一個程序裡連續跑 ffprobe（`-o` 輸出檔）偶爾會失敗：訊息是 `Argument '.../probe/N.out' provided as output filename, but '<亂碼>' was already specified`。實際遇到過 3 次，不是每次，原因還沒查出來；正式 app 的匯出前探測走同一條路，要留意。

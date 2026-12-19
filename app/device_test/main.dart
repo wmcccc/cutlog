@@ -23,6 +23,9 @@ import 'package:app/logic/text_json.dart' show validateTexts;
 import 'package:app/logic/timeline_data.dart';
 import 'package:app/logic/frame_time.dart';
 import 'package:app/main.dart' show MainApp;
+
+import 'preview_compare.dart';
+
 import 'package:app/media/exporter.dart';
 import 'package:app/media/content_uri_runner.dart';
 import 'package:app/media/ffmpeg_kit_runner.dart';
@@ -57,6 +60,12 @@ const textOnly = bool.fromEnvironment('TEXT_ONLY');
 
 /// 壓力測試：讀使用者現有的時間軸（只讀），在記憶體裡亂加文字匯出，再測取消、失敗。
 const stressUser = bool.fromEnvironment('STRESS_USER');
+
+/// 預覽畫面 vs 匯出同一格的文字外框比對（第 4 步小項 8），見 preview_compare.dart。
+const previewCompare = bool.fromEnvironment('PREVIEW_COMPARE');
+
+/// 同一份比對程式裡的畫質（PSNR）測試：PSNR_ENCODER=hardware 或 x264。
+const psnrEncoder = String.fromEnvironment('PSNR_ENCODER');
 const stressRamp = bool.fromEnvironment('STRESS_RAMP');
 const stressCount = int.fromEnvironment('STRESS_COUNT', defaultValue: 1000);
 
@@ -108,6 +117,11 @@ void main() {
     );
     return;
   }
+  if (previewCompare || psnrEncoder.isNotEmpty) {
+    runApp(_PreviewCompareHost());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _runPreviewCompare());
+    return;
+  }
   runApp(
     MaterialApp(
       home: Scaffold(
@@ -136,6 +150,76 @@ void main() {
     ),
   );
   WidgetsBinding.instance.addPostFrameCallback((_) => _runAll());
+}
+
+final _compareHost = ValueNotifier<Widget?>(null);
+
+class _PreviewCompareHost extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Widget?>(
+    valueListenable: _compareHost,
+    builder: (context, editor, _) => editor ?? _ShotsView(),
+  );
+}
+
+class _ShotsView extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    home: Scaffold(
+      body: SafeArea(
+        child: ValueListenableBuilder<List<String>>(
+          valueListenable: shots,
+          builder: (context, files, _) => ListView(
+            children: [
+              Text(status.value),
+              for (var i = 0; i + 1 < files.length; i += 2)
+                Row(
+                  children: [
+                    Expanded(child: Image.file(File(files[i]))),
+                    Expanded(child: Image.file(File(files[i + 1]))),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _runPreviewCompare() async {
+  log('START preview-compare');
+  try {
+    final base = await _environment();
+    if (base == null) return;
+    if (psnrEncoder.isNotEmpty) {
+      await runPsnr(
+        base: base,
+        encoderName: psnrEncoder,
+        wrap: (r) => psnrEncoder == 'x264' ? BrokenHardwareRunner(r) : r,
+        log: log,
+        pass: pass,
+        fail: fail,
+      );
+      return;
+    }
+    final files = await runPreviewCompare(
+      base: base,
+      log: log,
+      pass: pass,
+      fail: fail,
+      host: _compareHost,
+      settle: (d) => Future<void>.delayed(d),
+      unusedRunner: runner,
+    );
+    shots.value = files;
+  } catch (e, stack) {
+    fail('測試程式本身出錯', '$e\n$stack');
+  } finally {
+    log('SUMMARY pass=$passed fail=$failed');
+    log('DONE');
+    status.value = '完成：通過 $passed，失敗 $failed';
+  }
 }
 
 Future<void> _runAll() async {
