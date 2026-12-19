@@ -10,6 +10,7 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/sequence.dart';
 import '../logic/text_item.dart';
 import '../logic/timestamp.dart';
 import '../logic/text_visibility.dart';
@@ -112,12 +113,28 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final frame = ref.watch(
+    final shownNow = ref.watch(
       sequenceControllerProvider.select((s) => s.shownFrame),
+    );
+    final playingNow = ref.watch(
+      sequenceControllerProvider.select((s) => s.playing),
     );
     final (clips, texts, stamp) = ref.watch(
       timelineControllerProvider.select((s) => (s.clips, s.texts, s.timestamp)),
     );
+    // 播放中字提早 2 格，補 Flutter 重畫文字的延遲（見 textLeadFrame）
+    var frame = shownNow;
+    if (playingNow && clips.isNotEmpty) {
+      final seq = Sequence(clips);
+      final at = seq.locate(shownNow).index;
+      frame = textLeadFrame(
+        shownNow,
+        playing: true,
+        segmentEnd: at + 1 < clips.length
+            ? seq.startOf(at + 1)
+            : seq.totalFrames,
+      );
+    }
     final times = ref.watch(captureTimesProvider);
     final edit = ref.watch(textEditControllerProvider);
     final fontState = ref.watch(fontControllerProvider);

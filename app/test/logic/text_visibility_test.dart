@@ -55,4 +55,19 @@ void main() {
       expect(textsShownAt(next, 180).map((i) => next.texts[i].text), ['後']);
     });
   });
+
+  group('播放中文字提早幾格', () {
+    test('播放中提早 2 格（約 33 毫秒）', () {
+      expect(textLeadFrame(100, playing: true, segmentEnd: 600), 102);
+    });
+
+    test('暫停或拖動時不提早', () {
+      expect(textLeadFrame(100, playing: false, segmentEnd: 600), 100);
+    });
+
+    test('不跨過這一段的結尾（接縫那格不能提早出現下一段的字）', () {
+      expect(textLeadFrame(599, playing: true, segmentEnd: 600), 599);
+      expect(textLeadFrame(598, playing: true, segmentEnd: 600), 599);
+    });
+  });
 }

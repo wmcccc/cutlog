@@ -203,3 +203,6 @@
 
 ### ffprobe 結果寫進檔案（2026-12-18）
 - `FfmpegKitRunner.runFfprobe` 加 `-o 暫存檔` 再讀檔，不從執行紀錄撈：紀錄的詳細程度是 app 共用的，別的 FFmpeg 指令一開始就把它重設成「一般資訊」，跑到一半的 ffprobe 會多印 `Input #0` 說明混進 JSON。手機 FFmpeg 8.1.3 支援 `-o`。
+
+### 播放中文字跟畫面同步（2026-12-19）
+- 選「播放中文字固定提早 2 格（約 33 毫秒）」（`textLeadFrame`，不跨過這一段結尾）。原本字比畫面晚約 2.6 格、InShot 約 1 格；提早 2 格剩約 0.8 格，3 格會偏早。改用 ExoPlayer 即將上螢幕那格的位置（`VideoFrameMetadataListener`）數字沒變，延遲主要在 Flutter 重畫文字，所以不改播放器、也不需要在 `CUTLOG_CHANGES.md` 記東西。只在這支手機量過，換手機可能略有差異。
