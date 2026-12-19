@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/timestamp.dart';
+import 'package:app/media/text_fonts.dart';
 import 'package:app/ui/import_controller.dart';
 import 'package:app/ui/import_page.dart';
 import 'package:app/ui/sequence_controller.dart';
@@ -28,18 +30,40 @@ const clipA = Clip(file: '/data/a.mp4', start: 0, end: 300);
 const clipB = Clip(file: '/data/b.mp4', start: 60, end: 600);
 
 late FakeTimelineStore store;
+late FakeTemplateStore templateStore;
+late FakeFontStore fontStore;
+late FakeContentVideos fontContent;
 
 Future<void> openEditor(
   WidgetTester tester, {
   List<Clip> clips = const [clipA, clipB],
   List<TextItem> texts = const [],
   Size screen = const Size(800, 1600),
+  Size videoSize = const Size(1920, 1080),
+  FakeTemplateStore? templates,
+  FakeFontStore? fonts,
+  FakeContentVideos? content,
+  FakeCaptureReader? captureTimes,
+  TimestampSettings stamp = const TimestampSettings(),
 }) async {
+  templateStore = templates ?? FakeTemplateStore();
+  fontStore = fonts ?? FakeFontStore();
+  fontContent = content ?? FakeContentVideos();
+  // 畫面測試在假時鐘裡，真的載入字型會卡住；載入改成立刻成功
+  final realLoad = loadedFonts.loadFunction;
+  loadedFonts.loadFunction = (family, bytes) async {};
+  addTearDown(() => loadedFonts.loadFunction = realLoad);
   store = FakeTimelineStore()
     ..stored = clips
-    ..storedTexts = texts;
+    ..storedTexts = texts
+    ..storedTimestamp = stamp;
   final players = FakePlayerFactory(
-    (s) => FakePreviewPlayer(s, duration: const Duration(milliseconds: 14400)),
+    (s) => FakePreviewPlayer(
+      s,
+      duration: const Duration(milliseconds: 14400),
+      width: videoSize.width,
+      height: videoSize.height,
+    ),
   );
   tester.view.physicalSize = screen;
   tester.view.devicePixelRatio = 1;
@@ -57,7 +81,10 @@ Future<void> openEditor(
         thumbStarterProvider.overrideWithValue(FakeThumbStarter().call),
         ...trimOverrides(
           store: store,
-          content: FakeContentVideos(),
+          templates: templateStore,
+          fonts: fontStore,
+          captureTimes: captureTimes,
+          content: fontContent,
           sequencePlayers: players,
         ),
         fakeExport(),

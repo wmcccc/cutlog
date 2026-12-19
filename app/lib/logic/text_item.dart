@@ -17,7 +17,16 @@ enum TextAlignment { left, center, right }
 const List<String> textFonts = ['notoSansTC'];
 const String defaultTextFont = 'notoSansTC';
 
-/// 大小以參考寬度 600 的畫面為準（匯出時整體放大，見 `specs/04-text.md` R3）。
+final _importedFontId = RegExp(r'^u_[0-9a-f]+$');
+
+/// 匯入字型的 id 寫法：`u_` 加小寫 16 進位（檔案內容的雜湊，見 `text_font.dart`）。
+bool isImportedFontId(String id) => _importedFontId.hasMatch(id);
+
+/// `font` 欄位合法的寫法：內建的思源黑體，或匯入字型的 id。
+/// 只看寫法，不看清單裡有沒有（字型不見只標「!」，不能讓整份時間軸讀不進來）。
+bool isFontId(String id) => id == defaultTextFont || isImportedFontId(id);
+
+/// 大小以參考寬度 600 的畫面為準（匯出時整體放大，見 `docs/archive/04-text.md` R3）。
 const int minTextSize = 8;
 const int maxTextSize = 300;
 const int defaultTextSize = 56;

@@ -35,6 +35,7 @@ void main() {
     container = ProviderContainer.test(
       overrides: [
         timelineStoreProvider.overrideWithValue(store),
+        fontStoreProvider.overrideWithValue(FakeFontStore()),
         videoKeeperProvider.overrideWithValue(keeper),
         contentVideosProvider.overrideWithValue(content),
         // 讀得到影片：找回錄影時才真的會加回時間軸
@@ -187,6 +188,7 @@ void main() {
     container = ProviderContainer.test(
       overrides: [
         timelineStoreProvider.overrideWithValue(store),
+        fontStoreProvider.overrideWithValue(FakeFontStore()),
         videoKeeperProvider.overrideWithValue(keeper),
         contentVideosProvider.overrideWithValue(content),
         mediaRunnerProvider.overrideWithValue(
@@ -249,6 +251,7 @@ void main() {
     container = ProviderContainer.test(
       overrides: [
         timelineStoreProvider.overrideWithValue(fake),
+        fontStoreProvider.overrideWithValue(FakeFontStore()),
         videoKeeperProvider.overrideWithValue(keeper),
         contentVideosProvider.overrideWithValue(content),
       ],
@@ -265,6 +268,7 @@ void main() {
     container = ProviderContainer.test(
       overrides: [
         timelineStoreProvider.overrideWithValue(fake),
+        fontStoreProvider.overrideWithValue(FakeFontStore()),
         videoKeeperProvider.overrideWithValue(keeper),
         contentVideosProvider.overrideWithValue(content),
       ],

@@ -25,7 +25,12 @@ class VideoInfo {
     required this.bitrate,
     required this.hasAudio,
     this.isGif = false,
+    this.creationTime,
   });
+
+  /// 檔案記的拍攝時間原文（ffprobe 的 `creation_time`，UTC）；沒記是 null。
+  /// 這個時間是開始還是錄完，要看檔案怎麼來的（`capture_time.dart`）。
+  final String? creationTime;
 
   /// 是 GIF（有透明、沒有位元率、沒有聲音）。
   final bool isGif;
@@ -145,7 +150,20 @@ Future<VideoInfo> readVideoInfo(MediaRunner runner, String path) async {
     bitrate: bitrate,
     hasAudio: maps.any((s) => s['codec_type'] == 'audio'),
     isGif: isGif,
+    creationTime: _creationTime(decoded['format'], video),
   );
+}
+
+/// 先看整個檔案的 tags，再看影像串流的 tags；都沒有（或不是文字）就是 null。
+String? _creationTime(Object? format, Map<String, Object?> video) {
+  for (final holder in [format, video]) {
+    if (holder is! Map<String, Object?>) continue;
+    final tags = holder['tags'];
+    if (tags is! Map<String, Object?>) continue;
+    final value = tags['creation_time'];
+    if (value is String && value.trim().isNotEmpty) return value;
+  }
+  return null;
 }
 
 /// 是影片，而且不是附在檔案裡的封面圖。

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:app/logic/capture_time.dart';
 import 'package:app/logic/clip.dart';
+import 'package:app/logic/timestamp.dart';
 import 'package:app/media/exporter.dart';
 import 'package:app/media/video_info.dart';
 import 'package:app/ui/export_controller.dart';
@@ -41,7 +43,7 @@ class Env {
     });
     container = ProviderContainer.test(
       overrides: [
-        ...trimOverrides(),
+        ...trimOverrides(captureTimes: reader),
         videoPickerProvider.overrideWithValue(
           FakeVideoPicker(() async => picked),
         ),
@@ -80,6 +82,7 @@ class Env {
   final players = FakePlayerFactory();
   final thumbs = FakeThumbStarter();
   final exporter = FakeExporter();
+  final reader = FakeCaptureReader();
   final gallery = FakeGalleryWriter();
   String? picked = pathA;
   Object? directoryError;
@@ -129,6 +132,19 @@ void main() {
       await env.controller.export();
 
       expect(env.exporter.calls, isEmpty);
+    });
+
+    test('清上次殘留的文字暫存圖片，別的檔案不動', () async {
+      final env = Env();
+      final old = env.write('${env.root.path}/text-tmp/t0.png');
+      final keep = env.write('${env.outDir}/keep.mp4');
+
+      await env.controller.startupCheck();
+
+      expect(old.existsSync(), isFalse);
+      expect(Directory('${env.root.path}/text-tmp').existsSync(), isFalse);
+      expect(keep.existsSync(), isTrue);
+      expect(env.notes, isEmpty);
     });
 
     test('建匯出資料夾、清暫存檔、清相簿半成品、列出還沒存的', () async {
@@ -257,6 +273,156 @@ void main() {
       await done.done;
 
       expect(env.exporter.clips.map((c) => c.file), [pathA, '/data/b.mp4']);
+    });
+
+    test('時間軸上的文字一起交給匯出器（漏接的話影片會沒有字、也不報錯）', () async {
+      final env = Env();
+      await env.ready();
+      await env.container
+          .read(timelineControllerProvider.notifier)
+          .addText(0, text: '哈囉');
+      await env.container
+          .read(timelineControllerProvider.notifier)
+          .addText(30, text: '再見');
+
+      final done = await env.start();
+      env.exporter.succeed();
+      await done.done;
+
+      expect(env.exporter.texts.map((t) => t.text), ['哈囉', '再見']);
+    });
+
+    test('沒有文字：交給匯出器的文字是空的', () async {
+      final env = Env();
+      await env.ready();
+      final done = await env.start();
+      env.exporter.succeed();
+      await done.done;
+      expect(env.exporter.texts, isEmpty);
+    });
+
+    group('時間戳', () {
+      final label = CaptureAt(DateTime.utc(2026, 12, 20, 9, 41)).label;
+
+      Future<Env> readyWithTime() async {
+        final env = Env();
+        env.reader.results[pathA] = CaptureAt(
+          DateTime.utc(2026, 12, 20, 9, 41),
+        );
+        await env.ready();
+        return env;
+      }
+
+      test('開著：每段的時間（相鄰同時間合成一個）和樣式交給匯出器', () async {
+        final env = await readyWithTime();
+        final done = await env.start();
+        env.exporter.succeed();
+        await done.done;
+        expect(env.exporter.stamps.length, 1);
+        expect(env.exporter.stamps.single.label, label);
+        expect(env.exporter.stamps.single.start, 0);
+        expect(env.exporter.stampLook, defaultTimestampLook);
+      });
+
+      test('樣式改過：用改過的樣式', () async {
+        final env = await readyWithTime();
+        final custom = defaultTimestampLook.copyWith(size: 99, color: 0xFF0000);
+        await env.container
+            .read(timelineControllerProvider.notifier)
+            .setTimestamp(TimestampSettings(look: custom));
+        final done = await env.start();
+        env.exporter.succeed();
+        await done.done;
+        expect(env.exporter.stampLook, custom);
+      });
+
+      test('關掉：不交給匯出器任何時間戳', () async {
+        final env = await readyWithTime();
+        await env.container
+            .read(timelineControllerProvider.notifier)
+            .setTimestamp(const TimestampSettings(enabled: false));
+        final done = await env.start();
+        env.exporter.succeed();
+        await done.done;
+        expect(env.exporter.stamps, isEmpty);
+      });
+
+      test('沒記時間的檔案：沒有時間戳，也不報錯', () async {
+        final env = Env();
+        await env.ready();
+        final done = await env.start();
+        env.exporter.succeed();
+        await done.done;
+        expect(env.exporter.stamps, isEmpty);
+        expect(env.problems, isEmpty);
+      });
+
+      test('時間還沒讀完：等讀完才開始匯出（不然會漏掉時間戳）', () async {
+        final env = Env();
+        env.reader
+          ..results[pathA] = CaptureAt(DateTime.utc(2026, 12, 20, 9, 41))
+          ..gate = Completer<void>();
+        await env.ready();
+        final exporting = env.controller.export();
+        await pumpEventQueue();
+        expect(env.exporter.calls, isEmpty, reason: '還在等時間');
+        env.reader.gate!.complete();
+        await waitFor(() => env.exporter.calls.isNotEmpty);
+        env.exporter.succeed();
+        await exporting;
+        expect(env.exporter.stamps.single.label, label);
+      });
+
+      test('關掉時不用等讀時間', () async {
+        final env = Env();
+        env.reader.gate = Completer<void>();
+        await env.ready();
+        await env.container
+            .read(timelineControllerProvider.notifier)
+            .setTimestamp(const TimestampSettings(enabled: false));
+        final done = await env.start();
+        env.exporter.succeed();
+        await done.done;
+        expect(env.exporter.stamps, isEmpty);
+      });
+
+      test('有段讀時間出錯：那段沒有時間戳，影片照做，結束後顯示完整原因', () async {
+        final env = Env();
+        env.reader.results[pathA] = const CaptureError('權限沒了\n第二行');
+        await env.ready();
+        final done = await env.start();
+        env.exporter.succeed();
+        await done.done;
+        expect(env.exporter.stamps, isEmpty);
+        expect(env.problems, contains('讀不到拍攝時間'));
+        expect(env.problems, contains('權限沒了'));
+        expect(env.problems, contains(pathA));
+        expect(env.state.message, contains('content://media/1'));
+      });
+
+      test('時間戳是在等讀時間的時候按取消：不開始匯出', () async {
+        final env = Env();
+        env.reader.gate = Completer<void>();
+        await env.ready();
+        final exporting = env.controller.export();
+        await pumpEventQueue();
+        await env.controller.cancel();
+        env.reader.gate!.complete();
+        await exporting;
+        expect(env.exporter.calls, isEmpty);
+        expect(env.state.message, contains('取消'));
+      });
+    });
+
+    test('影片做好了但文字暫存圖片刪不掉：顯示完整原因，匯出仍算成功', () async {
+      final env = Env();
+      await env.ready();
+      final done = await env.start();
+      env.exporter.succeed(textCleanupFailure: '刪不掉文字暫存資料夾 /x/text-tmp：boom');
+      await done.done;
+      expect(env.problems, contains('/x/text-tmp'));
+      expect(env.problems, contains('boom'));
+      expect(env.state.message, contains('content://media/1'));
     });
 
     test('按下去：整條預覽暫停、縮圖暫停；做完縮圖繼續、不自動接著播', () async {

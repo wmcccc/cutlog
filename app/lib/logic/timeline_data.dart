@@ -6,6 +6,7 @@ import 'clip.dart';
 import 'sequence.dart';
 import 'text_item.dart';
 import 'timeline.dart' as tl;
+import 'timestamp.dart';
 
 /// 時間軸上的 [start, end) 格；結尾那一格不顯示。
 typedef FrameSpan = ({int start, int end});
@@ -14,10 +15,21 @@ typedef FrameSpan = ({int start, int end});
 typedef InsertedData = ({TimelineData data, int startFrame});
 
 class TimelineData {
-  const TimelineData({this.clips = const [], this.texts = const []});
+  const TimelineData({
+    this.clips = const [],
+    this.texts = const [],
+    this.timestamp = const TimestampSettings(),
+  });
 
   final List<Clip> clips;
   final List<TextItem> texts;
+
+  /// 時間戳的開關和樣式（整條共用）；跟片段、文字一起存、一起復原。
+  final TimestampSettings timestamp;
+
+  /// 只換時間戳設定。
+  TimelineData withTimestamp(TimestampSettings settings) =>
+      TimelineData(clips: clips, texts: texts, timestamp: settings);
 
   /// 這一句在時間軸上的範圍。
   FrameSpan spanOf(TextItem text) => _spanIn(Sequence(clips), text);
@@ -50,7 +62,11 @@ class TimelineData {
       track: _freeTrack(seq, texts, at, end),
       look: look,
     );
-    return TimelineData(clips: clips, texts: [...texts, item]);
+    return TimelineData(
+      clips: clips,
+      texts: [...texts, item],
+      timestamp: timestamp,
+    );
   }
 
   /// 第 [index] 句整句搬到從 [frame] 開始（長度不變）。
@@ -122,7 +138,11 @@ class TimelineData {
 
   TimelineData removeText(int index) {
     _checkText(index);
-    return TimelineData(clips: clips, texts: [...texts]..removeAt(index));
+    return TimelineData(
+      clips: clips,
+      texts: [...texts]..removeAt(index),
+      timestamp: timestamp,
+    );
   }
 
   /// 改文字內容和樣式（沒傳的不改）；改成空字串不行，要刪請用 [removeText]。
@@ -137,14 +157,17 @@ class TimelineData {
   // ───────── 片段的操作（文字跟著走）─────────
 
   /// 加一段到最後面。
-  TimelineData append(Clip added) =>
-      TimelineData(clips: tl.appendClip(clips, added), texts: texts);
+  TimelineData append(Clip added) => TimelineData(
+    clips: tl.appendClip(clips, added),
+    texts: texts,
+    timestamp: timestamp,
+  );
 
   /// 刪掉第 [index] 段（[expected] 的用途同 `removeClip`）：開頭在那段的文字一起刪，
   /// 後面的往前移。
   TimelineData removeClip(int index, Clip expected) {
     final after = tl.removeClip(clips, index, expected);
-    return _settled(after, [
+    return _settled(after, timestamp, [
       for (final t in texts)
         if (t.clip != index)
           t.copyWith(clip: t.clip > index ? t.clip - 1 : t.clip),
@@ -161,7 +184,7 @@ class TimelineData {
       return i;
     }
 
-    return _settled(after, [
+    return _settled(after, timestamp, [
       for (final t in texts) t.copyWith(clip: where(t.clip)),
     ]);
   }
@@ -170,7 +193,7 @@ class TimelineData {
   TimelineData split(int index, Clip expected, int frame) {
     final after = tl.splitClip(clips, index, expected, frame);
     final cut = frame * 100;
-    return _settled(after, [
+    return _settled(after, timestamp, [
       for (final t in texts)
         if (t.clip > index || (t.clip == index && t.from >= cut))
           t.copyWith(clip: t.clip + 1)
@@ -211,7 +234,7 @@ class TimelineData {
       if (length < minTextFrames) continue;
       result.add(t.copyWith(from: from, to: to));
     }
-    return _settled(after, result);
+    return _settled(after, timestamp, result);
   }
 
   /// 把 [added] 插在整條的第 [frame] 格（播放線），規則見 `insertAtPlayhead`。
@@ -263,7 +286,7 @@ class TimelineData {
         for (final t in texts) t.clip >= j ? t.copyWith(clip: t.clip + 1) : t,
       ];
     }
-    return (data: _settled(after, moved), startFrame: startFrame);
+    return (data: _settled(after, timestamp, moved), startFrame: startFrame);
   }
 
   void _checkText(int index) {
@@ -272,8 +295,11 @@ class TimelineData {
     }
   }
 
-  TimelineData _replaceText(int index, TextItem changed) =>
-      TimelineData(clips: clips, texts: [...texts]..[index] = changed);
+  TimelineData _replaceText(int index, TextItem changed) => TimelineData(
+    clips: clips,
+    texts: [...texts]..[index] = changed,
+    timestamp: timestamp,
+  );
 
   /// 跟第 [index] 句同一條軌的其他句的範圍。
   List<FrameSpan> _sameTrack(Sequence seq, int index) => [
@@ -283,9 +309,10 @@ class TimelineData {
   ];
 }
 
-/// 兩份時間軸的內容一模一樣（片段和文字）。
+/// 兩份時間軸的內容一模一樣（片段、文字、時間戳設定）。
 bool sameData(TimelineData a, TimelineData b) {
   if (!tl.sameClips(a.clips, b.clips)) return false;
+  if (a.timestamp != b.timestamp) return false;
   if (a.texts.length != b.texts.length) return false;
   for (var i = 0; i < a.texts.length; i++) {
     if (a.texts[i] != b.texts[i]) return false;
@@ -334,7 +361,11 @@ int _freeTrack(Sequence seq, List<TextItem> texts, int start, int end) {
 
 /// 片段改完之後收尾：切掉超出片尾的部分（切完不到 6 格或整句在片尾後就刪），
 /// 同一條軌上撞在一起的文字換到最上面放得下的軌。
-TimelineData _settled(List<Clip> clips, List<TextItem> texts) {
+TimelineData _settled(
+  List<Clip> clips,
+  TimestampSettings timestamp,
+  List<TextItem> texts,
+) {
   final seq = Sequence(clips);
   final total = seq.totalFrames;
   final kept = <TextItem>[];
@@ -353,7 +384,11 @@ TimelineData _settled(List<Clip> clips, List<TextItem> texts) {
       ),
     );
   }
-  return TimelineData(clips: clips, texts: _resolveTracks(seq, kept));
+  return TimelineData(
+    clips: clips,
+    texts: _resolveTracks(seq, kept),
+    timestamp: timestamp,
+  );
 }
 
 List<TextItem> _resolveTracks(Sequence seq, List<TextItem> texts) {

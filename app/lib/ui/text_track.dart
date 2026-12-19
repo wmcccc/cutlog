@@ -11,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../logic/strip_layout.dart';
 import '../logic/text_item.dart';
 import '../logic/timeline_data.dart';
+import 'font_controller.dart';
+import 'font_problem_mark.dart';
 import 'sequence_controller.dart';
 import 'text_edit_controller.dart';
 import 'timeline_controller.dart';
@@ -51,6 +53,8 @@ class _TextTrackState extends ConsumerState<TextTrack> {
     final selected = ref.watch(
       textEditControllerProvider.select((s) => s.selected),
     );
+    // 字型載好、讀不到時文字軌要跟著重畫
+    ref.watch(fontControllerProvider);
     final data = TimelineData(clips: clips, texts: texts);
     final layout = StripLayout(clips);
     final tracks = texts.fold<int>(
@@ -121,6 +125,9 @@ class _TextTrackState extends ConsumerState<TextTrack> {
     final width = right - left < 1 ? 1.0 : right - left;
     final edge = width / 3 < _edge ? width / 3 : _edge;
     final controller = ref.read(textEditControllerProvider.notifier);
+    final fontProblem = ref
+        .read(fontControllerProvider.notifier)
+        .markFor(item.look.font);
 
     Widget zone(String key, _Drag kind, {double? l, double? r}) => Positioned(
       left: l,
@@ -195,6 +202,21 @@ class _TextTrackState extends ConsumerState<TextTrack> {
                 ),
               ),
             ),
+            // 字型不能用：紅色 !（點了看原因）
+            if (fontProblem != null)
+              Positioned(
+                right: edge + 2, // 放右側，不蓋到左邊的字
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: FontProblemMark(
+                    key: ValueKey('text-bar-font-problem-$i'),
+                    what: '第 ${i + 1} 句文字',
+                    problem: fontProblem,
+                    size: 16,
+                  ),
+                ),
+              ),
             zone('text-bar-left-$i', _Drag.left, l: 0),
             zone('text-bar-right-$i', _Drag.right, r: 0),
           ],

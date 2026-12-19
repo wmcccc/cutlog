@@ -10,16 +10,24 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../logic/sequence.dart';
 import '../logic/text_item.dart';
+import '../logic/timestamp.dart';
 import '../logic/text_visibility.dart';
 import '../logic/timeline_data.dart';
 import '../media/text_render.dart';
+import 'capture_times.dart';
+import 'font_controller.dart';
+import 'font_problem_mark.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'text_edit_controller.dart';
 import 'timeline_controller.dart';
 
-/// 預覽上要畫的一句（[index] 是 `TimelineState.texts` 的第幾句）。
+/// 預覽上要畫的一句（[index] 是 `TimelineState.texts` 的第幾句；時間戳是 [stampIndex]）。
+/// 預覽上時間戳那一項的編號（文字從 0 起，所以用 -1）。
+const int stampIndex = -1;
+
 class TextOverlayItem {
   const TextOverlayItem(this.index, this.text, this.look);
 
@@ -40,7 +48,10 @@ class TextOverlayItem {
 
 /// 照畫的順序畫（後面的蓋在前面）。排版和畫法跟匯出同一套（`text_render.dart`）。
 class TextOverlayPainter extends CustomPainter {
-  const TextOverlayPainter(this.items, this.frame);
+  const TextOverlayPainter(this.items, this.frame, [this.fontsRevision = 0]);
+
+  /// 匯入的字型載好（或讀不到）時會變，畫面要重畫（字型不是 [items] 的一部分）。
+  final int fontsRevision;
 
   final List<TextOverlayItem> items;
 
@@ -57,12 +68,14 @@ class TextOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(TextOverlayPainter old) =>
       old.frame != frame ||
+      old.fontsRevision != fontsRevision ||
       old.items.length != items.length ||
       [for (var i = 0; i < items.length; i++) items[i] != old.items[i]]
           .any((changed) => changed);
 }
 
 const double _handleSize = 28;
+const double _badgeSize = 28;
 
 class TextOverlay extends ConsumerStatefulWidget {
   const TextOverlay({super.key});
@@ -84,6 +97,15 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
   Timer? _tapTimer;
 
   @override
+  void initState() {
+    super.initState();
+    // 匯入的字型要讀好才畫得對；開 app 時 main.dart 已經叫過，這裡是保險（叫幾次都只讀一次）
+    Future.microtask(
+      () => ref.read(fontControllerProvider.notifier).ensureLoaded(),
+    );
+  }
+
+  @override
   void dispose() {
     _tapTimer?.cancel();
     super.dispose();
@@ -91,22 +113,66 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final frame = ref.watch(
+    final shownNow = ref.watch(
       sequenceControllerProvider.select((s) => s.shownFrame),
     );
-    final (clips, texts) = ref.watch(
-      timelineControllerProvider.select((s) => (s.clips, s.texts)),
+    final playingNow = ref.watch(
+      sequenceControllerProvider.select((s) => s.playing),
     );
+    final (clips, texts, stamp) = ref.watch(
+      timelineControllerProvider.select((s) => (s.clips, s.texts, s.timestamp)),
+    );
+    // 播放中字提早 2 格，補 Flutter 重畫文字的延遲（見 textLeadFrame）
+    var frame = shownNow;
+    if (playingNow && clips.isNotEmpty) {
+      final seq = Sequence(clips);
+      final at = seq.locate(shownNow).index;
+      frame = textLeadFrame(
+        shownNow,
+        playing: true,
+        segmentEnd: at + 1 < clips.length
+            ? seq.startOf(at + 1)
+            : seq.totalFrames,
+      );
+    }
+    final times = ref.watch(captureTimesProvider);
     final edit = ref.watch(textEditControllerProvider);
+    final fontState = ref.watch(fontControllerProvider);
+    final fontsRevision = Object.hash(
+      fontState.loaded,
+      fontState.fonts.length,
+      Object.hashAll(fontState.problems.keys),
+    );
+    final fontController = ref.read(fontControllerProvider.notifier);
     final data = TimelineData(clips: clips, texts: texts);
     final shown = textsShownAt(data, frame);
     final selected = edit.selected;
+    // 時間戳畫在所有文字上面：這一格落在哪一段、那段有時間就畫
+    final cue = timestampCues(clips, times, enabled: stamp.enabled)
+        .where(
+          (c) =>
+              c.status == StampStatus.shown &&
+              frame >= c.start &&
+              frame < c.end,
+        )
+        .firstOrNull;
+    bool isSelected(TextOverlayItem item) =>
+        item.index == stampIndex ? edit.stamp : item.index == selected;
     final items = [
       for (final i in shown)
         TextOverlayItem(
           i,
-          texts[i].text,
+          // 樣式編輯中用 ⌨ 改的字還沒存，預覽先照草稿畫
+          i == selected && edit.draftText != null
+              ? edit.draftText!
+              : texts[i].text,
           i == selected && edit.draft != null ? edit.draft! : texts[i].look,
+        ),
+      if (cue != null)
+        TextOverlayItem(
+          stampIndex,
+          cue.label,
+          edit.stamp && edit.draft != null ? edit.draft! : stamp.look,
         ),
     ];
     final controller = ref.read(textEditControllerProvider.notifier);
@@ -120,12 +186,13 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
           return Stack(
             fit: StackFit.expand,
             children: [
-              // 最底下：點空白處取消選取（跟整個剪輯頁的規則一樣）
+              // 最底下：點空白處取消選取（跟整個剪輯頁的規則一樣；
+              // 樣式編輯中先照 ✓ 存起來）
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    controller.deselect();
+                    unawaited(controller.tapBlank());
                     ref.read(importControllerProvider.notifier).reset();
                   },
                 ),
@@ -134,7 +201,7 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                 child: CustomPaint(
                   key: const ValueKey('text-overlay'),
                   size: size,
-                  painter: TextOverlayPainter(items, size),
+                  painter: TextOverlayPainter(items, size, fontsRevision),
                 ),
               ),
               // 每句一個點得到的框，後畫的在上面，點下去選到看得到的那句
@@ -144,11 +211,27 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
                   item,
                   boxOf(item),
                   size,
-                  selected: item.index == selected,
+                  selected: isSelected(item),
                 ),
+              // 字型不能用的那句：旁邊標紅「!」（預覽暫時用思源黑體畫）
               for (final item in items)
-                if (item.index == selected)
+                if (fontController.markFor(item.look.font) case final problem?)
+                  Positioned(
+                    left: boxOf(item).left,
+                    top: boxOf(item).top,
+                    child: FontProblemMark(
+                      key: ValueKey('font-problem-${item.index}'),
+                      what: item.index == stampIndex
+                          ? '時間戳'
+                          : '第 ${item.index + 1} 句文字',
+                      problem: problem,
+                    ),
+                  ),
+              for (final item in items)
+                if (isSelected(item)) ...[
                   ..._handles(controller, item, boxOf(item), size),
+                  _deleteBadge(controller, boxOf(item), size),
+                ],
             ],
           );
         },
@@ -163,14 +246,20 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
     Size frame, {
     required bool selected,
   }) {
+    final isStamp = item.index == stampIndex;
     return Positioned.fromRect(
       rect: rect,
       child: GestureDetector(
-        key: ValueKey('text-hit-${item.index}'),
+        key: ValueKey(isStamp ? 'stamp-hit' : 'text-hit-${item.index}'),
         behavior: HitTestBehavior.opaque,
         // 單擊馬上選取（不等雙擊判斷的 300 毫秒）；300 毫秒內在同一句再點一下＝點兩下改字
+        // （時間戳不能改字，點兩下也只是選取）
         onTap: () {
-          controller.select(item.index);
+          if (isStamp) {
+            unawaited(controller.selectStampItem());
+            return;
+          }
+          unawaited(controller.selectItem(item.index));
           if (_tappedOnce == item.index) {
             _tapTimer?.cancel();
             _tappedOnce = null;
@@ -187,7 +276,23 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
         // 從手指按下就開始算位移（預設會丟掉超過門檻之前那一小段，拖起來會卡一下）
         dragStartBehavior: DragStartBehavior.down,
         onPanStart: (_) {
-          controller.select(item.index);
+          final now = ref.read(textEditControllerProvider);
+          final current = isStamp ? now.stamp : item.index == now.selected;
+          if (ref.read(textStyleOpenProvider) && !current) {
+            // 樣式編輯中碰到別句：先把前一句存起來換選這句，這次不拖
+            unawaited(
+              isStamp
+                  ? controller.selectStampItem()
+                  : controller.selectItem(item.index),
+            );
+            _start = null;
+            return;
+          }
+          if (isStamp) {
+            controller.selectStamp();
+          } else {
+            controller.select(item.index);
+          }
           _start = item.look;
           _total = Offset.zero;
         },
@@ -212,12 +317,40 @@ class _TextOverlayState extends ConsumerState<TextOverlay> {
         },
         child: selected
             ? DecoratedBox(
-                key: const ValueKey('text-selection-box'),
+                key: ValueKey(
+                  isStamp ? 'stamp-selection-box' : 'text-selection-box',
+                ),
                 decoration: BoxDecoration(
                   border: Border.all(color: Colors.amber, width: 2),
                 ),
               )
             : const SizedBox.expand(),
+      ),
+    );
+  }
+
+  /// 框左上角的紅色 ✕：點一下刪掉這句（可復原）。文字貼著畫面邊緣時往裡移，
+  /// 不然會被裁掉點不到。
+  Widget _deleteBadge(TextEditController controller, Rect rect, Size frame) {
+    const r = _badgeSize / 2;
+    final x = rect.left.clamp(r, math.max(r, frame.width - r));
+    final y = rect.top.clamp(r, math.max(r, frame.height - r));
+    return Positioned(
+      left: x - r,
+      top: y - r,
+      width: _badgeSize,
+      height: _badgeSize,
+      child: GestureDetector(
+        key: const ValueKey('text-delete-badge'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => unawaited(controller.deleteSelected()),
+        child: const DecoratedBox(
+          decoration: BoxDecoration(
+            color: Color(0xFFE53935),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Icons.close, color: Colors.white, size: 20),
+        ),
       ),
     );
   }

@@ -10,6 +10,7 @@ import '../media/cover_maker.dart';
 import '../media/preview_player.dart';
 import 'covers_controller.dart';
 import 'export_controller.dart';
+import 'preview_space.dart';
 import 'sequence_controller.dart';
 import 'text_overlay.dart';
 import 'thumbs_controller.dart';
@@ -102,11 +103,15 @@ class _SequenceViewState extends ConsumerState<SequenceView> {
   ) {
     final view = state.view;
     final standby = state.standbyView;
+    // 最高：螢幕的一半，而且不能比捲動區分到的高度高（見 preview_space.dart）
+    final screenHalf = MediaQuery.sizeOf(context).height * 0.5;
+    final room = PreviewSpace.maybeOf(context);
+    final maxHeight = room == null
+        ? screenHalf
+        : room.clamp(previewMinHeight, screenHalf);
     return Center(
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.5,
-        ),
+        constraints: BoxConstraints(maxHeight: maxHeight),
         child: AspectRatio(
           key: const ValueKey('sequence-canvas'),
           aspectRatio: state.aspect ?? 16 / 9,

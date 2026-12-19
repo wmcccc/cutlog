@@ -8,6 +8,9 @@ class ContentStat {
   final int modified;
 }
 
+/// 照片 EXIF 記的拍攝時間原文（`2026:12:12 18:56:20`）和時區（`+08:00`）；沒記是 null。
+typedef ExifTime = ({String? dateTime, String? offset});
+
 /// 用相簿位置（content URI）要做的事，原生那邊是 `ContentVideos.kt`。
 /// 失敗丟 [PlatformException]（訊息是 Android 的完整錯誤）。
 class ContentVideos {
@@ -32,6 +35,23 @@ class ContentVideos {
 
   /// 開相簿選一支影片；按取消回傳 null。
   Future<String?> pick() => _channel.invokeMethod<String>('pick');
+
+  /// 開檔案挑選畫面選一個字型檔，回傳位置；按取消回傳 null。
+  /// 已經開著時丟 [PlatformException]（代碼 BUSY）。
+  Future<String?> pickFont() => _channel.invokeMethod<String>('pickFont');
+
+  /// 檔案的顯示名稱（含副檔名）；系統沒給回傳 null。
+  Future<String?> displayName(String uri) =>
+      _channel.invokeMethod<String>('displayName', {'uri': uri});
+
+  /// 把整個檔案讀進來（字型用）；打不開或太大丟 [PlatformException]。
+  Future<Uint8List> readBytes(String uri) async {
+    final bytes = await _channel.invokeMethod<Uint8List>('readBytes', {
+      'uri': uri,
+    });
+    if (bytes == null) throw StateError('讀檔案：原生沒有回傳內容\n$uri');
+    return bytes;
+  }
 
   /// 系統說這個位置是什麼類型（例：`image/jpeg`、`video/mp4`）；系統不知道就是 null。
   Future<String?> mimeType(String uri) =>
@@ -63,5 +83,20 @@ class ContentVideos {
       throw StateError('讀相簿影片資訊：原生回傳不對（$map）\n$uri');
     }
     return ContentStat(size: size, modified: modified);
+  }
+
+  /// 讀照片 EXIF 的拍攝時間（位置可以是相簿位置或檔案路徑）。
+  /// 原生回傳的格式不對丟 [StateError]，原生失敗丟 [PlatformException]。
+  Future<ExifTime> exifTime(String uri) async {
+    final raw = await _channel.invokeMethod<Object?>('exifTime', {'uri': uri});
+    final map = raw is Map ? raw : null;
+    final dateTime = map?['dateTime'];
+    final offset = map?['offset'];
+    if (map == null ||
+        (dateTime != null && dateTime is! String) ||
+        (offset != null && offset is! String)) {
+      throw StateError('讀照片 EXIF 的拍攝時間：原生回傳不對（$raw）\n$uri');
+    }
+    return (dateTime: dateTime as String?, offset: offset as String?);
   }
 }

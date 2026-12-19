@@ -11,15 +11,28 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 
+import 'package:app/data/app_database.dart';
+import 'package:app/data/timeline_store.dart';
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
+import 'package:app/logic/export_text.dart';
+import 'package:app/logic/text_item.dart';
+import 'package:app/logic/text_json.dart' show validateTexts;
+import 'package:app/logic/timeline_data.dart';
 import 'package:app/logic/frame_time.dart';
 import 'package:app/main.dart' show MainApp;
+
+import 'preview_compare.dart';
+import 'probe_repeat.dart';
+
 import 'package:app/media/exporter.dart';
+import 'package:app/media/content_uri_runner.dart';
 import 'package:app/media/ffmpeg_kit_runner.dart';
 import 'package:app/media/gallery_saver.dart';
 import 'package:app/media/media_runner.dart';
+import 'package:app/media/text_render.dart';
 import 'package:app/media/video_info.dart';
 import 'package:app/ui/export_controller.dart';
 import 'package:app/ui/import_controller.dart';
@@ -43,11 +56,29 @@ const safIds = String.fromEnvironment('SAF_IDS');
 /// `=true` 就只跑「速度與音量匯出」（見 [_speedTimeline]）。
 const speedOnly = bool.fromEnvironment('SPEED_ONLY');
 
+/// `=true` 就只跑「文字匯出」（見 [_textTimeline]）。
+const textOnly = bool.fromEnvironment('TEXT_ONLY');
+
+/// 壓力測試：讀使用者現有的時間軸（只讀），在記憶體裡亂加文字匯出，再測取消、失敗。
+const stressUser = bool.fromEnvironment('STRESS_USER');
+
+/// 預覽畫面 vs 匯出同一格的文字外框比對（第 4 步小項 8），見 preview_compare.dart。
+const previewCompare = bool.fromEnvironment('PREVIEW_COMPARE');
+
+/// 同一份比對程式裡的畫質（PSNR）測試：PSNR_ENCODER=hardware 或 x264。
+const psnrEncoder = String.fromEnvironment('PSNR_ENCODER');
+
+/// 連續跑 ffprobe 看會不會失敗（2026-12-19），見 probe_repeat.dart。
+const probeRepeat = bool.fromEnvironment('PROBE_REPEAT');
+const stressRamp = bool.fromEnvironment('STRESS_RAMP');
+const stressCount = int.fromEnvironment('STRESS_COUNT', defaultValue: 1000);
+
 /// P6 假檔案大小（MB）：要大到寫入要好幾秒，adb 才來得及關掉。
 const killFileMegabytes = 4096;
 
 final runner = FfmpegKitRunner();
 final status = ValueNotifier<String>('測試中…');
+final shots = ValueNotifier<List<String>>(const []);
 int passed = 0;
 int failed = 0;
 int recorded = 0;
@@ -90,19 +121,137 @@ void main() {
     );
     return;
   }
+  if (probeRepeat) {
+    runApp(
+      const MaterialApp(
+        home: Scaffold(body: Center(child: Text('probe repeat'))),
+      ),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      log('START probe-repeat');
+      try {
+        final base = await _environment();
+        if (base == null) return;
+        await runProbeRepeat(
+          base: base,
+          rounds: 30,
+          phase: const String.fromEnvironment('PROBE_PHASE'),
+          log: log,
+          pass: pass,
+          fail: fail,
+        );
+      } catch (e, stack) {
+        fail('測試程式本身出錯', '$e\n$stack');
+      } finally {
+        log('SUMMARY pass=$passed fail=$failed');
+        log('DONE');
+      }
+    });
+    return;
+  }
+  if (previewCompare || psnrEncoder.isNotEmpty) {
+    runApp(_PreviewCompareHost());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _runPreviewCompare());
+    return;
+  }
   runApp(
     MaterialApp(
       home: Scaffold(
         body: Center(
           child: ValueListenableBuilder<String>(
             valueListenable: status,
-            builder: (context, value, _) => Text(value),
+            builder: (context, value, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(value),
+                // 文字匯出測試：把匯出影片的幾格畫面顯示出來，用 adb 截圖看
+                ValueListenableBuilder<List<String>>(
+                  valueListenable: shots,
+                  builder: (context, files, _) => Column(
+                    children: [
+                      for (final f in files)
+                        SizedBox(width: 360, child: Image.file(File(f))),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     ),
   );
   WidgetsBinding.instance.addPostFrameCallback((_) => _runAll());
+}
+
+final _compareHost = ValueNotifier<Widget?>(null);
+
+class _PreviewCompareHost extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Widget?>(
+    valueListenable: _compareHost,
+    builder: (context, editor, _) => editor ?? _ShotsView(),
+  );
+}
+
+class _ShotsView extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    home: Scaffold(
+      body: SafeArea(
+        child: ValueListenableBuilder<List<String>>(
+          valueListenable: shots,
+          builder: (context, files, _) => ListView(
+            children: [
+              Text(status.value),
+              for (var i = 0; i + 1 < files.length; i += 2)
+                Row(
+                  children: [
+                    Expanded(child: Image.file(File(files[i]))),
+                    Expanded(child: Image.file(File(files[i + 1]))),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _runPreviewCompare() async {
+  log('START preview-compare');
+  try {
+    final base = await _environment();
+    if (base == null) return;
+    if (psnrEncoder.isNotEmpty) {
+      await runPsnr(
+        base: base,
+        encoderName: psnrEncoder,
+        wrap: (r) => psnrEncoder == 'x264' ? BrokenHardwareRunner(r) : r,
+        log: log,
+        pass: pass,
+        fail: fail,
+      );
+      return;
+    }
+    final files = await runPreviewCompare(
+      base: base,
+      log: log,
+      pass: pass,
+      fail: fail,
+      host: _compareHost,
+      settle: (d) => Future<void>.delayed(d),
+      unusedRunner: runner,
+    );
+    shots.value = files;
+  } catch (e, stack) {
+    fail('測試程式本身出錯', '$e\n$stack');
+  } finally {
+    log('SUMMARY pass=$passed fail=$failed');
+    log('DONE');
+    status.value = '完成：通過 $passed，失敗 $failed';
+  }
 }
 
 Future<void> _runAll() async {
@@ -120,6 +269,14 @@ Future<void> _runAll() async {
     }
     if (speedOnly) {
       await _speedTimeline(base);
+      return;
+    }
+    if (stressUser) {
+      await _stressUser(base);
+      return;
+    }
+    if (textOnly) {
+      await _textTimeline(base);
       return;
     }
     if (await _leftoverCheck(base)) return;
@@ -551,6 +708,258 @@ Future<void> _speedTimeline(String base) async {
     );
   } catch (e, stack) {
     fail(label, '$e\n$stack');
+  }
+}
+
+/// 文字匯出（第 4 步小項 3）：黑底片段上疊白字，取像素確認每句剛好在預期那格
+/// 出現、預期那格消失；再驗 ffprobe 的格式和一個 100 句＋變速的時間軸。
+Future<void> _textTimeline(String base) async {
+  TextItem item(
+    List<Clip> clips,
+    String text,
+    int clip,
+    int offset,
+    int length, {
+    TextLook look = const TextLook(),
+    int track = 0,
+  }) {
+    final c = clips[clip];
+    final from = c.start * 100 + offset * c.speed;
+    return TextItem(
+      text: text,
+      clip: clip,
+      from: from,
+      to: from + length * c.speed,
+      track: track,
+      look: look,
+    );
+  }
+
+  final clips = [
+    Clip.black(frames: 600),
+    Clip.black(frames: 301),
+    const Clip(file: landscape, start: 0, end: 180),
+  ];
+  final texts = [
+    item(clips, '開始 odd', 0, 61, 180),
+    item(
+      clips,
+      '跨過接縫 Seam',
+      0,
+      570,
+      180,
+      look: const TextLook(y: 0.22, size: 40),
+    ),
+    item(
+      clips,
+      '接縫對齊 emoji 😀',
+      1,
+      0,
+      150,
+      track: 1,
+      look: const TextLook(y: 0.7, size: 40),
+    ),
+    item(clips, '半在畫面外', 0, 300, 60, look: const TextLook(x: 1.0)),
+    item(
+      clips,
+      '這是一句很長很長的中文句子，用來確認匯出後換行跟預覽一樣，不會變成一行',
+      1,
+      200,
+      60,
+      look: const TextLook(y: 0.85, size: 40),
+    ),
+  ];
+  const label = '文字匯出';
+  const frame = Size(1920, 1080);
+  final watch = Stopwatch()..start();
+  try {
+    final result = await Exporter(runner).export(
+      clips,
+      texts: texts,
+      baseDirectory: base,
+      fileName: 'text_timeline.mp4',
+    );
+    final seconds = watch.elapsedMilliseconds / 1000;
+    final out = result.outputPath;
+    final info = await readVideoInfo(runner, out);
+    final raw = jsonDecode(
+      (await runner.runFfprobe(_probeArgs(out))).output,
+    ) as Map<String, Object?>;
+    final video = (raw['streams'] as List)
+        .cast<Map<String, Object?>>()
+        .firstWhere((s) => s['codec_type'] == 'video');
+    final problems = <String>[];
+    final lines = <String>[
+      '編碼器 ${result.encoderUsed}，匯出 $seconds 秒',
+      _describeInfo(info),
+      'pix_fmt ${video['pix_fmt']}，color_range ${video['color_range']}，'
+          'nb_frames ${video['nb_frames']}',
+    ];
+    final counts = exportFrameCounts(clips);
+    final expectedFrames = counts.fold(0, (a, b) => a + b);
+    if ('${video['nb_frames']}' != '$expectedFrames') {
+      problems.add('格數不是 $expectedFrames');
+    }
+    if (video['pix_fmt'] != 'yuv420p') problems.add('pix_fmt 不是 yuv420p');
+    if (video['color_range'] != 'tv') problems.add('color_range 不是 tv');
+    if (info.displayWidth != 1920 || info.displayHeight != 1080) {
+      problems.add('解析度不是 1920×1080');
+    }
+    if (Directory('$base/text-tmp').existsSync()) {
+      problems.add('文字暫存資料夾沒刪');
+    }
+
+    final cues = exportTextCues(clips, texts);
+    for (final cue in cues) {
+      final t = texts[cue.index];
+      final rect = textImageRect(layoutText(t.text, t.look), t.look, frame);
+      // 圖片外框裁到畫面內，偶數座標（extractplanes 後 crop 不受色度限制，但保險）
+      final x = rect.x < 0 ? 0 : rect.x;
+      final y = rect.y < 0 ? 0 : rect.y;
+      final right = (rect.x + rect.width).clamp(0, 1920);
+      final bottom = (rect.y + rect.height).clamp(0, 1080);
+      final w = right - x;
+      final h = bottom - y;
+      Future<int> maxLuma(int n) async {
+        final file = '$base/luma.raw';
+        if (File(file).existsSync()) File(file).deleteSync();
+        final r = await runner.startFfmpeg([
+          '-v',
+          'error',
+          '-i',
+          out,
+          '-vf',
+          "select='eq(n,$n)',extractplanes=y,crop=$w:$h:$x:$y",
+          '-frames:v',
+          '1',
+          '-f',
+          'rawvideo',
+          file,
+        ]).result;
+        if (!r.success) throw StateError('取像素失敗：${r.output}');
+        final bytes = File(file).readAsBytesSync();
+        if (bytes.length != w * h) {
+          throw StateError('取到 ${bytes.length} 位元組，預期 ${w * h}');
+        }
+        var max = 0;
+        for (final b in bytes) {
+          if (b > max) max = b;
+        }
+        return max;
+      }
+
+      final before = await maxLuma(cue.start - 1);
+      final first = await maxLuma(cue.start);
+      final last = await maxLuma(cue.end - 1);
+      final after = await maxLuma(cue.end);
+      lines.add(
+        '「${t.text}」輸出格 ${cue.start}～${cue.end}：前一格 $before、'
+        '第一格 $first、最後一格 $last、結束那格 $after '
+        '（框 $x,$y ${w}x$h）',
+      );
+      // 其他句可能剛好疊在同一個位置，只有沒被別句蓋到時才算數
+      final overlaps = cues.any((o) {
+        if (o.index == cue.index) return false;
+        final ot = texts[o.index];
+        final or = textImageRect(layoutText(ot.text, ot.look), ot.look, frame);
+        final shares =
+            or.x < rect.x + rect.width &&
+            rect.x < or.x + or.width &&
+            or.y < rect.y + rect.height &&
+            rect.y < or.y + or.height;
+        return shares && (o.start - 1 <= cue.end && cue.start - 1 <= o.end);
+      });
+      if (overlaps) {
+        lines.add('  （跟別句位置、時間有重疊，這句不判斷）');
+        continue;
+      }
+      if (before > 60) problems.add('「${t.text}」開始前一格就有字');
+      if (first < 200) problems.add('「${t.text}」開始那格沒有字');
+      if (last < 200) problems.add('「${t.text}」最後一格沒有字');
+      if (after > 60) problems.add('「${t.text}」結束那格還有字');
+    }
+    File('$base/luma.raw').deleteSync();
+    // 長中文句（輸出格 415）和 emoji 句（輸出格 330）各存一張，顯示在螢幕上
+    final pngs = <String>[];
+    for (final n in [415, 330]) {
+      final png = '$base/shot_$n.png';
+      final r = await runner.startFfmpeg([
+        '-v',
+        'error',
+        '-y',
+        '-i',
+        out,
+        '-vf',
+        "select='eq(n,$n)'",
+        '-frames:v',
+        '1',
+        png,
+      ]).result;
+      if (!r.success) {
+        problems.add('存第 $n 格畫面失敗：${r.output}');
+      } else {
+        pngs.add(png);
+      }
+    }
+    shots.value = pngs;
+    if (problems.isEmpty) {
+      pass(label, lines.join('\n'));
+    } else {
+      fail(label, '$problems\n${lines.join('\n')}');
+    }
+  } catch (e, stack) {
+    fail(label, '$e\n$stack');
+  }
+
+  // 100 句＋變速＋影片段（記錄時間，驗格式）
+  const many = '100 句文字＋變速';
+  try {
+    final manyClips = [
+      Clip.black(frames: 600),
+      const Clip(file: landscape, start: 0, end: 600, speed: 200),
+    ];
+    final manyTexts = [
+      for (var i = 0; i < 100; i++)
+        item(
+          manyClips,
+          '第 $i 句',
+          0,
+          i * 5,
+          30,
+          track: i % 10,
+          look: TextLook(x: 0.1 + (i % 9) * 0.1, y: 0.1 + (i % 8) * 0.1),
+        ),
+    ];
+    final watch2 = Stopwatch()..start();
+    final result = await Exporter(runner).export(
+      manyClips,
+      texts: manyTexts,
+      baseDirectory: base,
+      fileName: 'text_many.mp4',
+    );
+    final seconds = watch2.elapsedMilliseconds / 1000;
+    final info = await readVideoInfo(runner, result.outputPath);
+    final expected = exportFrameCounts(manyClips).fold(0, (a, b) => a + b) / 30;
+    final problems = <String>[];
+    if ((info.videoSeconds - expected).abs() > 1 / 30 + 0.001) {
+      problems.add('長度 ${info.videoSeconds} 不是 $expected');
+    }
+    if (Directory('$base/text-tmp').existsSync()) {
+      problems.add('文字暫存資料夾沒刪');
+    }
+    final detail =
+        '編碼器 ${result.encoderUsed}，匯出 $seconds 秒，${_describeInfo(info)}';
+    if (problems.isEmpty) {
+      pass(many, detail);
+    } else {
+      fail(many, '$problems\n$detail');
+    }
+  } catch (e, stack) {
+    fail(many, '$e\n$stack');
+  }
+  for (final name in ['text_timeline.mp4', 'text_many.mp4']) {
+    final f = File('$base/cutlog/$name');
+    if (f.existsSync()) f.deleteSync();
   }
 }
 
@@ -1263,4 +1672,290 @@ Future<bool> _sameBytes(String a, String b) async {
     await first.close();
     await second.close();
   }
+}
+
+// ---------------------------------------------------------------------------
+// 壓力測試：使用者的時間軸 + 亂加的大量文字
+
+Future<void> _stressUser(String base) async {
+  // 使用者的片段是相簿位置，要像正式 app 一樣先換成 FFmpeg 看得懂的代號
+  final runner = ContentUriMediaRunner(
+    FfmpegKitRunner(),
+    resolve: safParameterForRead,
+  );
+  final database = AppDatabase();
+  final TimelineData data;
+  try {
+    data = await TimelineStore(database).loadData() ?? const TimelineData();
+  } finally {
+    await database.close();
+  }
+  final clips = data.clips;
+  if (clips.isEmpty) {
+    fail('壓力測試', '時間軸是空的');
+    return;
+  }
+  final total = clips.fold(0, (a, c) => a + clipFrames(c));
+  log(
+    'INFO 時間軸 ${clips.length} 段，$total 格，'
+    '類型 ${clips.map((c) => c.type.name).toList()}，原有文字 ${data.texts.length} 句',
+  );
+
+  // 產生文字：同一條軌不重疊，其餘亂數（位置、大小、顏色、長短、內容）
+  final rnd = Random(20261218);
+  const pool = [
+    '壓力測試',
+    'Hello World',
+    '這是一句很長很長的中文句子，用來確認換行不會壞掉，而且要一直換行下去',
+    '😀🎉🔥 emoji',
+    '1234567890',
+    '左',
+    '右下角的字',
+  ];
+  const trackCount = 12;
+  final spansByTrack = List.generate(trackCount, (_) => <FrameSpan>[]);
+  final starts = <int>[];
+  var acc = 0;
+  for (final c in clips) {
+    starts.add(acc);
+    acc += clipFrames(c);
+  }
+  final texts = <TextItem>[...data.texts];
+  for (final t in data.texts) {
+    if (t.track < trackCount) spansByTrack[t.track].add(data.spanOf(t));
+  }
+  var attempts = 0;
+  while (texts.length < data.texts.length + stressCount &&
+      attempts < stressCount * 30) {
+    attempts++;
+    final ci = rnd.nextInt(clips.length);
+    final c = clips[ci];
+    final len = clipFrames(c);
+    if (len < minTextFrames) continue;
+    final offset = rnd.nextInt(len - minTextFrames + 1);
+    final length =
+        minTextFrames +
+        rnd.nextInt((len - offset - minTextFrames).clamp(0, 300) + 1);
+    final from = c.start * 100 + offset * c.speed;
+    final cand = TextItem(
+      text: '${pool[rnd.nextInt(pool.length)]} #${texts.length}',
+      clip: ci,
+      from: from,
+      to: from + length * c.speed,
+      track: rnd.nextInt(trackCount),
+      look: TextLook(
+        x: rnd.nextDouble() * 1.2 - 0.1,
+        y: rnd.nextDouble() * 1.2 - 0.1,
+        size: 20 + rnd.nextInt(80),
+        color: rnd.nextInt(0x1000000),
+        shadow: rnd.nextBool(),
+        align: TextAlignment.values[rnd.nextInt(3)],
+      ),
+    );
+    final span = TimelineData(clips: clips).spanOf(cand);
+    if (span.end - span.start < minTextFrames || span.end > total) continue;
+    final spans = spansByTrack[cand.track];
+    if (spans.any((o) => span.start < o.end && o.start < span.end)) continue;
+    spans.add(span);
+    texts.add(cand);
+  }
+  try {
+    validateTexts(clips, texts);
+  } catch (e) {
+    fail('壓力測試：產生的文字自己合不合法', '$e');
+    return;
+  }
+  var peak = 0;
+  var peakAt = 0;
+  final all = [for (final t in texts) data.spanOf(t)];
+  for (var f = 0; f < total; f += 30) {
+    final n = all.where((s) => s.start <= f && f < s.end).length;
+    if (n > peak) {
+      peak = n;
+      peakAt = f;
+    }
+  }
+  log(
+    'INFO 產生 ${texts.length} 句文字（要求 $stressCount），'
+    '同時最多約 $peak 句（時間軸第 $peakAt 格）',
+  );
+
+  // 找臨界點：句數由少到多各匯出一次；app 閃退時，最後一行「試 N 句」就是壞掉的句數
+  if (stressRamp) {
+    for (final n in const [340, 400, 500, 700, 1003]) {
+      final w = Stopwatch()..start();
+      log('INFO 試 $n 句');
+      final used = texts.take(n).toList();
+      try {
+        final r = await Exporter(
+          runner,
+        ).export(clips, texts: used, baseDirectory: base, fileName: 'ramp.mp4');
+        pass('壓力：$n 句', '匯出 ${w.elapsedMilliseconds / 1000} 秒');
+        File(r.outputPath).deleteSync();
+      } catch (e) {
+        fail('壓力：$n 句', '$e');
+      }
+    }
+    return;
+  }
+
+  // 1. 全部匯出
+  final expectedFrames = exportFrameCounts(clips).fold(0, (a, b) => a + b);
+  const label = '壓力：全部文字匯出';
+  final watch = Stopwatch()..start();
+  // 每 15 秒記一次：畫好幾張文字圖片、輸出暫存檔多大，才知道時間花在哪
+  final ticker = Timer.periodic(const Duration(seconds: 15), (_) {
+    final dir = Directory('$base/text-tmp');
+    final pngs = dir.existsSync() ? dir.listSync().length : 0;
+    final tmp = File(Exporter.tempPathFor('$base/cutlog/stress.mp4'));
+    final size = tmp.existsSync() ? tmp.lengthSync() : 0;
+    log(
+      'INFO ${watch.elapsedMilliseconds ~/ 1000} 秒：文字圖片 $pngs 張，輸出暫存 $size 位元組',
+    );
+  });
+  try {
+    final result = await Exporter(runner)
+        .export(
+          clips,
+          texts: texts,
+          baseDirectory: base,
+          fileName: 'stress.mp4',
+        )
+        .whenComplete(ticker.cancel);
+    final seconds = watch.elapsedMilliseconds / 1000;
+    final out = result.outputPath;
+    final raw = jsonDecode(
+      (await runner.runFfprobe(_probeArgs(out))).output,
+    ) as Map<String, Object?>;
+    final video = (raw['streams'] as List)
+        .cast<Map<String, Object?>>()
+        .firstWhere((s) => s['codec_type'] == 'video');
+    final problems = <String>[];
+    if ('${video['nb_frames']}' != '$expectedFrames') {
+      problems.add('格數 ${video['nb_frames']}，預期 $expectedFrames');
+    }
+    if (video['pix_fmt'] != 'yuv420p') problems.add('pix_fmt 不是 yuv420p');
+    if (Directory('$base/text-tmp').existsSync()) {
+      problems.add('文字暫存資料夾沒刪');
+    }
+    if (result.textCleanupFailure != null) {
+      problems.add('清暫存失敗：${result.textCleanupFailure}');
+    }
+    // 存 3 格畫面（最多文字那格、前後各 1/4 處）給人看
+    final outFps = 30;
+    final picks = {
+      peakAt ~/ 2,
+      (total ~/ 4) ~/ 2,
+      (total * 3 ~/ 4) ~/ 2,
+    }.toList();
+    final pngs = <String>[];
+    for (final n in picks) {
+      final png = '$base/stress_$n.png';
+      final r = await runner.startFfmpeg([
+        '-v',
+        'error',
+        '-y',
+        '-i',
+        out,
+        '-vf',
+        "select='eq(n,$n)'",
+        '-frames:v',
+        '1',
+        png,
+      ]).result;
+      if (r.success) pngs.add(png);
+    }
+    shots.value = pngs.take(2).toList();
+    final detail =
+        '編碼器 ${result.encoderUsed}，匯出 $seconds 秒，'
+        '${texts.length} 句，輸出 ${video['nb_frames']} 格（預期 $expectedFrames，'
+        '$outFps fps），畫面 ${picks.join('、')} 格已存成圖';
+    if (problems.isEmpty) {
+      pass(label, detail);
+    } else {
+      fail(label, '$problems\n$detail');
+    }
+    final f = File(out);
+    if (f.existsSync()) f.deleteSync();
+  } catch (e, stack) {
+    fail(label, '${watch.elapsedMilliseconds / 1000} 秒後出錯：$e\n$stack');
+  }
+
+  // 2. 取消：畫文字圖片中、編碼中；3. 失敗：壞字型、輸出到不存在的資料夾
+  Future<void> cancelAfter(String name, Duration wait) async {
+    final exporter = Exporter(runner);
+    final future = exporter.export(
+      clips,
+      texts: texts,
+      baseDirectory: base,
+      fileName: 'stress_cancel.mp4',
+    );
+    await Future<void>.delayed(wait);
+    final w = Stopwatch()..start();
+    await exporter.cancel();
+    try {
+      await future;
+      fail(name, '沒有被取消，匯出完成了（等太久？）');
+    } on ExportCancelledException {
+      final dir = Directory('$base/text-tmp');
+      final tmp = File(Exporter.tempPathFor('$base/cutlog/stress_cancel.mp4'));
+      final problems = <String>[
+        if (dir.existsSync()) '文字暫存資料夾還在（${dir.listSync().length} 個檔）',
+        if (tmp.existsSync()) '影片暫存檔還在',
+      ];
+      if (problems.isEmpty) {
+        pass(name, '取消到結束 ${w.elapsedMilliseconds} ms，文字圖片和暫存檔都已刪');
+      } else {
+        fail(name, problems.join('、'));
+      }
+    } catch (e) {
+      fail(name, '丟的不是取消：$e');
+    }
+  }
+
+  await cancelAfter('壓力：畫圖片途中取消', const Duration(milliseconds: 400));
+  await cancelAfter('壓力：編碼途中取消', const Duration(seconds: 12));
+
+  Future<void> failCase(
+    String name,
+    List<TextItem> failTexts,
+    String fileName,
+  ) async {
+    try {
+      await Exporter(runner).export(
+        clips,
+        texts: failTexts,
+        baseDirectory: base,
+        fileName: fileName,
+      );
+      fail(name, '應該失敗卻成功了');
+    } on ExportCancelledException {
+      fail(name, '丟成取消了');
+    } catch (e) {
+      final dir = Directory('$base/text-tmp');
+      if (dir.existsSync()) {
+        fail(name, '失敗了但文字暫存資料夾還在：$e');
+      } else {
+        pass(name, '失敗後文字暫存資料夾已刪。錯誤訊息：$e');
+      }
+    }
+  }
+
+  final badFont = [
+    ...texts.take(200),
+    TextItem(
+      text: '壞字型',
+      clip: texts.first.clip,
+      from: texts.first.from,
+      to: texts.first.to,
+      track: 99,
+      look: const TextLook(font: 'noSuchFont'),
+    ),
+  ];
+  await failCase('壓力：畫到一半遇到壞字型，失敗後清暫存', badFont, 'stress_bad.mp4');
+  await failCase(
+    '壓力：圖片都畫好、FFmpeg 寫不出輸出檔，失敗後清暫存',
+    texts.take(50).toList(),
+    '${'x' * 300}.mp4', // 檔名超過 255 字，FFmpeg 開不了輸出檔
+  );
 }

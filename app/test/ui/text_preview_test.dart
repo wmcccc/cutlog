@@ -1,4 +1,4 @@
-// 預覽上的文字：什麼時候顯示、怎麼疊、點選、拖動、把手、縮放（`specs/04-text.md` 小項 2）。
+// 預覽上的文字：什麼時候顯示、怎麼疊、點選、拖動、把手、縮放（`docs/archive/04-text.md` 小項 2）。
 import 'package:app/logic/text_item.dart';
 import 'package:app/logic/timeline_data.dart';
 import 'package:app/media/text_render.dart';
@@ -98,6 +98,25 @@ void main() {
       await tester.tapAt(canvasRect(tester).topLeft + const Offset(8, 8));
       await tester.pumpAndSettle();
       expect(textState(tester).selected, isNull);
+      expect(find.byKey(const ValueKey('text-selection-box')), findsNothing);
+    });
+
+    testWidgets('點預覽畫面以外的空白處（頁面邊緣）也取消選取、收起面板', (tester) async {
+      await openEditor(tester, texts: base.texts.sublist(0, 1));
+      await lineAt(tester, 100);
+      await tester.tapAt(centerOf(tester, const TextLook()));
+      await tester.pumpAndSettle();
+      expect(textState(tester).selected, 0);
+      containerOf(tester).read(textEditControllerProvider.notifier).openPanel();
+      await tester.pumpAndSettle();
+      // 預覽畫面左邊的頁面邊距：不在預覽裡，也不是按鈕
+      final canvas = canvasRect(tester);
+      expect(canvas.left, greaterThan(8));
+      await tester.tapAt(Offset(4, canvas.center.dy));
+      await tester.pumpAndSettle();
+      expect(textState(tester).selected, isNull);
+      expect(textState(tester).panel, isFalse);
+      expect(find.byKey(const ValueKey('text-style-panel')), findsNothing);
       expect(find.byKey(const ValueKey('text-selection-box')), findsNothing);
     });
 

@@ -9,6 +9,7 @@ import 'package:ffmpeg_kit_flutter_new_min_gpl/session.dart';
 
 import 'content_videos.dart';
 import 'media_runner.dart';
+import 'probe_output.dart';
 
 /// 把相簿位置換成 FFmpeg 看得懂的 `saf:` 代號（代號只用一次）。
 Future<String> safParameterForRead(String uri) async {
@@ -50,11 +51,38 @@ class FfmpegKitRunner implements MediaRunner {
     );
   }
 
+  /// ffprobe 的結果從執行紀錄挑出「結果那一級」（[ffprobeOutputLevel]）。
+  ///
+  /// 不用 `-o` 寫檔：套件的 ffprobe 每次執行前沒把 `-o` 的檔名歸零，檔名存在
+  /// 「每條執行緒各一份」的變數裡，套件用 10 條執行緒輪流跑，第 11 個工作起重用到
+  /// 跑過 `-o` 的執行緒就失敗（`was already specified`，2026-12-19 查出）。
+  /// 也不能整份紀錄直接當結果：紀錄的詳細程度是整個 app 共用的，別的 FFmpeg 指令
+  /// 一開始跑就把它重設回「一般資訊」，跑到一半的 ffprobe 會多印 `Input #0, …`
+  /// 說明混進 JSON（2026-12-18）。結果和說明是不同等級，挑等級兩個問題都避開。
   @override
   Future<MediaResult> runFfprobe(List<String> arguments) async {
-    final args = List<String>.of(arguments);
-    final session = await FFprobeKit.executeWithArguments(args);
-    return _toResult(args, session);
+    final session = await FFprobeKit.executeWithArguments(arguments);
+    final result = await _toResult(arguments, session);
+    if (!result.success) return result;
+    final logs = await session.getAllLogs(_logWaitMs);
+    final text = ffprobeOutputFromLogs([
+      for (final log in logs)
+        (level: log.getLevel(), message: log.getMessage()),
+    ]);
+    if (text.isEmpty) {
+      return MediaResult(
+        arguments: arguments,
+        returnCode: result.returnCode,
+        success: false,
+        output: 'ffprobe 回報成功，但紀錄裡沒有結果那一級的內容：\n${result.output}',
+      );
+    }
+    return MediaResult(
+      arguments: arguments,
+      returnCode: result.returnCode,
+      success: true,
+      output: text,
+    );
   }
 
   static Future<MediaResult> _toResult(

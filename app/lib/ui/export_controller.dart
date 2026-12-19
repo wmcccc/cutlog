@@ -6,9 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../logic/clip.dart';
 import '../logic/export_name.dart';
+import '../logic/timestamp.dart';
 import '../media/exporter.dart';
 import '../media/gallery_saver.dart';
 import '../media/video_info.dart';
+import 'capture_times.dart';
+import 'font_controller.dart';
 import 'import_controller.dart';
 import 'sequence_controller.dart';
 import 'thumbs_controller.dart';
@@ -51,7 +54,12 @@ class ExportState {
 }
 
 final exporterProvider = Provider<Exporter>(
-  (ref) => Exporter(ref.watch(mediaRunnerProvider)),
+  (ref) => Exporter(
+    ref.watch(mediaRunnerProvider),
+    // 匯出遇到不能畫的字型一定停下來（不會默默換成思源黑體）
+    fontProblem: (font) =>
+        ref.read(fontControllerProvider.notifier).problemFor(font),
+  ),
 );
 
 final galleryWriterProvider = Provider<GalleryWriter>(
@@ -116,10 +124,23 @@ class ExportController extends Notifier<ExportState> {
     }
 
     String? directory;
+    String? base;
     try {
-      directory = _exportDirectory(await appDirectory());
+      base = await appDirectory();
+      directory = _exportDirectory(base);
     } catch (e, stack) {
       note('找不到匯出資料夾\n$e\n$stack');
+    }
+
+    if (base != null) {
+      try {
+        final report = await Exporter.deleteLeftoverTextImages(base);
+        if (report.failures.isNotEmpty) {
+          note('清不掉上次的文字暫存圖片\n${report.failures.join('\n')}');
+        }
+      } catch (e, stack) {
+        note('清上次的文字暫存圖片失敗\n$e\n$stack');
+      }
     }
 
     if (directory != null) {
@@ -196,6 +217,7 @@ class ExportController extends Notifier<ExportState> {
     final now = ref.read(exportClockProvider);
     final String base;
     final ExportResult result;
+    var failedStamps = const <String>[];
     try {
       base = await ref.read(appDirectoryProvider)();
       if (!ref.mounted) return;
@@ -210,8 +232,32 @@ class ExportController extends Notifier<ExportState> {
             FileSystemEntity.typeSync('${_exportDirectory(base)}/$name') !=
             FileSystemEntityType.notFound,
       );
+      // 時間戳：開著才要讀；等每支檔案的拍攝時間都讀完，不然會漏掉時間戳
+      final timeline = ref.read(timelineControllerProvider);
+      var stamps = const <TimestampCue>[];
+      if (timeline.timestamp.enabled) {
+        await ref.read(captureTimesProvider.notifier).settled();
+        if (!ref.mounted) return;
+        if (_cancelRequested) {
+          _set(message: '已取消匯出');
+          return;
+        }
+        final all = timestampCues(clips, ref.read(captureTimesProvider));
+        stamps = mergeCues(all);
+        failedStamps = [
+          for (final cue in all)
+            if (cue.status == StampStatus.error)
+              '第 ${cue.clip + 1} 段（${clips[cue.clip].file}）：${cue.error}',
+        ];
+      }
+      // 匯入的字型要先讀完，不然會把還在載入的字型當成不見而擋下
+      await ref.read(fontControllerProvider.notifier).ensureLoaded();
+      if (!ref.mounted) return;
       result = await exporter.export(
         clips,
+        texts: timeline.texts,
+        stamps: stamps,
+        stampLook: timeline.timestamp.look,
         baseDirectory: base,
         fileName: fileName,
       );
@@ -237,6 +283,15 @@ class ExportController extends Notifier<ExportState> {
 
     if (result.hardwareFailure case final failure?) {
       _addProblem('硬體編碼失敗，已改用 x264 匯出。硬體失敗原因：\n$failure');
+    }
+    if (failedStamps.isNotEmpty) {
+      _addProblem(
+        '影片做好了，但有 ${failedStamps.length} 段讀不到拍攝時間，那幾段沒有時間戳'
+        '（時間軸上時間戳軌的「!」也看得到）：\n${failedStamps.join('\n')}',
+      );
+    }
+    if (result.textCleanupFailure case final failure?) {
+      _addProblem('影片做好了，但文字暫存圖片沒刪乾淨（下次開 app 會再清）：\n$failure');
     }
     if (_cancelRequested) {
       await _discard(result.outputPath);

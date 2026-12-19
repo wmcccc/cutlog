@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/app_database.dart';
+import '../data/font_store.dart';
+import '../data/template_store.dart';
 import '../data/timeline_store.dart';
 import '../logic/clip.dart';
 import '../logic/video_source.dart';
@@ -95,11 +97,25 @@ final videoKeeperProvider = Provider<VideoKeeper>(
 );
 
 /// 手機上的正式資料庫（第一次用到時才打開）。
-final timelineStoreProvider = Provider<TimelineStore>((ref) {
+final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final database = AppDatabase();
   ref.onDispose(database.close);
-  return TimelineStore(database);
+  return database;
 });
+
+final timelineStoreProvider = Provider<TimelineStore>(
+  (ref) => TimelineStore(ref.watch(appDatabaseProvider)),
+);
+
+/// 文字模板的存檔（跟時間軸同一個資料庫、不同列）。
+final templateStoreProvider = Provider<TemplateStore>(
+  (ref) => TemplateStore(ref.watch(appDatabaseProvider)),
+);
+
+/// 匯入字型的清單存檔（同一個資料庫的第 7 列）。
+final fontStoreProvider = Provider<FontStore>(
+  (ref) => FontStore(ref.watch(appDatabaseProvider)),
+);
 
 /// 開 app 時發現、要讓使用者知道的事。
 final startupNotesProvider = NotifierProvider<StartupNotes, List<String>>(

@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:app/logic/clip.dart';
 import 'package:app/logic/export_command.dart';
+import 'package:app/logic/text_item.dart';
+import 'package:app/logic/timestamp.dart';
+import 'package:app/media/text_png.dart';
 import 'package:app/media/exporter.dart';
 import 'package:app/media/gallery_saver.dart';
 import 'package:app/media/media_runner.dart';
@@ -11,6 +14,10 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 
 /// 假匯出：什麼時候做完、結果是什麼，都由測試控制。
 class FakeExporter implements Exporter {
+  @override
+  String? Function(String font) get fontProblem =>
+      (_) => null;
+
   final calls = <String>[];
   final clips = <Clip>[];
   int cancelCalls = 0;
@@ -20,17 +27,37 @@ class FakeExporter implements Exporter {
   Completer<ExportResult>? pending;
   String? _output;
 
+  /// 每次匯出收到的文字（最後一次）。
+  final texts = <TextItem>[];
+
+  /// 每次匯出收到的時間戳和樣式（最後一次）。
+  final stamps = <TimestampCue>[];
+  TextLook? stampLook;
+
   @override
   MediaRunner get runner => throw UnimplementedError();
 
   @override
+  TextPngWriter get writeText => throw UnimplementedError();
+
+  @override
   Future<ExportResult> export(
     List<Clip> timeline, {
+    List<TextItem> texts = const [],
+    List<TimestampCue> stamps = const [],
+    TextLook stampLook = defaultTimestampLook,
     required String baseDirectory,
     required String fileName,
   }) {
     calls.add('$baseDirectory $fileName');
     clips.addAll(timeline);
+    this.texts
+      ..clear()
+      ..addAll(texts);
+    this.stamps
+      ..clear()
+      ..addAll(stamps);
+    this.stampLook = stampLook;
     _output = '$baseDirectory/cutlog/$fileName';
     return (pending = Completer<ExportResult>()).future;
   }
@@ -42,7 +69,7 @@ class FakeExporter implements Exporter {
   }
 
   /// 寫出成品並回報成功。
-  void succeed({String? hardwareFailure}) {
+  void succeed({String? hardwareFailure, String? textCleanupFailure}) {
     File(_output!)
       ..createSync(recursive: true)
       ..writeAsStringSync('video data');
@@ -53,6 +80,7 @@ class FakeExporter implements Exporter {
             ? Encoder.hardware
             : Encoder.software,
         hardwareFailure: hardwareFailure,
+        textCleanupFailure: textCleanupFailure,
       ),
     );
   }

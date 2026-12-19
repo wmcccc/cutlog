@@ -1,14 +1,21 @@
 import 'dart:async';
 
+import 'package:app/data/font_store.dart';
+import 'package:app/data/template_store.dart';
 import 'package:app/data/timeline_store.dart';
+import 'package:app/logic/capture_time.dart';
 import 'package:app/logic/clip.dart';
-import 'package:app/logic/favorite_colors.dart' as favorites;
+import 'package:app/logic/text_font.dart';
 import 'package:app/logic/text_item.dart';
+import 'package:app/logic/text_template.dart';
 import 'package:app/logic/timeline.dart';
 import 'package:app/logic/timeline_data.dart';
+import 'package:app/logic/timestamp.dart';
+import 'package:app/media/capture_time_reader.dart';
 import 'package:app/media/cover_maker.dart';
 import 'package:app/media/media_runner.dart';
 import 'package:app/media/video_keeper.dart';
+import 'package:app/ui/capture_times.dart';
 import 'package:app/ui/covers_controller.dart';
 import 'package:app/ui/gif_previews.dart';
 import 'package:app/ui/import_controller.dart';
@@ -20,10 +27,71 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../media/fake_content_videos.dart';
+import '../media/fake_media_runner.dart';
 import '../media/fake_gif_preview_maker.dart';
 import '../media/fake_phone_orientation.dart';
 import 'fake_audio_focus.dart';
 import 'fake_preview_player.dart';
+
+/// 假的模板儲存：記在記憶體裡；可以讓讀、存失敗。
+class FakeTemplateStore implements TemplateStore {
+  TemplateData stored = const TemplateData();
+  Object? loadError;
+  Object? saveError;
+  int saves = 0;
+
+  @override
+  Future<TemplateData> load() async {
+    if (loadError case final e?) throw e;
+    return stored;
+  }
+
+  @override
+  Future<TemplateData> change(TemplateData Function(TemplateData) edit) async {
+    final changed = edit(await load());
+    if (saveError case final e?) throw e;
+    stored = changed;
+    saves++;
+    return changed;
+  }
+
+  @override
+  Future<void> clear() async {
+    stored = const TemplateData();
+    loadError = null;
+  }
+}
+
+/// 假的字型清單儲存：記在記憶體裡；可以讓讀、存失敗。
+class FakeFontStore implements FontStore {
+  List<ImportedFont> stored = const [];
+  Object? loadError;
+  Object? saveError;
+  int saves = 0;
+
+  @override
+  Future<List<ImportedFont>> load() async {
+    if (loadError case final e?) throw e;
+    return stored;
+  }
+
+  @override
+  Future<List<ImportedFont>> change(
+    List<ImportedFont> Function(List<ImportedFont>) edit,
+  ) async {
+    final changed = edit(await load());
+    if (saveError case final e?) throw e;
+    stored = changed;
+    saves++;
+    return changed;
+  }
+
+  @override
+  Future<void> clear() async {
+    stored = const [];
+    loadError = null;
+  }
+}
 
 /// 假的時間軸儲存：記下存過什麼；可以讓某次存檔卡住或失敗。
 class FakeTimelineStore implements TimelineStore {
@@ -42,6 +110,9 @@ class FakeTimelineStore implements TimelineStore {
   /// 目前「資料庫裡」的文字。
   List<TextItem> storedTexts = const [];
 
+  /// 目前「資料庫裡」的時間戳設定。
+  TimestampSettings storedTimestamp = const TimestampSettings();
+
   @override
   Future<void> save(List<Clip> clips) => saveData(TimelineData(clips: clips));
 
@@ -54,6 +125,7 @@ class FakeTimelineStore implements TimelineStore {
     if (error != null) throw error;
     stored = data.clips;
     storedTexts = data.texts;
+    storedTimestamp = data.timestamp;
     saved.add(data.clips.map((c) => '${c.file} ${c.start}-${c.end}').join(','));
   }
 
@@ -67,7 +139,11 @@ class FakeTimelineStore implements TimelineStore {
   Future<TimelineData?> loadData() async {
     final clips = await load();
     if (clips == null) return null;
-    return TimelineData(clips: clips, texts: storedTexts);
+    return TimelineData(
+      clips: clips,
+      texts: storedTexts,
+      timestamp: storedTimestamp,
+    );
   }
 
   @override
@@ -85,7 +161,11 @@ class FakeTimelineStore implements TimelineStore {
   @override
   Future<List<Clip>> change(List<Clip> Function(List<Clip>) edit) async =>
       (await changeData(
-        (d) => TimelineData(clips: edit(d.clips), texts: d.texts),
+        (d) => TimelineData(
+          clips: edit(d.clips),
+          texts: d.texts,
+          timestamp: d.timestamp,
+        ),
       )).clips;
 
   @override
@@ -105,24 +185,6 @@ class FakeTimelineStore implements TimelineStore {
     }.difference(used);
     return changedData;
   }
-
-  /// 目前「資料庫裡」的常用色；[favoriteError] 不是 null 時讀寫都丟它。
-  List<int> storedFavorites = const [];
-  Object? favoriteError;
-
-  @override
-  Future<List<int>> loadFavorites() async {
-    if (favoriteError case final e?) throw e;
-    return storedFavorites;
-  }
-
-  @override
-  Future<List<int>> addFavorite(int color) async =>
-      storedFavorites = favorites.addFavorite(await loadFavorites(), color);
-
-  @override
-  Future<List<int>> removeFavorite(int color) async =>
-      storedFavorites = favorites.removeFavorite(await loadFavorites(), color);
 
   Set<String> pending = {};
 
@@ -238,6 +300,48 @@ class ReadyTimelineController extends TimelineController {
   TimelineState build() => const TimelineState(loaded: true);
 }
 
+/// 假的拍攝時間讀取：沒設的檔案當作「沒記時間」（所以預設畫面上沒有時間戳）。
+class FakeCaptureReader extends CaptureTimeReader {
+  FakeCaptureReader()
+    : super(
+        runner: FakeMediaRunner(
+          onFfmpeg: (a, c) async => throw StateError('不該執行 FFmpeg'),
+          onProbe: (a) => okResult(a, probeJson()),
+        ),
+        content: FakeContentVideos(),
+      );
+
+  /// 檔案 → 讀到的結果。
+  final results = <String, CaptureInfo>{};
+  final reads = <String>[];
+
+  /// 不是 null 時，讀每支檔案前先等它放行。
+  Completer<void>? gate;
+  Object? throwing;
+
+  @override
+  Future<CaptureInfo> read(Clip clip) async {
+    reads.add(clip.file);
+    running++;
+    if (running > maxRunning) maxRunning = running;
+    try {
+      return await _read(clip);
+    } finally {
+      running--;
+    }
+  }
+
+  /// 同時在讀的支數、曾經同時讀過的最大支數。
+  int running = 0;
+  int maxRunning = 0;
+
+  Future<CaptureInfo> _read(Clip clip) async {
+    if (gate case final g?) await g.future;
+    if (throwing case final e?) throw e;
+    return results[clip.file] ?? const CaptureNone('測試：沒設時間');
+  }
+}
+
 /// 測試不能開真的資料庫、不能搬真的檔案。
 List<Override> trimOverrides({
   FakeTimelineStore? store,
@@ -255,6 +359,12 @@ List<Override> trimOverrides({
   /// 整條預覽用的播放器（跟單段預覽的分開）和聲音焦點。
   FakePlayerFactory? sequencePlayers,
   FakeAudioFocus? focus,
+
+  FakeTemplateStore? templates,
+  FakeFontStore? fonts,
+
+  /// 每支檔案讀到的拍攝時間；不給就都是「沒記時間」。
+  FakeCaptureReader? captureTimes,
 
   /// 這些影片當作原檔讀不到。
   Set<String> missing = const {},
@@ -275,5 +385,10 @@ List<Override> trimOverrides({
   if (readyTimeline)
     timelineControllerProvider.overrideWith(ReadyTimelineController.new),
   timelineStoreProvider.overrideWithValue(store ?? FakeTimelineStore()),
+  templateStoreProvider.overrideWithValue(templates ?? FakeTemplateStore()),
+  fontStoreProvider.overrideWithValue(fonts ?? FakeFontStore()),
+  captureTimeReaderProvider.overrideWithValue(
+    captureTimes ?? FakeCaptureReader(),
+  ),
   videoKeeperProvider.overrideWithValue(keeper ?? FakeVideoKeeper()),
 ];

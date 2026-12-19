@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'ui/editor_route.dart';
 import 'ui/export_controller.dart';
+import 'media/font_license.dart';
+import 'ui/font_controller.dart';
 import 'ui/import_controller.dart';
 import 'ui/home_shell.dart';
 import 'ui/pick_lost_watcher.dart';
@@ -11,6 +13,7 @@ import 'ui/timeline_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerFontLicenses();
   // 一開 app 是拍攝頁：固定直向（進剪輯頁才跟著手機轉，見 editor_route.dart）
   await SystemChrome.setPreferredOrientations(cameraPageOrientations);
   runApp(const ProviderScope(child: MainApp()));
@@ -44,6 +47,8 @@ class _StartupState extends ConsumerState<_Startup> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(timelineControllerProvider.notifier).startup();
+      // 匯入的字型要在畫文字之前讀好（畫面會在載好後重畫）
+      ref.read(fontControllerProvider.notifier).ensureLoaded();
       ref.read(exportControllerProvider.notifier).startupCheck();
       _cleanCameraLeftovers();
     });

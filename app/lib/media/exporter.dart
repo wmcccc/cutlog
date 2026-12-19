@@ -1,11 +1,17 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Size;
 
 import '../logic/clip.dart';
 import '../logic/export_command.dart';
+import '../logic/export_text.dart';
+import '../logic/text_item.dart';
+import '../logic/timestamp.dart';
 import '../logic/video_source.dart';
 import 'media_runner.dart';
 import 'photo_size.dart';
+import 'text_png.dart';
+import 'text_render.dart';
 import 'video_info.dart';
 
 class ExportResult {
@@ -13,6 +19,7 @@ class ExportResult {
     required this.outputPath,
     required this.encoderUsed,
     this.hardwareFailure,
+    this.textCleanupFailure,
   });
 
   final String outputPath;
@@ -20,6 +27,9 @@ class ExportResult {
 
   /// 改用 x264 時才有：硬體失敗的完整錯誤。
   final String? hardwareFailure;
+
+  /// 影片做好了，但文字暫存圖片刪不掉時：完整原因（下次開 app 會再清）。
+  final String? textCleanupFailure;
 }
 
 class ExportException implements Exception {
@@ -76,10 +86,27 @@ const tempSuffix = '.cutlog-tmp.mp4';
 /// 匯出：先寫暫存檔，驗證通過才改成正式檔名。
 ///
 /// 硬體編碼失敗（不是使用者取消）就改用 x264 重跑。
+String? _noFontProblem(String font) => null;
+
 class Exporter {
-  Exporter(this.runner);
+  Exporter(
+    this.runner, {
+    this.writeText = writeTextPng,
+    this.fontProblem = _noFontProblem,
+  });
 
   final MediaRunner runner;
+
+  /// 問一個字型能不能畫：能畫回傳 null，不能畫回傳完整原因（原檔不見、還沒載入…）。
+  /// 匯出遇到不能畫的字型一定停下來，不會默默改用思源黑體。
+  /// 預設什麼都不擋（單元測試用）；app 裡由 `exporterProvider` 接上真的字型狀態。
+  final String? Function(String font) fontProblem;
+
+  /// 把一句文字畫成 PNG 檔；測試時換成假的。
+  final TextPngWriter writeText;
+
+  /// 文字暫存圖片放的資料夾（只放這個 app 自己畫的圖，匯出結束就整個刪掉）。
+  static String textDirectoryFor(String base) => '$base/text-tmp';
 
   bool _busy = false;
   bool _cancelRequested = false;
@@ -92,6 +119,9 @@ class Exporter {
   /// [ExportException]（訊息有第幾段和完整錯誤）。
   Future<ExportResult> export(
     List<Clip> clips, {
+    List<TextItem> texts = const [],
+    List<TimestampCue> stamps = const [],
+    TextLook stampLook = defaultTimestampLook,
     required String baseDirectory,
     required String fileName,
   }) async {
@@ -105,7 +135,14 @@ class Exporter {
     _cancelRequested = false;
     try {
       // 複製一份：匯出途中時間軸改了也不影響這次
-      return await _run(List.of(clips), base: base, fileName: fileName);
+      return await _run(
+        List.of(clips),
+        List.of(texts),
+        List.of(stamps),
+        stampLook,
+        base: base,
+        fileName: fileName,
+      );
     } finally {
       _busy = false;
       _job = null;
@@ -156,10 +193,37 @@ class Exporter {
     return CleanupReport(deleted: deleted, failures: failures);
   }
 
+  /// 開 app 時清文字暫存圖片：整個 [textDirectoryFor] 資料夾刪掉，別的東西不動。
+  /// 刪不掉的不丟例外，記在 [CleanupReport.failures]。
+  static Future<CleanupReport> deleteLeftoverTextImages(String base) async {
+    final dir = textDirectoryFor(base);
+    final existed = Directory(dir).existsSync();
+    final failure = await _removeDirectory(dir);
+    return CleanupReport(
+      deleted: existed && failure == null ? [dir] : const [],
+      failures: [?failure],
+    );
+  }
+
+  /// 刪掉資料夾。本來就沒有回傳 null，刪不掉回傳完整原因。
+  static Future<String?> _removeDirectory(String path) async {
+    final dir = Directory(path);
+    if (!dir.existsSync()) return null;
+    try {
+      await dir.delete(recursive: true);
+      return null;
+    } on FileSystemException catch (e) {
+      return '刪不掉文字暫存資料夾 $path：${_describe(e)}';
+    }
+  }
+
   // ---------------------------------------------------------------------------
 
   Future<ExportResult> _run(
-    List<Clip> clips, {
+    List<Clip> clips,
+    List<TextItem> texts,
+    List<TimestampCue> stamps,
+    TextLook stampLook, {
     required String base,
     required String fileName,
   }) async {
@@ -195,6 +259,198 @@ class Exporter {
     final staleError = await _deleteIfExists(tmpPath);
     if (staleError != null) throw ExportException(staleError);
 
+    final textDir = textDirectoryFor(base);
+    final staleText = await _removeDirectory(textDir);
+    if (staleText != null) throw ExportException(staleText);
+
+    final ExportResult result;
+    try {
+      final images = await _prepareTextImages(
+        clips,
+        texts,
+        stamps,
+        stampLook,
+        plan.canvas,
+        textDir,
+      );
+      result = await _encode(
+        sources,
+        plan,
+        bitrate,
+        tmpPath,
+        finalPath,
+        images,
+      );
+    } catch (e) {
+      // 成功、失敗、取消，文字暫存圖片都要刪；刪不掉的原因接在原本的錯誤後面
+      final cleanup = await _removeDirectory(textDir);
+      if (cleanup == null) rethrow;
+      if (e is ExportCancelledException) {
+        throw ExportException('匯出已取消，但$cleanup');
+      }
+      throw ExportException(
+        '${e is ExportException ? e.message : e}\n\n另外，$cleanup',
+      );
+    }
+    final cleanup = await _removeDirectory(textDir);
+    if (cleanup == null) return result;
+    return ExportResult(
+      outputPath: result.outputPath,
+      encoderUsed: result.encoderUsed,
+      hardwareFailure: result.hardwareFailure,
+      textCleanupFailure: cleanup,
+    );
+  }
+
+  /// 每句文字、每個時間戳畫成一張透明 PNG（存在 [textDir]），回傳要疊的清單：
+  /// 先文字（照疊放順序），再時間戳（疊在最上面）。整張在畫面外的不畫。
+  /// 任何一張出錯都停下來，附上是哪一句（或哪個時間戳）和完整錯誤。
+  Future<List<ExportTextImage>> _prepareTextImages(
+    List<Clip> clips,
+    List<TextItem> texts,
+    List<TimestampCue> stamps,
+    TextLook stampLook,
+    ExportCanvas canvas,
+    String textDir,
+  ) async {
+    final List<ExportTextCue> cues;
+    final List<ExportStampCue> stampCues;
+    try {
+      cues = exportTextCues(clips, texts);
+      stampCues = exportStampCues(clips, stamps);
+    } on TextException catch (e) {
+      throw ExportException(e.message);
+    }
+    _checkFonts(cues, texts, stampCues, stampLook);
+    if (cues.length > maxExportTexts) {
+      throw ExportException(
+        '匯出的文字有 ${cues.length} 句，一次最多 $maxExportTexts 句'
+        '（再多手機會當掉）。請刪掉一些文字再匯出。',
+      );
+    }
+    if (cues.length + stampCues.length > maxExportTexts) {
+      throw ExportException(
+        '匯出要疊的圖有 ${cues.length + stampCues.length} 張'
+        '（文字 ${cues.length} 句＋時間戳 ${stampCues.length} 段），'
+        '一次最多 $maxExportTexts 張（再多手機會當掉）。'
+        '請刪掉一些文字，或先關掉時間戳再匯出。',
+      );
+    }
+    final frame = Size(canvas.width.toDouble(), canvas.height.toDouble());
+    final planned = <_PlannedImage>[];
+
+    void plan(String what, String text, TextLook look, int start, int end) {
+      try {
+        final rect = textImageRect(layoutText(text, look), look, frame);
+        final visible = ExportTextImage(
+          path: '',
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          start: start,
+          end: end,
+        ).visibleIn(canvas.width, canvas.height);
+        if (visible) {
+          planned.add(
+            _PlannedImage(
+              what: what,
+              text: text,
+              look: look,
+              rect: rect,
+              start: start,
+              end: end,
+            ),
+          );
+        }
+      } on TextException catch (e) {
+        throw ExportException('$what：${e.message}');
+      }
+    }
+
+    for (final cue in cues) {
+      final text = texts[cue.index];
+      plan(
+        '第 ${cue.index + 1} 句文字「${text.text}」',
+        text.text,
+        text.look,
+        cue.start,
+        cue.end,
+      );
+    }
+    for (final cue in stampCues) {
+      plan('時間戳「${cue.label}」', cue.label, stampLook, cue.start, cue.end);
+    }
+    if (planned.isEmpty) return const [];
+
+    final scale = canvas.width / textReferenceWidth;
+    try {
+      await Directory(textDir).create();
+    } on FileSystemException catch (e) {
+      throw ExportException('建不了文字暫存資料夾 $textDir：${_describe(e)}');
+    }
+    final images = <ExportTextImage>[];
+    for (var k = 0; k < planned.length; k++) {
+      if (_cancelRequested) throw const ExportCancelledException();
+      final p = planned[k];
+      final path = '$textDir/t$k.png';
+      try {
+        await writeText(p.text, p.look, scale: scale, path: path);
+      } catch (e, stack) {
+        throw ExportException('${p.what}畫成圖片失敗：$e\n$stack');
+      }
+      images.add(
+        ExportTextImage(
+          path: path,
+          x: p.rect.x,
+          y: p.rect.y,
+          width: p.rect.width,
+          height: p.rect.height,
+          start: p.start,
+          end: p.end,
+        ),
+      );
+    }
+    return images;
+  }
+
+  /// 每一句文字（包括整張在畫面外、不會畫的）和時間戳用的字型都要能畫，
+  /// 不能的一次列完（哪幾句、完整原因）再停下來。
+  void _checkFonts(
+    List<ExportTextCue> cues,
+    List<TextItem> texts,
+    List<ExportStampCue> stampCues,
+    TextLook stampLook,
+  ) {
+    final lines = <String>[];
+    for (final cue in cues) {
+      final text = texts[cue.index];
+      final problem = fontProblem(text.look.font);
+      if (problem != null) {
+        lines.add(
+          '第 ${cue.index + 1} 句文字「${text.text}」用的字型 ${text.look.font}：$problem',
+        );
+      }
+    }
+    if (stampCues.isNotEmpty) {
+      final problem = fontProblem(stampLook.font);
+      if (problem != null) {
+        lines.add('時間戳用的字型 ${stampLook.font}：$problem');
+      }
+    }
+    if (lines.isEmpty) return;
+    throw ExportException('有字型讀不到，不能匯出（不會偷偷換成思源黑體）：\n${lines.join('\n')}');
+  }
+
+  /// 依序試硬體編碼、x264，成功就發佈成品。
+  Future<ExportResult> _encode(
+    List<ExportSource> sources,
+    _Plan plan,
+    int bitrate,
+    String tmpPath,
+    String finalPath,
+    List<ExportTextImage> images,
+  ) async {
     String? hardwareFailure;
     try {
       for (final encoder in Encoder.values) {
@@ -206,6 +462,7 @@ class Exporter {
           bitrate: bitrate,
           outputPath: tmpPath,
           encoder: encoder,
+          textImages: images,
         );
         final failure = await _attempt(plan, args, tmpPath, encoder);
         if (failure == null) {
@@ -492,4 +749,24 @@ class Exporter {
 
   static String _describe(FileSystemException e) =>
       '${e.message}${e.osError == null ? '' : '（${e.osError}）'}';
+}
+
+/// 排好、要畫成圖片的一張（文字或時間戳）。
+class _PlannedImage {
+  const _PlannedImage({
+    required this.what,
+    required this.text,
+    required this.look,
+    required this.rect,
+    required this.start,
+    required this.end,
+  });
+
+  /// 出錯時用來說是哪一張（例：`第 2 句文字「你好」`、`時間戳「2026.12.20 09:41」`）。
+  final String what;
+  final String text;
+  final TextLook look;
+  final ({int x, int y, int width, int height}) rect;
+  final int start;
+  final int end;
 }

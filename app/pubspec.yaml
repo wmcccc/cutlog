@@ -34,6 +34,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # 思源黑體的授權（SIL OFL 要求隨字型附上；registerFontLicenses 登記）
+    - assets/fonts/OFL.txt
   fonts:
     # 文字的字型：思源黑體繁中 Regular（SIL OFL，可商用），預覽和匯出都用它畫
     - family: notoSansTC

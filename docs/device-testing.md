@@ -56,3 +56,9 @@ cd /mnt/c/Users/ninaw/platform-tools
 | 直拍短片 `VID_20261126_064721.mp4` | DCIM/Camera | 1920×1080、30fps、10.2 秒、旋轉 -90° |
 | 長片 `lv_0_20261108163133.mp4`（使用者說的「11/8 那支」） | DCIM/Camera | 1920×1080、145 秒、129MB、關鍵格約每 3 秒 1 個 |
 | `VID_20240304_154405.mp4`（AI 自己挑的，非使用者指定） | Pictures/Gallery/owner/我/ | 1920×1080、160 秒、94MB、關鍵格約每秒 1 個 |
+
+## 用真的 app 畫面做手機測試的坑（第 4 步小項 8，2026-12-19）
+- 手機測試版裡開真的剪輯頁（`device_test/preview_compare.dart`）時，**不能呼叫 `timelineControllerProvider.startup()`**：它的「整理」會放掉時間軸沒用到的相簿讀取權限、刪 GIF 預覽小檔、把 app 資料夾裡的錄影撿回時間軸。這些是手機上真的 app 共用的，不是記憶體資料庫的；測試時間軸是空的，等於叫它全部放掉。只讀用 `load()`。
+- 預覽截圖的測試中途螢幕睡著，Flutter 就不再畫新的一格，截到的是舊畫面（結果看起來像「換了格但畫面不變」）。跑之前手機要解鎖，並用 `adb shell svc power stayon true`（接 USB 時不熄屏）；測完 `svc power stayon false`。
+- **ffprobe 不要用 `-o`**（2026-12-19 查出原因並改掉）：套件的 ffprobe 每次執行前沒把 `-o` 的檔名歸零，檔名存在「每條執行緒各一份」的變數裡；套件用 10 條執行緒輪流跑，第 11 個工作起重用到跑過 `-o` 的執行緒就失敗（`Argument '.../N.out' provided as output filename, but '<亂碼>' was already specified`）。**而且那條執行緒之後連沒用 `-o` 的 ffprobe 也會往亂碼檔名寫而失敗**，所以要比兩種寫法，得各在全新的程序裡測。現在改成從執行紀錄挑「結果那一級」（`probe_output.dart`）。
+- 手機測試版（`device_test`）跑在正式 app 的套件名下，相簿權限和 GIF 預覽小檔是真實的：`preview_compare.dart` 把「放掉相簿權限」和「刪 GIF 小檔」換成一呼叫就丟錯的假物件，誤呼叫 `startup()` 也不會動到真實資料。新的剪輯頁手機測試照這樣做。

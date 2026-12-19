@@ -37,6 +37,46 @@ Future<void> expectProbeError(
 }
 
 void main() {
+  group('拍攝時間（creation_time）', () {
+    test('讀檔案（format）的 tags；手機實測的寫法', () async {
+      final info = await read(
+        probeJson(creationTime: '2026-11-24T11:15:36.000000Z'),
+      );
+      expect(info.creationTime, '2026-11-24T11:15:36.000000Z');
+    });
+
+    test('檔案沒寫、影像串流有寫：用串流的', () async {
+      final info = await read(
+        probeJson(streamCreationTime: '2026-11-24T11:15:36.000000Z'),
+      );
+      expect(info.creationTime, '2026-11-24T11:15:36.000000Z');
+    });
+
+    test('兩邊都有：用檔案的', () async {
+      final info = await read(
+        probeJson(
+          creationTime: '2026-01-01T00:00:00Z',
+          streamCreationTime: '2026-02-02T00:00:00Z',
+        ),
+      );
+      expect(info.creationTime, '2026-01-01T00:00:00Z');
+    });
+
+    test('都沒寫：null（不是出錯，不影響其他欄位）', () async {
+      final info = await read(probeJson());
+      expect(info.creationTime, isNull);
+      expect(info.lengthInFrames, 864);
+    });
+
+    test('帶 rotate 標籤的影像串流照樣讀得到', () async {
+      final info = await read(
+        probeJson(rotateTag: '90', streamCreationTime: '2026-02-02T00:00:00Z'),
+      );
+      expect(info.rotation, 270);
+      expect(info.creationTime, '2026-02-02T00:00:00Z');
+    });
+  });
+
   group('A. 正常讀取', () {
     test('1. 橫拍 60fps：每個欄位都讀對', () async {
       final info = await read(probeJson());
